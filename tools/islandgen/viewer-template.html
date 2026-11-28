@@ -1,0 +1,222 @@
+<title>Mediterranean Test Island</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: full-bleed 3D canvas with one floating control card (top-left) and a stats strip (bottom). */
+:root {
+  --sea: #0b4f6c; --ink: #1d2a2e; --paper: rgba(250, 247, 240, 0.92); --line: #d8cdb8;
+  --accent: #1f5fa8; --muted: #5b6a66; --terracotta: #c8643b;
+  --display: "Cormorant Garamond", Georgia, serif; --body: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: rgba(20, 30, 34, 0.9); --ink: #ece6da; --line: #3c4b4f; --muted: #9fb0ab; --accent: #7fb0ea; color-scheme: dark } }
+:root[data-theme="dark"] { --paper: rgba(20, 30, 34, 0.9); --ink: #ece6da; --line: #3c4b4f; --muted: #9fb0ab; --accent: #7fb0ea; color-scheme: dark }
+html, body { height: 100%; }
+body { background: var(--sea); color: var(--ink); font-family: var(--body); overflow: hidden; }
+#view { position: fixed; inset: 0; }
+.card { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: max(12px, env(safe-area-inset-left, 0px));
+  width: min(300px, calc(100vw - 24px)); background: var(--paper); border: 1px solid var(--line); border-radius: 6px;
+  padding: 14px 16px; backdrop-filter: blur(6px); display: grid; gap: 10px; }
+h1 { font-family: var(--display); font-weight: 600; font-size: 1.55rem; margin: 0; line-height: 1.1; text-wrap: balance; }
+.sub { font-size: 12px; color: var(--muted); margin: 0; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+label { font-size: 12px; color: var(--muted); }
+input[type=number] { width: 90px; font: 13px var(--mono); padding: 5px 6px; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: var(--ink); }
+button { font: 600 12px var(--body); padding: 6px 10px; border-radius: 4px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button.ghost { background: transparent; color: var(--accent); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
+.chk { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 11.5px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.2); }
+.stats { position: fixed; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.stat { background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; font: 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+.stat b { color: var(--accent); font-weight: 600; }
+details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+@media (max-width: 520px) { .card { padding: 10px 12px; } h1 { font-size: 1.25rem; } .legend { display: none; } }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap">
+
+<div id="view"></div>
+<div class="card">
+  <div>
+    <h1>Mediterranean Test Island</h1>
+    <p class="sub">Seeded generator: caldera cliffs, terraces, harbour cove, mule paths and building plots.</p>
+  </div>
+  <div class="row">
+    <label for="seed">Seed</label>
+    <input id="seed" type="number" value="1337">
+    <button id="gen">Generate</button>
+    <button id="rnd" class="ghost">Random</button>
+  </div>
+  <div class="row">
+    <label class="chk"><input id="showVeg" type="checkbox" checked> Vegetation</label>
+    <label class="chk"><input id="showPlots" type="checkbox" checked> Placeholder buildings</label>
+  </div>
+  <details>
+    <summary>Legend</summary>
+    <div class="legend" style="margin-top:6px">
+      <span><i class="sw" style="background:#f5f3ee"></i>Cycladic (white)</span>
+      <span><i class="sw" style="background:#e3b04b"></i>Amalfi (pastel)</span>
+      <span><i class="sw" style="background:#e7a3a0"></i>Ligurian (rose)</span>
+      <span><i class="sw" style="background:#9a9387"></i>Hydra (stone)</span>
+      <span><i class="sw" style="background:#a08a5e"></i>Terraces</span>
+      <span><i class="sw" style="background:#8c5a44"></i>Volcanic cliff</span>
+      <span><i class="sw" style="background:#d8cdb8"></i>Mule path</span>
+      <span><i class="sw" style="background:#bfb5a3"></i>Harbour quay</span>
+    </div>
+  </details>
+  <p class="sub">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Buildings are placeholder blocks until the WFC pass lands.</p>
+</div>
+<div class="stats" id="stats"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/*__ISLANDGEN__*/
+</script>
+<script>
+(function () {
+  const view = document.getElementById('view');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  renderer.setSize(view.clientWidth, view.clientHeight);
+  view.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#9ec9dc');
+  const seaFloorCol = '#1b5a6e';
+  scene.fog = new THREE.Fog('#9ec9dc', 900, 2200);
+  const camera = new THREE.PerspectiveCamera(42, view.clientWidth / view.clientHeight, 1, 4000);
+  camera.position.set(520, 420, 620);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 20, 0); controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 60; controls.maxDistance = 1600;
+  controls.enableDamping = true;
+  scene.add(new THREE.HemisphereLight('#fff6e0', '#4a6a70', 0.75));
+  const sun = new THREE.DirectionalLight('#fff1d6', 0.85); sun.position.set(-400, 600, 300); scene.add(sun);
+
+  const hex = (h) => new THREE.Color(h);
+  const TC = { sea: '#3a7f8c', beach: '#e8d9b5', cliff: '#b3aa98', terrace: '#a08a5e', buildable: '#8e9460', rock: '#a39e93', harbor: '#bfb5a3' };
+  const SC = { greek_cycladic: '#f5f3ee', italian_amalfi: '#e3b04b', italian_ligurian: '#e7a3a0', hydra_stone: '#9a9387' };
+  const ROOF = { greek_cycladic: '#f5f3ee', italian_amalfi: '#c8643b', italian_ligurian: '#b8573a', hydra_stone: '#b46a45' };
+  let group = null;
+
+  function build(seed) {
+    if (group) { scene.remove(group); group.traverse((o) => { o.geometry && o.geometry.dispose(); o.material && o.material.dispose && o.material.dispose(); }); }
+    group = new THREE.Group(); scene.add(group);
+    const w = generateIsland({ seed });
+    const { width: W, height: H, cellSize: cs, heights, terrain, vegetation, road, style, plots } = w;
+    const half = (W - 1) * cs / 2;
+    const wx = (x) => x * cs - half, wz = (y) => y * cs - half;
+
+    // Terrain mesh: one vertex per cell, vertex colours.
+    const geo = new THREE.PlaneGeometry((W - 1) * cs, (H - 1) * cs, W - 1, H - 1);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x; pos.setY(i, Math.max(heights[i], -40));
+      const t = TERRAIN[terrain[i]];
+      let c = hex(TC[t]);
+      if (t === 'sea') c = hex(heights[i] > -3 ? '#d9cbb0' : heights[i] > -12 ? '#5f8f86' : '#1b5a6e');
+      if (t === 'cliff' && STYLE[style[i]] === 'greek_cycladic') { const band = Math.floor(heights[i] / 9) % 3; c = hex(['#5a3a30', '#2b2625', '#8c5a44'][Math.abs(band)]); }
+      if (t === 'terrace' && w.terraceLevel[i] >= 0 && (heights[i] / 1.8) % 1 > 0.75) c = hex('#b8a88a'); // dry-stone wall faces
+      if (road[i]) c = hex('#d8cdb8');
+      c.toArray(col, i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+    // Sea: transparent plane with a shallow-water tint from the depth under it.
+    const seaGeo = new THREE.PlaneGeometry(4000, 4000, 1, 1); seaGeo.rotateX(-Math.PI / 2);
+    const sea = new THREE.Mesh(seaGeo, new THREE.MeshPhongMaterial({ color: '#1f8fa6', transparent: true, opacity: 0.8, shininess: 80, specular: '#bfe9f2' }));
+    sea.position.y = 0.05; group.add(sea);
+
+    // Vegetation: one InstancedMesh per species.
+    const species = {
+      olive: { geo: new THREE.IcosahedronGeometry(2.2, 0), color: '#8e9a6e', h: 2.6, s: [1, 0.8, 1] },
+      cypress: { geo: new THREE.ConeGeometry(1.1, 9, 6), color: '#2f4a2a', h: 4.5, s: [1, 1, 1] },
+      maquis: { geo: new THREE.IcosahedronGeometry(1.3, 0), color: '#5e6b3a', h: 0.8, s: [1, 0.6, 1] },
+      vineyard: { geo: new THREE.BoxGeometry(2.6, 1.2, 0.6), color: '#7a8a3a', h: 0.6, s: [1, 1, 1] },
+      stone_pine: { geo: new THREE.SphereGeometry(4.5, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2), color: '#3d5a30', h: 7, s: [1, 0.55, 1] },
+      prickly_pear: { geo: new THREE.DodecahedronGeometry(0.9, 0), color: '#7fa36a', h: 0.8, s: [1, 1.2, 0.5] },
+    };
+    const vegGroup = new THREE.Group(); group.add(vegGroup);
+    const trunkCells = [];
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+    let vegCount = 0;
+    for (const [name, sp] of Object.entries(species)) {
+      const id = VEGETATION.indexOf(name), cells = [];
+      for (let i = 0; i < vegetation.length; i++) if (vegetation[i] === id) cells.push(i);
+      if (!cells.length) continue;
+      const im = new THREE.InstancedMesh(sp.geo, new THREE.MeshLambertMaterial({ color: sp.color, flatShading: true }), cells.length);
+      cells.forEach((i, k) => {
+        const x = i % W, y = (i / W) | 0, j = ((i * 2654435761) >>> 0) / 4294967296;
+        p.set(wx(x) + (j - 0.5) * cs * 0.6, heights[i] + sp.h * (0.8 + j * 0.4), wz(y) + ((j * 7) % 1 - 0.5) * cs * 0.6);
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), j * Math.PI * 2);
+        const s = 0.8 + j * 0.45; sc.set(sp.s[0] * s, sp.s[1] * s, sp.s[2] * s);
+        im.setMatrixAt(k, m4.compose(p, q, sc));
+        if (name === 'stone_pine') trunkCells.push(i);
+      });
+      vegGroup.add(im); vegCount += cells.length;
+    }
+    if (trunkCells.length) {
+      const tr = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.4, 0.6, 7, 5), new THREE.MeshLambertMaterial({ color: '#6b4f3a' }), trunkCells.length);
+      trunkCells.forEach((i, k) => { p.set(wx(i % W), heights[i] + 3.5, wz((i / W) | 0)); tr.setMatrixAt(k, m4.compose(p, new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))); });
+      vegGroup.add(tr);
+    }
+
+    // Placeholder buildings: one block per plot, flat roof for Cycladic, hipped roof otherwise.
+    const bGroup = new THREE.Group(); group.add(bGroup);
+    const byStyle = {};
+    for (const pl of plots) (byStyle[pl.style] = byStyle[pl.style] || []).push(pl);
+    const box = new THREE.BoxGeometry(1, 1, 1), roof = new THREE.ConeGeometry(0.75, 1, 4); roof.rotateY(Math.PI / 4);
+    const dome = new THREE.SphereGeometry(0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    for (const [st, list] of Object.entries(byStyle)) {
+      const walls = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: SC[st] }), list.length);
+      const cycl = st === 'greek_cycladic';
+      const tops = new THREE.InstancedMesh(cycl ? dome : roof, new THREE.MeshLambertMaterial({ color: cycl ? '#1f5fa8' : ROOF[st] }), list.length);
+      list.forEach((pl, k) => {
+        const r = pl.rect, j = (pl.seed % 1000) / 1000;
+        const bw = (r.w - 0.6) * cs, bd = (r.h - 0.6) * cs, floors = 1 + (pl.seed % 3 === 0 ? 2 : pl.seed % 2), bh = floors * 3.2;
+        const cx = wx(r.x + r.w / 2 - 0.5), cz = wz(r.y + r.h / 2 - 0.5), base = pl.baseHeight - pl.heightRange / 2 - 0.5;
+        const fullH = bh + pl.heightRange + 0.5;
+        walls.setMatrixAt(k, m4.compose(p.set(cx, base + fullH / 2, cz), new THREE.Quaternion(), sc.set(bw, fullH, bd)));
+        if (cycl) {
+          const ds = Math.min(bw, bd) * (j > 0.6 ? 0.55 : 0.0001);
+          tops.setMatrixAt(k, m4.compose(p.set(cx, base + fullH, cz), new THREE.Quaternion(), sc.set(ds, ds, ds)));
+        } else {
+          tops.setMatrixAt(k, m4.compose(p.set(cx, base + fullH + 1.2, cz), new THREE.Quaternion(), sc.set(bw * 1.02, 2.4, bd * 1.02)));
+        }
+      });
+      bGroup.add(walls, tops);
+    }
+    vegGroup.visible = document.getElementById('showVeg').checked;
+    bGroup.visible = document.getElementById('showPlots').checked;
+    group.userData = { w, vegGroup, bGroup, vegCount };
+  }
+
+  const statsEl = document.getElementById('stats');
+  let frames = 0, last = performance.now(), fps = 0;
+  function renderStats() {
+    const { w, vegCount } = group.userData, s = w.stats, info = renderer.info.render;
+    const items = [
+      ['fps', fps.toFixed(0)], ['gen', s.generationMs + ' ms'], ['grid', `${w.width}×${w.height} @ ${w.cellSize} m`],
+      ['summit', w.peak.toFixed(0) + ' m'], ['plots', s.plots], ['trees+shrubs', vegCount],
+      ['draw calls', info.calls], ['triangles', (info.triangles / 1000).toFixed(0) + 'k'],
+    ];
+    statsEl.innerHTML = items.map(([k, v]) => `<span class="stat">${k} <b>${v}</b></span>`).join('');
+  }
+  function loop(t) {
+    requestAnimationFrame(loop);
+    controls.update(); renderer.render(scene, camera);
+    frames++; if (t - last > 500) { fps = frames * 1000 / (t - last); frames = 0; last = t; renderStats(); }
+  }
+  window.addEventListener('resize', () => { camera.aspect = view.clientWidth / view.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(view.clientWidth, view.clientHeight); });
+  const seedEl = document.getElementById('seed');
+  document.getElementById('gen').onclick = () => build(+seedEl.value || 1);
+  document.getElementById('rnd').onclick = () => { seedEl.value = (Math.random() * 1e6) | 0; build(+seedEl.value); };
+  seedEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') build(+seedEl.value || 1); });
+  document.getElementById('showVeg').onchange = (e) => { group.userData.vegGroup.visible = e.target.checked; };
+  document.getElementById('showPlots').onchange = (e) => { group.userData.bGroup.visible = e.target.checked; };
+  build(+seedEl.value);
+  requestAnimationFrame(loop);
+})();
+</script>

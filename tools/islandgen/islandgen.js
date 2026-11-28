@@ -1,0 +1,518 @@
+// Mediterranean test island generator (engine-agnostic, no dependencies).
+// Produces the World -> (WFC, Core) contract described in
+// /mnt/project-files/contracts/island-contract.md
+//
+// Usage (ES module):
+//   import { generateIsland, toContractJSON, applyFoundation } from './islandgen.js'
+//   const world = generateIsland({ seed: 1337 })
+
+export const TERRAIN = ['sea', 'beach', 'cliff', 'terrace', 'buildable', 'rock', 'harbor'];
+export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear'];
+export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
+
+const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
+const V = Object.fromEntries(VEGETATION.map((n, i) => [n, i]));
+const S = Object.fromEntries(STYLE.map((n, i) => [n, i]));
+
+// ---------- seeded random + noise ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeNoise(rand) {
+  const perm = new Uint8Array(512);
+  const p = Array.from({ length: 256 }, (_, i) => i);
+  for (let i = 255; i > 0; i--) { const j = (rand() * (i + 1)) | 0; [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const grad = (h, x, y) => {
+    switch (h & 7) {
+      case 0: return x + y; case 1: return x - y; case 2: return -x + y; case 3: return -x - y;
+      case 4: return x; case 5: return -x; case 6: return y; default: return -y;
+    }
+  };
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function perlin(x, y) {
+    const X = Math.floor(x) & 255, Y = Math.floor(y) & 255;
+    x -= Math.floor(x); y -= Math.floor(y);
+    const u = fade(x), v = fade(y);
+    const aa = perm[perm[X] + Y], ab = perm[perm[X] + Y + 1];
+    const ba = perm[perm[X + 1] + Y], bb = perm[perm[X + 1] + Y + 1];
+    return lerp(lerp(grad(aa, x, y), grad(ba, x - 1, y), u),
+                lerp(grad(ab, x, y - 1), grad(bb, x - 1, y - 1), u), v) * 0.7071;
+  }
+  function fbm(x, y, oct = 5, lac = 2, gain = 0.5) {
+    let s = 0, a = 1, f = 1, n = 0;
+    for (let i = 0; i < oct; i++) { s += a * perlin(x * f, y * f); n += a; a *= gain; f *= lac; }
+    return s / n;
+  }
+  function ridged(x, y, oct = 4) {
+    let s = 0, a = 1, f = 1, n = 0;
+    for (let i = 0; i < oct; i++) { const r = 1 - Math.abs(perlin(x * f, y * f)); s += a * r * r; n += a; a *= 0.5; f *= 2; }
+    return s / n;
+  }
+  return { perlin, fbm, ridged };
+}
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// ---------- main ----------
+export function generateIsland(opts = {}) {
+  const t0 = Date.now();
+  const seed = opts.seed ?? 1337;
+  const W = opts.width ?? 256, H = opts.height ?? 256;
+  const cellSize = opts.cellSize ?? 3;          // metres
+  const peak = opts.peak ?? 200;                // noise amplitude in metres (actual summit ends up ~120-150 m)
+  const terraceStep = opts.terraceStep ?? 1.8;  // metres per terrace
+  const rand = mulberry32(seed);
+  const N = makeNoise(rand);
+  const n = W * H;
+
+  // Island orientation: the caldera cliff faces `cliffDir`, the harbour cove faces the opposite way.
+  const cliffAngle = rand() * Math.PI * 2;
+  const cdx = Math.cos(cliffAngle), cdy = Math.sin(cliffAngle);
+  const coveAngle = cliffAngle + Math.PI + (rand() - 0.5) * 0.8;
+  const ox = rand() * 1000, oy = rand() * 1000;
+  const islandR = opts.islandRadius ?? 0.46; // fraction of the tile
+
+  const height = new Float32Array(n);
+  const baseAt = (u, v) => {
+    const dx = u - 0.5, dy = v - 0.5;
+    // Domain-warped radial falloff -> irregular coastline.
+    const wx = N.fbm(u * 3 + ox, v * 3 + oy, 4) * 0.12;
+    const wy = N.fbm(u * 3 + ox + 50, v * 3 + oy + 50, 4) * 0.12;
+    const ang = Math.atan2(dy, dx);
+    const coastNoise = N.fbm(Math.cos(ang) * 1.6 + ox, Math.sin(ang) * 1.6 + oy, 4) * 0.09;
+    const d = Math.hypot(dx + wx, dy + wy) / (islandR + coastNoise);
+    const mask = 1 - smooth(0.45, 1.0, d);
+    const side = (dx * cdx + dy * cdy) / 0.5; // -1 cove side .. +1 cliff side
+    const rimBoost = smooth(0.1, 0.8, side);
+    let h = 0.35 + 0.45 * N.fbm(u * 2.2 + ox, v * 2.2 + oy, 5) + 0.35 * N.ridged(u * 3 + ox, v * 3 + oy, 4);
+    h = h * (0.7 + 0.5 * rimBoost) * mask;
+    // Caldera cliff: on the cliff side, cut a near-vertical wall into the sea.
+    if (side > 0.25) {
+      const edge = smooth(0.78, 0.88, d), k = smooth(0.25, 0.6, side);
+      h = h * (1 - edge * k) - edge * k * 0.3;
+    }
+    // Steeper shore everywhere (Mediterranean coasts are mostly rocky, beaches are rare).
+    return h * peak - (1 - mask) * 30 - 4;
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) height[y * W + x] = baseAt(x / (W - 1), y / (H - 1));
+
+  // Find the coastline along a ray from the centre.
+  const coastAlong = (a) => {
+    for (let r = 0.05; r < 0.7; r += 0.004) {
+      const u = 0.5 + Math.cos(a) * r, v = 0.5 + Math.sin(a) * r;
+      const x = Math.round(u * (W - 1)), y = Math.round(v * (H - 1));
+      if (x < 0 || y < 0 || x >= W || y >= H || height[y * W + x] <= 0) return { u, v, r };
+    }
+    return { u: 0.5, v: 0.5, r: 0 };
+  };
+  // Harbour cove (Procida / Hydra): a sheltered inlet carved below sea level, with a flat shelf around it.
+  const cp = coastAlong(coveAngle);
+  const cove = { x: 0.5 + Math.cos(coveAngle) * (cp.r - 0.02), y: 0.5 + Math.sin(coveAngle) * (cp.r - 0.02), r: 0.055 };
+  // Amphitheatre bowls (Amalfi / Cinque Terre): concave hollows opening to the sea either side of the cove.
+  const bowls = [-1, 1].map((s) => {
+    const a = coveAngle + s * (0.95 + rand() * 0.35), bp = coastAlong(a);
+    return { x: 0.5 + Math.cos(a) * (bp.r - 0.05), y: 0.5 + Math.sin(a) * (bp.r - 0.05), r: 0.06 + rand() * 0.02 };
+  });
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = x / (W - 1), v = y / (H - 1), i = y * W + x;
+    let h = height[i];
+    const dc = Math.hypot(u - cove.x, v - cove.y) / cove.r;
+    if (dc < 1) h = Math.min(h, -6 + 4 * dc * dc);                 // water basin
+    else if (dc < 1.6) h = Math.min(h, 1.6 + Math.max(0, h - 1.6) * smooth(1.25, 1.6, dc)); // quay shelf
+    for (const b of bowls) {
+      const db = Math.hypot(u - b.x, v - b.y) / b.r;
+      if (db < 2.6) { const k = 1 - smooth(0, 2.6, db); if (h > 0) h = h * (1 - 0.4 * k) + 3 * k; }
+    }
+    height[i] = h;
+  }
+
+  // Shelf the harbour: flatten a little quay band around the cove waterline.
+  const slope = new Float32Array(n);
+  const computeSlope = () => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const hl = height[y * W + Math.max(0, x - 1)], hr = height[y * W + Math.min(W - 1, x + 1)];
+      const hu = height[Math.max(0, y - 1) * W + x], hd = height[Math.min(H - 1, y + 1) * W + x];
+      const gx = (hr - hl) / (2 * cellSize), gy = (hd - hu) / (2 * cellSize);
+      slope[i] = Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI;
+    }
+  };
+  computeSlope();
+
+  // Distance to sea / to land (cells), BFS.
+  const bfsFrom = (isSrc) => {
+    const dist = new Int32Array(n).fill(1e9);
+    const q = new Int32Array(n); let qh = 0, qt = 0;
+    for (let i = 0; i < n; i++) if (isSrc(i)) { dist[i] = 0; q[qt++] = i; }
+    while (qh < qt) {
+      const i = q[qh++], x = i % W, y = (i / W) | 0, d = dist[i] + 1;
+      if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d; q[qt++] = i - 1; }
+      if (x < W - 1 && dist[i + 1] > d) { dist[i + 1] = d; q[qt++] = i + 1; }
+      if (y > 0 && dist[i - W] > d) { dist[i - W] = d; q[qt++] = i - W; }
+      if (y < H - 1 && dist[i + W] > d) { dist[i + W] = d; q[qt++] = i + W; }
+    }
+    return dist;
+  };
+  const seaDist = bfsFrom((i) => height[i] <= 0);
+  const landDist = bfsFrom((i) => height[i] > 0);
+  if (false) {
+    const q = new Int32Array(n); let qh = 0, qt = 0;
+    while (qh < qt) {
+      const i = q[qh++], x = i % W, y = (i / W) | 0, d = seaDist[i] + 1;
+      if (x > 0 && seaDist[i - 1] > d) { seaDist[i - 1] = d; q[qt++] = i - 1; }
+      if (x < W - 1 && seaDist[i + 1] > d) { seaDist[i + 1] = d; q[qt++] = i + 1; }
+      if (y > 0 && seaDist[i - W] > d) { seaDist[i - W] = d; q[qt++] = i - W; }
+      if (y < H - 1 && seaDist[i + W] > d) { seaDist[i + W] = d; q[qt++] = i + W; }
+    }
+  }
+
+  // Beaches only in two short arcs (pebble coves); the rest of the shore stays rocky (scogli).
+  const beachAngles = [coveAngle + 0.55 + rand() * 0.3, coveAngle - 1.9 - rand() * 0.4];
+  const beachMask = (i) => {
+    const a = Math.atan2(((i / W) | 0) / (H - 1) - 0.5, (i % W) / (W - 1) - 0.5);
+    return beachAngles.some((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.22);
+  };
+  for (let i = 0; i < n; i++) {
+    if (!beachMask(i)) continue;
+    const d = seaDist[i];
+    if (d > 0 && d <= 7) height[i] = Math.min(height[i], 0.35 * d + 0.2 * Math.max(0, d - 4) ** 2);
+    else if (d === 0 && landDist[i] <= 6) height[i] = Math.max(height[i], -0.4 * landDist[i]); // shallow, turquoise water
+  }
+  computeSlope();
+
+  // Style regions: cliff side = Cycladic, cove side = Amalfi, flanks = Ligurian terraces / Hydra stone.
+  const style = new Uint8Array(n);
+  const flankSign = (x, y) => ((x / (W - 1) - 0.5) * -cdy + (y / (H - 1) - 0.5) * cdx);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = x / (W - 1) - 0.5, dy = y / (H - 1) - 0.5;
+    const side = (dx * cdx + dy * cdy) / 0.5 + N.fbm(x * 0.02 + 7, y * 0.02 + 7, 2) * 0.25;
+    const i = y * W + x;
+    if (side > 0.2) style[i] = S.greek_cycladic;
+    else if (side < -0.25) style[i] = S.italian_amalfi;
+    else style[i] = flankSign(x, y) > 0 ? S.italian_ligurian : S.hydra_stone;
+  }
+
+  // Terracing pass: quantise mid slopes into steps (Cinque Terre). Keeps a soft riser.
+  const maxH = height.reduce((a, b) => Math.max(a, b), 0);
+  const terraceLevel = new Int16Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    const h = height[i], s = slope[i];
+    if (h > 4 && h < maxH * 0.65 && s > 12 && s < 32 && style[i] !== S.greek_cycladic) {
+      const step = Math.floor(h / terraceStep);
+      const f = h / terraceStep - step;
+      const riser = smooth(0.82, 1.0, f); // most of the cell is flat tread
+      height[i] = (step + riser) * terraceStep;
+      terraceLevel[i] = step;
+    }
+  }
+  computeSlope();
+
+  // Terrain tags.
+  const terrain = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const h = height[i], s = slope[i];
+    let t;
+    if (h <= 0) t = T.sea;
+    else if (s > 46) t = T.cliff;
+    else if (h < 2.5 && s < 14) t = beachMask(i) ? T.beach : T.rock;
+    else if (terraceLevel[i] >= 0) t = T.terrace;
+    else if (s < 11 && h < maxH * 0.8) t = T.buildable;
+    else if (s > 34 || h > maxH * 0.85) t = T.rock;
+    else t = T.buildable;
+    terrain[i] = t;
+  }
+  // Harbour: beach cells within the cove become quay.
+  {
+    const cxp = cove.x * (W - 1), cyp = cove.y * (H - 1), r = cove.r * 1.6 * W;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (Math.hypot(x - cxp, y - cyp) < r && height[i] > 0 && height[i] < 2.5 && seaDist[i] <= 3) {
+        terrain[i] = T.harbor; height[i] = Math.max(1.2, Math.min(height[i], 2.0));
+      }
+    }
+    computeSlope();
+  }
+
+  // Roads / mule paths: A* from the harbour to "village seeds" on buildable land.
+  const road = new Uint8Array(n);
+  const harborCells = []; for (let i = 0; i < n; i++) if (terrain[i] === T.harbor) harborCells.push(i);
+  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? 5, style, must: [S.greek_cycladic, S.italian_amalfi] });
+  const root = harborCells.length ? harborCells[(harborCells.length / 2) | 0] : seeds[0];
+  const nodes = [root, ...seeds];
+  // Connect each seed to the nearest already-connected node (minimum spanning style).
+  const connected = [root];
+  for (const s of seeds) {
+    let best = connected[0], bd = Infinity;
+    for (const c of connected) {
+      const d = Math.hypot((c % W) - (s % W), ((c / W) | 0) - ((s / W) | 0));
+      if (d < bd) { bd = d; best = c; }
+    }
+    const path = astar({ W, H, height, terrain, slope, road, from: s, to: best, cellSize });
+    for (const i of path) road[i] = 1;
+    connected.push(s);
+  }
+  // Short spurs out of each village seed so plots can line up.
+  for (const s of seeds) {
+    for (let k = 0; k < 3; k++) {
+      const a = rand() * Math.PI * 2, L = 10 + rand() * 12;
+      const tx = clamp(Math.round((s % W) + Math.cos(a) * L), 1, W - 2);
+      const ty = clamp(Math.round(((s / W) | 0) + Math.sin(a) * L), 1, H - 2);
+      const ti = ty * W + tx;
+      if (terrain[ti] === T.buildable || terrain[ti] === T.terrace) {
+        for (const i of astar({ W, H, height, terrain, slope, road, from: s, to: ti, cellSize })) road[i] = 1;
+      }
+    }
+  }
+
+  // Plots along roads.
+  const plots = placePlots({ W, H, terrain, slope, height, road, style, rand, seed });
+
+  // Vegetation.
+  const vegetation = new Uint8Array(n);
+  const plotMask = new Uint8Array(n);
+  for (const p of plots) for (let y = p.rect.y; y < p.rect.y + p.rect.h; y++) for (let x = p.rect.x; x < p.rect.x + p.rect.w; x++) plotMask[y * W + x] = 1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (road[i] || plotMask[i]) continue;
+    const t = terrain[i], r = rand(), dens = 0.5 + 0.5 * N.fbm(x * 0.05 + 3, y * 0.05 + 9, 3);
+    let v = V.none;
+    if (t === T.terrace) v = (style[i] === S.italian_ligurian ? (terraceLevel[i] % 3 ? V.vineyard : V.olive) : V.olive);
+    else if (t === T.buildable) v = r < 0.05 * dens ? V.olive : r < 0.07 ? V.cypress : r < 0.35 * dens ? V.maquis : V.none;
+    else if (t === T.rock) v = r < 0.15 * dens ? V.maquis : r < 0.18 && seaDist[i] < 12 ? V.prickly_pear : V.none;
+    else if (t === T.beach) v = r < 0.02 ? V.prickly_pear : V.none;
+    // Stone pines on ridges/headlands.
+    if ((t === T.buildable || t === T.rock) && slope[i] < 25 && seaDist[i] < 25 && r > 0.985) v = V.stone_pine;
+    // Cypress lines along roads.
+    const nearRoad = (x > 0 && road[i - 1]) || (x < W - 1 && road[i + 1]) || (y > 0 && road[i - W]) || (y < H - 1 && road[i + W]);
+    if (nearRoad && (t === T.buildable || t === T.terrace) && r < 0.08) v = V.cypress;
+    vegetation[i] = v;
+  }
+
+  const world = {
+    version: 0, seed, width: W, height: H, cellSize, seaLevel: 0, peak: maxH,
+    heights: height, slope, terrain, vegetation, style, road, terraceLevel, plots,
+    harbor: harborCells.length ? { cells: harborCells.length, center: { x: root % W, y: (root / W) | 0 } } : null,
+    villages: seeds.map((i) => ({ x: i % W, y: (i / W) | 0, style: STYLE[style[i]] })),
+    stats: {},
+  };
+  world.stats = summarize(world, Date.now() - t0);
+  return world;
+}
+
+function pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count, style, must = [] }) {
+  const cand = [];
+  for (let y = 4; y < H - 4; y += 2) for (let x = 4; x < W - 4; x += 2) {
+    const i = y * W + x;
+    if (terrain[i] !== T.buildable || slope[i] > 9) continue;
+    // Prefer flat-ish land near (not on) the sea: harbour villages and caldera rim.
+    let flat = 0;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const j = (y + dy) * W + x + dx; if (terrain[j] === T.buildable && slope[j] < 12) flat++;
+    }
+    const score = flat / 49 - Math.abs(seaDist[i] - 14) / 40 + rand() * 0.2;
+    cand.push({ i, x, y, score });
+  }
+  cand.sort((a, b) => b.score - a.score);
+  const out = [];
+  const minD = Math.max(W, H) * 0.16;
+  for (const st of must) { const c = cand.find((c) => style[c.i] === st); if (c) out.push(c); }
+  for (const c of cand) {
+    if (out.every((o) => Math.hypot(o.x - c.x, o.y - c.y) > minD)) out.push(c);
+    if (out.length >= count) break;
+  }
+  return out.map((o) => o.i);
+}
+
+function astar({ W, H, height, terrain, slope, road, from, to, cellSize }) {
+  const n = W * H;
+  const g = new Float32Array(n).fill(Infinity);
+  const came = new Int32Array(n).fill(-1);
+  const closed = new Uint8Array(n);
+  const heap = new MinHeap();
+  const tx = to % W, ty = (to / W) | 0;
+  const hfun = (i) => Math.hypot((i % W) - tx, ((i / W) | 0) - ty);
+  g[from] = 0; heap.push(from, hfun(from));
+  const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414]];
+  let iter = 0;
+  while (heap.size && iter++ < 200000) {
+    const i = heap.pop();
+    if (i === to) break;
+    if (closed[i]) continue; closed[i] = 1;
+    const x = i % W, y = (i / W) | 0;
+    for (const [dx, dy, dl] of dirs) {
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = ny * W + nx; if (closed[j]) continue;
+      const t = terrain[j];
+      if (t === T.sea || t === T.cliff) continue;
+      const rise = Math.abs(height[j] - height[i]) / (dl * cellSize);
+      // Mule paths tolerate steep climbs (stairs) but prefer contours; reuse existing roads.
+      let c = dl * (1 + rise * rise * 12 + (slope[j] > 30 ? 6 : 0));
+      if (road[j]) c *= 0.35;
+      if (t === T.terrace) c *= 0.9; // terraces have walkable treads
+      const ng = g[i] + c;
+      if (ng < g[j]) { g[j] = ng; came[j] = i; heap.push(j, ng + hfun(j)); }
+    }
+  }
+  const path = [];
+  if (came[to] === -1 && to !== from) return path;
+  for (let c = to; c !== -1; c = came[c]) { path.push(c); if (c === from) break; }
+  return path;
+}
+
+class MinHeap {
+  constructor() { this.k = []; this.p = []; }
+  get size() { return this.k.length; }
+  push(k, p) {
+    const K = this.k, P = this.p; let i = K.length; K.push(k); P.push(p);
+    while (i > 0) { const pa = (i - 1) >> 1; if (P[pa] <= p) break; K[i] = K[pa]; P[i] = P[pa]; i = pa; }
+    K[i] = k; P[i] = p;
+  }
+  pop() {
+    const K = this.k, P = this.p, top = K[0], lk = K.pop(), lp = P.pop();
+    if (K.length) {
+      let i = 0; const n = K.length;
+      for (;;) {
+        let l = 2 * i + 1, r = l + 1, m = i, mp = lp;
+        if (l < n && P[l] < mp) { m = l; mp = P[l]; }
+        if (r < n && P[r] < mp) { m = r; mp = P[r]; }
+        if (m === i) break; K[i] = K[m]; P[i] = P[m]; i = m;
+      }
+      K[i] = lk; P[i] = lp;
+    }
+    return top;
+  }
+}
+
+function placePlots({ W, H, terrain, slope, height, road, style, rand, seed }) {
+  const taken = new Uint8Array(W * H);
+  const plots = [];
+  const okCell = (x, y) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    const i = y * W + x, t = terrain[i];
+    return !road[i] && !taken[i] && (t === T.buildable || t === T.terrace) && slope[i] < 26;
+  };
+  const roadCells = []; for (let i = 0; i < W * H; i++) if (road[i]) roadCells.push(i);
+  // Shuffle for organic growth.
+  for (let i = roadCells.length - 1; i > 0; i--) { const j = (rand() * (i + 1)) | 0; [roadCells[i], roadCells[j]] = [roadCells[j], roadCells[i]]; }
+  const sides = [
+    // road is on this edge of the plot: plot lies on the opposite side of the road cell
+    { edge: 'S', ox: 0, oy: -1 }, { edge: 'N', ox: 0, oy: 1 }, { edge: 'E', ox: -1, oy: 0 }, { edge: 'W', ox: 1, oy: 0 },
+  ];
+  for (const rc of roadCells) {
+    const rx = rc % W, ry = (rc / W) | 0;
+    for (const s of sides) {
+      const w = 3 + ((rand() * 4) | 0), h = 3 + ((rand() * 4) | 0); // 9-18 m footprints at 3 m cells
+      let x0, y0;
+      if (s.edge === 'S') { x0 = rx - ((w / 2) | 0); y0 = ry - h; }
+      if (s.edge === 'N') { x0 = rx - ((w / 2) | 0); y0 = ry + 1; }
+      if (s.edge === 'E') { x0 = rx - w; y0 = ry - ((h / 2) | 0); }
+      if (s.edge === 'W') { x0 = rx + 1; y0 = ry - ((h / 2) | 0); }
+      let ok = true, lo = Infinity, hi = -Infinity, ms = 0;
+      for (let y = y0; y < y0 + h && ok; y++) for (let x = x0; x < x0 + w; x++) {
+        if (!okCell(x, y)) { ok = false; break; }
+        const i = y * W + x; lo = Math.min(lo, height[i]); hi = Math.max(hi, height[i]); ms = Math.max(ms, slope[i]);
+      }
+      if (!ok || hi - lo > 4.5) continue;
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) taken[y * W + x] = 1;
+      const cx = x0 + ((w / 2) | 0), cy = y0 + ((h / 2) | 0);
+      plots.push({
+        id: plots.length, rect: { x: x0, y: y0, w, h }, entranceEdge: s.edge, roadCell: { x: rx, y: ry },
+        baseHeight: +((lo + hi) / 2).toFixed(2), heightRange: +(hi - lo).toFixed(2), maxSlope: +ms.toFixed(1),
+        style: STYLE[style[cy * W + cx]], seed: (Math.imul(seed, 2654435761) ^ (plots.length * 40503)) >>> 0,
+        edgeHints: null,
+      });
+      break;
+    }
+  }
+  // Edge hints after all plots exist.
+  const plotAt = new Int32Array(W * H).fill(-1);
+  for (const p of plots) for (let y = p.rect.y; y < p.rect.y + p.rect.h; y++) for (let x = p.rect.x; x < p.rect.x + p.rect.w; x++) plotAt[y * W + x] = p.id;
+  const hintFor = (cells) => {
+    let c = { road: 0, plot: 0, cliff: 0, sea: 0, open: 0 };
+    for (const [x, y] of cells) {
+      if (x < 0 || y < 0 || x >= W || y >= H) { c.sea++; continue; }
+      const i = y * W + x;
+      if (road[i]) c.road++; else if (plotAt[i] >= 0) c.plot++;
+      else if (terrain[i] === T.sea) c.sea++; else if (terrain[i] === T.cliff || slope[i] > 35) c.cliff++; else c.open++;
+    }
+    return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0];
+  };
+  for (const p of plots) {
+    const { x, y, w, h } = p.rect, r = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
+    const hints = {
+      N: hintFor(r(x, x + w).map((cx) => [cx, y - 1])),
+      S: hintFor(r(x, x + w).map((cx) => [cx, y + h])),
+      W: hintFor(r(y, y + h).map((cy) => [x - 1, cy])),
+      E: hintFor(r(y, y + h).map((cy) => [x + w, cy])),
+    };
+    hints[p.entranceEdge] = 'road';
+    // Look further for sea/cliff views (matters for caldera-rim and harbour houses).
+    p.edgeHints = hints;
+  }
+  return plots;
+}
+
+function summarize(world, ms) {
+  const { terrain, vegetation } = world;
+  const t = {}, v = {};
+  for (let i = 0; i < terrain.length; i++) { t[TERRAIN[terrain[i]]] = (t[TERRAIN[terrain[i]]] || 0) + 1; if (vegetation[i]) v[VEGETATION[vegetation[i]]] = (v[VEGETATION[vegetation[i]]] || 0) + 1; }
+  const roads = world.road.reduce((a, b) => a + b, 0);
+  const byStyle = {}; for (const p of world.plots) byStyle[p.style] = (byStyle[p.style] || 0) + 1;
+  return { generationMs: ms, terrainCells: t, vegetationInstances: v, roadCells: roads, plots: world.plots.length, plotsByStyle: byStyle };
+}
+
+// Apply a WFC building's foundation: terrain flattens under the footprint and blends 2 cells outward.
+export function applyFoundation(world, plot, foundation, blend = 2) {
+  const { width: W, height: H, heights, vegetation } = world, { x, y, w, h } = plot.rect;
+  const f = (cx, cy) => foundation[(cy - y) * w + (cx - x)];
+  for (let cy = y; cy < y + h; cy++) for (let cx = x; cx < x + w; cx++) { heights[cy * W + cx] = f(cx, cy); vegetation[cy * W + cx] = 0; }
+  for (let cy = y - blend; cy < y + h + blend; cy++) for (let cx = x - blend; cx < x + w + blend; cx++) {
+    if (cx < 0 || cy < 0 || cx >= W || cy >= H) continue;
+    if (cx >= x && cx < x + w && cy >= y && cy < y + h) continue;
+    const nx = clamp(cx, x, x + w - 1), ny = clamp(cy, y, y + h - 1);
+    const d = Math.max(Math.abs(cx - nx), Math.abs(cy - ny)), k = 1 - d / (blend + 1);
+    const i = cy * W + cx; heights[i] = heights[i] * (1 - k) + f(nx, ny) * k;
+  }
+}
+
+// Contract JSON: per-cell layers are row-major arrays; enum layers are index arrays + legend.
+// World placement (ZenScape): the grid is centred on world (0, 0); cell (i, j) has its centre at
+// world x = originX + i * cellSize, z = originZ + j * cellSize (+z south). World Y = height + seaY.
+export const ENGINE_SEA_Y = -40;
+export function worldOrigin(world) {
+  return { x: -((world.width - 1) * world.cellSize) / 2, z: -((world.height - 1) * world.cellSize) / 2 };
+}
+export function plotWorld(world, p) {
+  const o = worldOrigin(world), cs = world.cellSize;
+  return {
+    x: +(o.x + (p.rect.x - 0.5) * cs).toFixed(2), z: +(o.z + (p.rect.y - 0.5) * cs).toFixed(2),
+    w: p.rect.w * cs, d: p.rect.h * cs, baseY: +(p.baseHeight + ENGINE_SEA_Y).toFixed(2),
+    roadX: +(o.x + p.roadCell.x * cs).toFixed(2), roadZ: +(o.z + p.roadCell.y * cs).toFixed(2),
+  };
+}
+
+export function toContractJSON(world) {
+  const r2 = (a) => Array.from(a, (v) => Math.round(v * 100) / 100);
+  const r1 = (a) => Array.from(a, (v) => Math.round(v * 10) / 10);
+  return {
+    format: 'island.json', version: world.version, seed: world.seed,
+    grid: { width: world.width, height: world.height, cellSize: world.cellSize, origin: 'top-left, row-major, x east, y south', seaLevel: 0,
+      engine: { worldOriginX: worldOrigin(world).x, worldOriginZ: worldOrigin(world).z, seaY: ENGINE_SEA_Y, note: 'cell (i,j) centre = (worldOriginX + i*cellSize, worldOriginZ + j*cellSize); world Y = height + seaY' } },
+    legend: { terrain: TERRAIN, vegetation: VEGETATION, style: STYLE },
+    layers: {
+      height: r2(world.heights), slope: r1(world.slope),
+      terrain: Array.from(world.terrain), vegetation: Array.from(world.vegetation), style: Array.from(world.style),
+      road: Array.from(world.road), terraceLevel: Array.from(world.terraceLevel),
+    },
+    plots: world.plots.map((p) => ({ ...p, world: plotWorld(world, p) })), harbor: world.harbor, villages: world.villages, stats: world.stats,
+  };
+}

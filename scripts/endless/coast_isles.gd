@@ -20,6 +20,7 @@ extends RefCounted
 
 const LayoutOverrides = preload("res://scripts/layout_overrides.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
+const MedIsland = preload("res://scripts/endless/med_island.gd")
 
 ## LandField.SEA_Y (land_field.gd preloads this file).
 const SEA_Y := -40.0
@@ -59,7 +60,10 @@ var _r := PackedFloat64Array()
 var last_lift := 0.0
 
 ## The isles for this land, or null: seed 1's wilderness, no `--isles=0`.
+## The mediterranean world's one baked island (med_island.gd) takes their
+## place there, through the same members.
 static func make(land_seed: int, world_id: String) -> RefCounted:
+	if world_id == "mediterranean": return MedIsland.make(land_seed)
 	if land_seed != 1 or not world_id in ["wilderness","doors"]: return null
 	if "--isles=0" in LaunchArgs.user_args(): return null
 	return new()

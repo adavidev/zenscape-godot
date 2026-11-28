@@ -1,0 +1,50 @@
+# islandgen: the Mediterranean test island
+
+Bakes the island that `--world=mediterranean` stands on
+(`scripts/endless/world/profiles/mediterranean.gd`, stamped by
+`scripts/endless/med_island.gd`), and the `island.json` contract the city
+builder and the WFC buildings read. Plain Node (22+), no packages.
+
+```sh
+node tools/islandgen/run.mjs 1337 assets/islands/test_island   # island.json + island-preview.png
+node tools/islandgen/build-viewer.mjs scratch/island-viewer.html  # three.js preview, seed box to try others
+```
+
+Then `--world=mediterranean` (and `--island=<dir>` for another bake under
+`assets/islands/`). The game reads the file at start; re-import is not needed
+for a JSON change but the editor may want one for the preview PNG.
+
+## The island
+
+256 x 256 cells at 3 m (768 m square), centred on world (0, 0), +z south.
+Generation is about 0.2 s. From a seed:
+
+| Reference | Feature | Pass |
+|---|---|---|
+| Santorini (Oia, Fira) | caldera rim: a sheer cliff of red, black and rust volcanic beds into the sea, white cube houses on top | the high side of the island is cut into a wall; style `greek_cycladic`, painted in beds |
+| Cinque Terre, Portovenere | dry-stone terraces of vines and olives up steep slopes | mid slopes quantised into 1.8 m treads with stone risers (`terrace`, `terraceLevel`) |
+| Procida (Corricella), Hydra | one sheltered harbour with a quay, the town stacked round it | a cove carved below sea level with a flat shelf (`harbor`), the root of the path network |
+| Amalfi, Positano | towns in concave bowls opening to the sea | two amphitheatre hollows beside the cove |
+| Hydra | mule paths and stairs, no roads; bare grey hills | A* paths that take slope as cost (`road`), bare `rock` uplands |
+| Aegean / Ligurian coasts | rocky shore (scogli), rare pebble coves | beaches only in two short arcs, the rest rock |
+
+Vegetation tags (olive, cypress, maquis, vineyard, stone pine, prickly pear)
+are baked per cell for the dressing pass; the engine's spruce woods are off in
+this world.
+
+Sources: Cinque Terre National Park on dry-stone walls
+(parconazionale5terre.it), UNESCO Portovenere and Cinque Terre, the Santorini
+caldera (Wikipedia, NOAA Ocean Explorer), Procida (italia.it), Hydra (Lonely
+Planet), Mediterranean vegetation (Britannica, EUNIS maquis habitat).
+
+## island.json
+
+- `grid`: width, height, cellSize; `grid.engine`: worldOriginX/Z (cell (0,0)'s
+  centre in world), seaY (-40). World y = height + seaY.
+- `legend`: the enum names for the tag layers.
+- `layers`: row-major per cell: height (m over the sea), slope (deg), terrain,
+  vegetation, style, road (0/1), terraceLevel (-1 none).
+- `plots[]`: id, rect (cells), entranceEdge, roadCell, baseHeight,
+  heightRange, maxSlope, style, seed, edgeHints {N,E,S,W: road|plot|cliff|sea|open},
+  and `world` {x, z, w, d, baseY, roadX, roadZ} in metres.
+- `harbor`, `villages`, `stats`.
