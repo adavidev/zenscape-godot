@@ -69,9 +69,10 @@ const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t
 export function generateIsland(opts = {}) {
   const t0 = Date.now();
   const seed = opts.seed ?? 1337;
-  const W = opts.width ?? 256, H = opts.height ?? 256;
+  const W = opts.width ?? 512, H = opts.height ?? 512;
+  const G = W / 256; // the grid's size against the first 256 x 256 island (fractions of the tile scale with it)
   const cellSize = opts.cellSize ?? 3;          // metres
-  const peak = opts.peak ?? 200;                // noise amplitude in metres (actual summit ends up ~120-150 m)
+  const peak = opts.peak ?? 200 * Math.sqrt(G) * 1.15;                // noise amplitude in metres (actual summit ends up ~120-150 m)
   const terraceStep = opts.terraceStep ?? 1.8;  // metres per terrace
   const rand = mulberry32(seed);
   const N = makeNoise(rand);
@@ -119,12 +120,14 @@ export function generateIsland(opts = {}) {
     }
     if (shape === 'caldera') {
       const r = Math.hypot(dx, dy) / R;
-      const a = Math.atan2(dy, dx), off = Math.abs(Math.atan2(Math.sin(a - breach), Math.cos(a - breach)));
+      const a = Math.atan2(dy, dx) + N.fbm(dx * 6 + ox, dy * 6 + oy, 3) * 0.35, off = Math.abs(Math.atan2(Math.sin(a - breach), Math.cos(a - breach)));
+      // The crater's own wobble, so the lagoon is no circle (bays and slumps in its wall).
+      const rw = r - N.fbm(dx * 7 + ox + 31, dy * 7 + oy, 4) * 0.12 - N.ridged(dx * 16 + ox, dy * 16 + oy + 5, 3) * 0.03;
       const rim = calderaIn + 0.12;
       // Outer slope down to the coast, inner wall falling sheer to the lagoon.
-      let prof = r > rim ? 1 - smooth(rim, 1.0, r) : smooth(calderaIn - 0.02, rim, r);
+      let prof = rw > rim ? 1 - smooth(rim, 1.0, r) : smooth(calderaIn - 0.02, rim, rw);
       prof *= 1 - smooth(0.6, 0.25, off) * 0.98; // the breach
-      return { d: r, prof, inner: r < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, r) : 0, off };
+      return { d: r, prof, inner: rw < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, rw) : 0, off };
     }
     const d = Math.hypot(dx, dy) / R;
     return { d, prof: 1 - smooth(0.0, 1.0, d) * 0.6 };
@@ -134,16 +137,20 @@ export function generateIsland(opts = {}) {
   const baseAt = (u, v) => {
     const dx = u - 0.5, dy = v - 0.5;
     // Domain warp -> irregular coastline.
-    const wx = N.fbm(u * 3 + ox, v * 3 + oy, 4) * 0.12;
-    const wy = N.fbm(u * 3 + ox + 50, v * 3 + oy + 50, 4) * 0.12;
+    // Two scales of warp: the broad lobes, then headlands and inlets.
+    const wx = N.fbm(u * 3 + ox, v * 3 + oy, 4) * 0.12 + N.fbm(u * 11 + ox + 9, v * 11 + oy, 4) * 0.035;
+    const wy = N.fbm(u * 3 + ox + 50, v * 3 + oy + 50, 4) * 0.12 + N.fbm(u * 11 + ox, v * 11 + oy + 9, 4) * 0.035;
     const ang = Math.atan2(dy, dx);
-    const coastNoise = N.fbm(Math.cos(ang) * 1.6 + ox, Math.sin(ang) * 1.6 + oy, 4) * 0.09;
-    const f = form(dx + wx * (shape === 'caldera' ? 0.4 : 1), dy + wy * (shape === 'caldera' ? 0.4 : 1), coastNoise);
+    // Plain 2D noise (an angle-keyed one draws spokes from the centre).
+    const coastNoise = N.fbm(u * 3.2 + ox + 17, v * 3.2 + oy - 5, 4) * 0.11
+      + N.ridged(u * 9 + ox + 3, v * 9 + oy, 3) * 0.035 - 0.02;
+    const f = form(dx + wx * (shape === 'caldera' ? 0.6 : 1), dy + wy * (shape === 'caldera' ? 0.6 : 1), coastNoise);
     const d = f.d;
     const mask = 1 - smooth(0.45, 1.0, d);
     const side = (dx * cdx + dy * cdy) / 0.5; // -1 cove side .. +1 cliff side
     const rimBoost = shape === 'round' ? smooth(0.1, 0.8, side) : 0.5;
-    let h = 0.35 + 0.45 * N.fbm(u * 2.2 + ox, v * 2.2 + oy, 5) + 0.35 * N.ridged(u * 3 + ox, v * 3 + oy, 4);
+    let h = 0.33 + 0.42 * N.fbm(u * 2.2 + ox, v * 2.2 + oy, 6) + 0.33 * N.ridged(u * 3.4 + ox, v * 3.4 + oy, 5)
+      + 0.1 * N.fbm(u * 9 + ox + 21, v * 9 + oy, 4); // knolls and spurs
     h = h * (0.7 + 0.5 * rimBoost) * mask * (0.35 + 0.95 * f.prof);
     if (shape === 'round' && side > 0.25) {
       // The sheer seaward cliff on one side.
@@ -156,7 +163,7 @@ export function generateIsland(opts = {}) {
       const islet = 1 - smooth(0.0, 0.13, Math.hypot(dx - wx * 0.3, dy - wy * 0.3) / (islandR + coastNoise));
       if (islet > 0) h = Math.max(h, islet * 0.2 - 0.04 + 0.05 * N.ridged(u * 9 + ox, v * 9 + oy, 3) * islet);
       // The breach runs out to the open sea.
-      if (f.off < 0.32 && d < 1.05) h = Math.min(h, h * smooth(0.12, 0.32, f.off) - 0.15 * smooth(0.22, 0.08, f.off));
+      if (f.off < 0.32 && d < 1.05 && d > calderaIn * 0.75) h = Math.min(h, h * smooth(0.12, 0.32, f.off) - 0.15 * smooth(0.22, 0.08, f.off));
     }
     return h * peak * SHAPE_PEAK[shape] - (1 - mask) * 30 - 4;
   };
@@ -177,20 +184,21 @@ export function generateIsland(opts = {}) {
   };
   // Harbour cove (Procida / Hydra): a sheltered inlet carved below sea level, with a flat shelf around it.
   const cp = coastAlong(coveAngle);
-  const cove = { x: 0.5 + Math.cos(coveAngle) * (cp.r - 0.02), y: 0.5 + Math.sin(coveAngle) * (cp.r - 0.02), r: 0.055 };
+  const cove = { x: 0.5 + Math.cos(coveAngle) * (cp.r - 0.02 / G), y: 0.5 + Math.sin(coveAngle) * (cp.r - 0.02 / G), r: 0.055 / G * 1.35 };
   // Amphitheatre bowls (Amalfi / Cinque Terre): concave hollows opening to the sea either side of the cove.
   const bowls = [-1, 1].map((s) => {
     const a = coveAngle + s * (0.95 + rand() * 0.35), bp = coastAlong(a);
-    return { x: 0.5 + Math.cos(a) * (bp.r - 0.05), y: 0.5 + Math.sin(a) * (bp.r - 0.05), r: 0.06 + rand() * 0.02 };
+    return { x: 0.5 + Math.cos(a) * (bp.r - 0.05 / G), y: 0.5 + Math.sin(a) * (bp.r - 0.05 / G), r: (0.06 + rand() * 0.02) / G * 1.5 };
   });
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const u = x / (W - 1), v = y / (H - 1), i = y * W + x;
     let h = height[i];
-    const dc = Math.hypot(u - cove.x, v - cove.y) / cove.r;
+    const ca = Math.atan2(v - cove.y, u - cove.x);
+    const dc = Math.hypot(u - cove.x, v - cove.y) / (cove.r * (1 + 0.28 * N.fbm(Math.cos(ca) * 2 + ox, Math.sin(ca) * 2 + oy, 3)));
     if (dc < 1) h = Math.min(h, -6 + 4 * dc * dc);                 // water basin
     else if (dc < 1.6) h = Math.min(h, 1.6 + Math.max(0, h - 1.6) * smooth(1.25, 1.6, dc)); // quay shelf
     for (const b of bowls) {
-      const db = Math.hypot(u - b.x, v - b.y) / b.r;
+      const db = Math.hypot(u - b.x + N.fbm(u * 14, v * 14, 2) * b.r * 0.6, v - b.y) / b.r;
       if (db < 2.6) { const k = 1 - smooth(0, 2.6, db); if (h > 0) h = h * (1 - 0.4 * k) + 3 * k; }
     }
     height[i] = h;
@@ -306,7 +314,7 @@ export function generateIsland(opts = {}) {
   // Roads / mule paths: A* from the harbour to "village seeds" on buildable land.
   const road = new Uint8Array(n);
   const harborCells = []; for (let i = 0; i < n; i++) if (terrain[i] === T.harbor) harborCells.push(i);
-  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? 6, style, must: [S.greek_cycladic, S.italian_amalfi] });
+  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? Math.round(6 * G * 0.8), style, must: [S.greek_cycladic, S.italian_amalfi] });
   const root = harborCells.length ? harborCells[(harborCells.length / 2) | 0] : seeds[0];
   const nodes = [root, ...seeds];
   // Connect each seed to the nearest already-connected node (minimum spanning style).
@@ -324,7 +332,7 @@ export function generateIsland(opts = {}) {
   // Short spurs out of each village seed so plots can line up.
   for (const s of seeds) {
     for (let k = 0; k < 6; k++) {
-      const a = rand() * Math.PI * 2, L = 10 + rand() * 12;
+      const a = rand() * Math.PI * 2, L = (10 + rand() * 12) * Math.sqrt(G);
       const tx = clamp(Math.round((s % W) + Math.cos(a) * L), 1, W - 2);
       const ty = clamp(Math.round(((s / W) | 0) + Math.sin(a) * L), 1, H - 2);
       const ti = ty * W + tx;
@@ -384,7 +392,7 @@ function pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count, style, m
   }
   cand.sort((a, b) => b.score - a.score);
   const out = [];
-  const minD = Math.max(W, H) * 0.16;
+  const minD = Math.max(W, H) * 0.16 / Math.sqrt(W / 256);
   for (const st of must) { const c = cand.find((c) => style[c.i] === st); if (c) out.push(c); }
   for (const c of cand) {
     if (out.every((o) => Math.hypot(o.x - c.x, o.y - c.y) > minD)) out.push(c);
@@ -404,7 +412,7 @@ function astar({ W, H, height, terrain, slope, road, from, to, cellSize }) {
   g[from] = 0; heap.push(from, hfun(from));
   const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414]];
   let iter = 0;
-  while (heap.size && iter++ < 200000) {
+  while (heap.size && iter++ < 4000000) {
     const i = heap.pop();
     if (i === to) break;
     if (closed[i]) continue; closed[i] = 1;

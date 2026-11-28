@@ -92,11 +92,11 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9ec9dc');
   const seaFloorCol = '#1b5a6e';
-  scene.fog = new THREE.Fog('#9ec9dc', 900, 2200);
-  const camera = new THREE.PerspectiveCamera(42, view.clientWidth / view.clientHeight, 1, 4000);
-  camera.position.set(520, 420, 620);
+  scene.fog = new THREE.Fog('#9ec9dc', 1800, 4200);
+  const camera = new THREE.PerspectiveCamera(42, view.clientWidth / view.clientHeight, 1, 8000);
+  camera.position.set(950, 800, 1150);
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 20, 0); controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 60; controls.maxDistance = 1600;
+  controls.target.set(0, 20, 0); controls.maxPolarAngle = Math.PI * 0.47; controls.minDistance = 60; controls.maxDistance = 3200;
   controls.enableDamping = true;
   scene.add(new THREE.HemisphereLight('#fff6e0', '#4a6a70', 0.75));
   const sun = new THREE.DirectionalLight('#fff1d6', 0.85); sun.position.set(-400, 600, 300); scene.add(sun);
@@ -134,7 +134,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
     group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
     // Sea: transparent plane with a shallow-water tint from the depth under it.
-    const seaGeo = new THREE.PlaneGeometry(4000, 4000, 1, 1); seaGeo.rotateX(-Math.PI / 2);
+    const seaGeo = new THREE.PlaneGeometry(8000, 8000, 1, 1); seaGeo.rotateX(-Math.PI / 2);
     const sea = new THREE.Mesh(seaGeo, new THREE.MeshPhongMaterial({ color: '#1f8fa6', transparent: true, opacity: 0.8, shininess: 80, specular: '#bfe9f2' }));
     sea.position.y = 0.05; group.add(sea);
 

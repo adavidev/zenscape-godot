@@ -23,8 +23,8 @@ crater, a breach to the sea, an islet in the middle). Baked: `test_island`
 (round, 1337), `long_island` (long, 7), `twin_peaks` (twin, 7), `caldera`
 (caldera, 1337); `--island=<dir>` picks one.
 
-256 x 256 cells at 3 m (768 m square), centred on world (0, 0), +z south.
-Generation is about 0.2 s. From a seed:
+512 x 512 cells at 3 m (1536 m square), centred on world (0, 0), +z south.
+Generation is about 0.7 s. From a seed:
 
 | Reference | Feature | Pass |
 |---|---|---|

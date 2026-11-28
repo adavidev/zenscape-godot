@@ -13,7 +13,7 @@ extends "res://scripts/endless/world/profiles/wilderness.gd"
 ## is a sea bed and the island is the only land. No spruce woods (the island's
 ## own olive, cypress and pine layer comes with the town dressing).
 
-const ISLAND_HALF := 384.0
+const ISLAND_HALF := 768.0
 
 func _init() -> void:
 	super()
