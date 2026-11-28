@@ -17,7 +17,8 @@ extends Node3D
 ## click demolishes. Space pauses, +/- the sim speed, F1 the frame numbers.
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
-## ground mesh instead of LandStream), --island=res://path/island.json, --plain-look (no EndlessLook: a
+## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
+## test_island, long_island, twin_peaks, caldera; or a path to an island.json), --plain-look (no EndlessLook: a
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --town (a starter town placed on
 ## the island's plots, to look at and to measure), --hour=H (EndlessLook's).
@@ -64,7 +65,10 @@ func _ready() -> void:
 	var days := 0.0
 	var plain := "--plain-look" in args or DisplayServer.get_name() == "headless"
 	for a: String in args:
-		if a.begins_with("--island="): path = a.get_slice("=", 1)
+		if a.begins_with("--island="):
+			# A bake's directory under assets/islands/ (as the world stamp reads it), or a full path.
+			var want := a.get_slice("=", 1)
+			path = want if want.ends_with(".json") else "res://assets/islands/%s/island.json" % want
 		elif a.begins_with("--days="): days = float(a.get_slice("=", 1))
 	map = IslandMap.load_file(path)
 	if map == null:
