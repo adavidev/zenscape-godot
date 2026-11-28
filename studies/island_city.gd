@@ -16,7 +16,8 @@ extends Node3D
 ## click builds (hold to lay road), right click or Esc drops the tool, X then
 ## click demolishes. Space pauses, +/- the sim speed, F1 the frame numbers.
 ##
-## Flags: --island=res://path/island.json, --plain-look (no EndlessLook: a
+## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
+## ground mesh instead of LandStream), --island=res://path/island.json, --plain-look (no EndlessLook: a
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --town (a starter town placed on
 ## the island's plots, to look at and to measure), --hour=H (EndlessLook's).
@@ -55,6 +56,9 @@ var _laying := false
 var _last_cell := Vector2i(-1, -1)
 
 func _ready() -> void:
+	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
+	if WorldProfile.ids().has("mediterranean") and not "--world=" in " ".join(LaunchArgs.user_args()):
+		LaunchArgs.defaults.append("--world=mediterranean")
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH
 	var days := 0.0
@@ -80,7 +84,7 @@ func _ready() -> void:
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
 
 func _build_world(plain: bool) -> void:
-	var stamped := WorldProfile.wanted_id() == "mediterranean" and "mediterranean" in WorldProfile.ids()
+	var stamped := WorldProfile.wanted_id() == "mediterranean" and "mediterranean" in WorldProfile.ids() and not "--stand-in" in LaunchArgs.user_args()
 	if not plain:
 		look = preload("res://scripts/endless/endless_look.gd").new()
 		add_child(look)
