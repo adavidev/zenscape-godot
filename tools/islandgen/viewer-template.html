@@ -83,7 +83,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
       <span><i class="sw" style="background:#bfb5a3"></i>Harbour quay</span>
     </div>
   </details>
-  <p class="sub">Drag to orbit, scroll or pinch to zoom, right-drag to pan. The four baked islands show the real WFC buildings; any other seed shows placeholder blocks.</p>
+  <p class="sub">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Every island gets WFC buildings: the four baked ones show the engine's own towns, any other seed is laid out here by the same passes.</p>
   <p class="sub" id="townNote"></p>
 </div>
 <div class="stats" id="stats"></div>
@@ -216,12 +216,16 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
     group.userData = { w, vegGroup, bGroup, townGroup, vegCount, town: 0 };
     const key = w.shape + ':' + seed, file = BAKED[key];
     document.getElementById('baked').value = file ? key : '';
-    noteEl.textContent = file ? 'Loading the WFC town…' : '';
-    if (file) loadTown(file).then((t) => {
+    noteEl.textContent = 'Laying out the WFC town…';
+    // A baked island shows the engine's own town; any other seed is dressed here
+    // by the same passes ported to JS (medtown.js).
+    const townP = file ? loadTown(file).then((t) => ({ kit: t.kit, instances: t.instances, dy: 40, from: "the engine's dresser" }))
+      : loadKit().then((kit) => { const d = dressIsland(toContractJSON(w)); return { kit, instances: d.instances, dy: 0, from: `the browser in ${d.ms} ms` }; });
+    townP.then((t) => {
       if (group.userData.townGroup !== townGroup) return; // rebuilt meanwhile
       placeTown(t, townGroup); bGroup.visible = false; bGroup.userData.replaced = true;
       group.userData.town = t.instances.length;
-      noteEl.textContent = `WFC town: ${t.instances.length.toLocaleString()} kit pieces from the engine's dresser.`;
+      noteEl.textContent = `WFC town: ${t.instances.length.toLocaleString()} kit pieces, laid out by ${t.from}.`;
     }).catch((e) => { noteEl.textContent = 'Could not load the WFC town (' + e.message + '); showing placeholder blocks.'; });
   }
 
@@ -268,7 +272,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
     return townCache[name];
   }
   const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true }), trimMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  function placeTown({ kit, instances }, into) {
+  function placeTown({ kit, instances, dy }, into) {
     const byM = {};
     for (const it of instances) (byM[it.m] = byM[it.m] || []).push(it);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
@@ -277,8 +281,8 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
       for (const kind of ['wall', 'trim']) for (const geo of parts[kind]) {
         const im = new THREE.InstancedMesh(geo, kind === 'wall' ? wallMat : trimMat, list.length);
         list.forEach((it, k) => {
-          // Engine frame -> this page: same x/z, y lifted by 40 (the engine's sea is at -40).
-          im.setMatrixAt(k, m4.compose(p.set(it.p[0], it.p[1] + 40, it.p[2]), q.setFromAxisAngle(up, it.r), s.set(1, it.sy || 1, 1)));
+          // Engine frame -> this page: same x/z, y lifted by dy (40 for the engine's exports, its sea at -40).
+          im.setMatrixAt(k, m4.compose(p.set(it.p[0], it.p[1] + dy, it.p[2]), q.setFromAxisAngle(up, it.r), s.set(1, it.sy || 1, 1)));
           if (kind === 'wall') im.setColorAt(k, col.set(it.c));
         });
         if (kind === 'wall' && im.instanceColor) im.instanceColor.needsUpdate = true;
