@@ -513,6 +513,10 @@ export function toContractJSON(world) {
       terrain: Array.from(world.terrain), vegetation: Array.from(world.vegetation), style: Array.from(world.style),
       road: Array.from(world.road), terraceLevel: Array.from(world.terraceLevel),
     },
-    plots: world.plots.map((p) => ({ ...p, world: plotWorld(world, p) })), harbor: world.harbor, villages: world.villages, stats: world.stats,
+    plots: world.plots.map((p) => {
+      const hs = [];
+      for (let y = p.rect.y; y < p.rect.y + p.rect.h; y++) for (let x = p.rect.x; x < p.rect.x + p.rect.w; x++) hs.push(Math.round(world.heights[y * world.width + x] * 100) / 100);
+      return { ...p, heights: hs, world: plotWorld(world, p) }; // heights: m over the sea, row-major rect.w * rect.h
+    }), harbor: world.harbor, villages: world.villages, stats: world.stats,
   };
 }

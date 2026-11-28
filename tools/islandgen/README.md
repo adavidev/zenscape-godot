@@ -46,5 +46,6 @@ Planet), Mediterranean vegetation (Britannica, EUNIS maquis habitat).
   vegetation, style, road (0/1), terraceLevel (-1 none).
 - `plots[]`: id, rect (cells), entranceEdge, roadCell, baseHeight,
   heightRange, maxSlope, style, seed, edgeHints {N,E,S,W: road|plot|cliff|sea|open},
+  heights (per cell, m over the sea, row-major rect.w*rect.h),
   and `world` {x, z, w, d, baseY, roadX, roadZ} in metres.
 - `harbor`, `villages`, `stats`.
