@@ -11,7 +11,9 @@ extends Node3D
 ## (scripts/city/island_mesh.gd).
 ##
 ## Keys: WASD/arrows pan, Q/E turn, wheel or Z/C zoom, middle mouse drags.
-## 1-0 pick a building (1 road, 2 house, 3 farm, 4 fishery, 5 woodcutter,
+## 1 draws a street (click points, double click or Enter to finish, right
+## click undoes a point; steep runs turn to stairs, lamps line it), T lays
+## single road cells. 2-0 pick a building (2 house, 3 farm, 4 fishery, 5 woodcutter,
 ## 6 quarry, 7 olive grove, 8 press, 9 market, 0 chapel), R turns it, left
 ## click builds (hold to lay road), right click or Esc drops the tool, X then
 ## click demolishes. Space pauses, +/- the sim speed, F1 the frame numbers.
@@ -30,18 +32,24 @@ const Types = preload("res://scripts/city/building_types.gd")
 const RtsCamera = preload("res://scripts/city/rts_camera.gd")
 const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
+const StreetNet = preload("res://scripts/city/street_net.gd")
+const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
 const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
 const HOTKEYS := {
-	KEY_1: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
+	KEY_1: "street", KEY_T: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
 	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
 }
 
 var map: RefCounted
 var sim: RefCounted
+var streets: RefCounted
+var street_view: Node3D
+## The street being drawn: its clicked points (world).
+var drawing := PackedVector3Array()
 var view: Node3D
 var cam: Camera3D
 var look: Node3D
@@ -81,6 +89,12 @@ func _ready() -> void:
 	add_child(view)
 	view.setup(sim)
 	_hook_dresser()
+	streets = StreetNet.new(sim)
+	sim.set_meta("streets", streets)
+	street_view = StreetView.new()
+	street_view.name = "Streets"
+	add_child(street_view)
+	street_view.setup(streets)
 	_build_camera()
 	_build_hud()
 	if "--town" in args: starter_town()
@@ -199,11 +213,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		if HOTKEYS.has(e.physical_keycode):
 			tool = HOTKEYS[e.physical_keycode]
 			demolishing = false
+			drawing.clear()
+		elif (e.physical_keycode == KEY_ENTER or e.physical_keycode == KEY_KP_ENTER) and tool == "street":
+			_finish_street()
 		elif e.physical_keycode == KEY_R: rotation_q = (rotation_q + 1) % 4
 		elif e.physical_keycode == KEY_X:
 			demolishing = true
 			tool = ""
 		elif e.physical_keycode == KEY_ESCAPE:
+			if not drawing.is_empty():
+				drawing.clear()
+				return
 			tool = ""
 			demolishing = false
 		elif e.physical_keycode == KEY_SPACE: speed_i = 0 if speed_i != 0 else 1
@@ -212,9 +232,15 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+			if tool == "street" and not drawing.is_empty():
+				drawing.remove_at(drawing.size() - 1)
+				return
 			tool = ""
 			demolishing = false
 		if e.button_index == MOUSE_BUTTON_LEFT:
+			if tool == "street":
+				if e.pressed: _street_click(e.position, e.double_click)
+				return
 			_laying = e.pressed and tool == Types.ROAD
 			if e.pressed: _act(e.position)
 	if e is InputEventMouseMotion and _laying:
@@ -225,10 +251,25 @@ func _act(screen: Vector2) -> void:
 	if c == null: return
 	if c == _last_cell and _laying: return
 	_last_cell = c
-	if demolishing: sim.demolish(c)
+	if demolishing:
+		if not streets.remove_at(c): sim.demolish(c)
 	elif tool != "": sim.place(tool, _anchor(c), rotation_q)
 
 ## The rect's top-left for a building centred on cell `c`.
+## A click while drawing a street: a point, or (double click) the last point.
+func _street_click(screen: Vector2, last: bool) -> void:
+	var hit: Variant = cam.ground_hit(screen)
+	if hit == null: return
+	var p: Vector3 = hit
+	if drawing.is_empty() or Vector2(p.x - drawing[-1].x, p.z - drawing[-1].z).length() > 1.0:
+		drawing.append(p)
+	if last: _finish_street()
+
+func _finish_street() -> void:
+	if drawing.size() >= 2: streets.add(drawing)
+	drawing.clear()
+	street_view.hide_preview()
+
 func _anchor(c: Vector2i) -> Vector2i:
 	var s := Types.turned_size(tool, rotation_q)
 	return c - Vector2i((s.x - 1) / 2, (s.y - 1) / 2)
@@ -250,10 +291,28 @@ func _process(delta: float) -> void:
 
 func _update_ghost() -> void:
 	var vp := get_viewport()
+	if tool == "street" and vp != null:
+		view.hide_ghost()
+		var pts := drawing.duplicate()
+		var hit: Variant = cam.ground_hit(vp.get_mouse_position())
+		if hit != null: pts.append(hit)
+		if pts.size() < 2:
+			street_view.hide_preview()
+			_tip.text = "Street: click to start, click to bend, double click or Enter to finish  ·  right click undoes a point"
+			return
+		var plan: Dictionary = streets.plan(pts)
+		street_view.show_preview(plan.path, plan.stairs, String(plan.why) == "")
+		var steps := 0
+		for b: int in plan.stairs: steps += b
+		_tip.text = "Street %d m%s, %d stone%s  ·  double click or Enter to finish, right click undoes" % [
+			roundi(plan.length), "" if steps == 0 else " (stairs on the steep part)", int(plan.cost.get("stone", 0)),
+			"" if String(plan.why) == "" else "  ·  " + String(plan.why)]
+		return
+	street_view.hide_preview()
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 road  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:

@@ -15,6 +15,8 @@ const Types = preload("res://scripts/city/building_types.gd")
 
 signal placed(building: Dictionary)
 signal removed(building: Dictionary)
+## Lamps added, removed, lit or put out (street_net.gd; the villagers light them).
+signal lamps_changed
 
 var map: RefCounted
 var goods: Dictionary = {}
@@ -26,6 +28,10 @@ var buildings: Dictionary = {}
 var occupied := PackedInt32Array()
 ## Per cell: 1 where the player laid a road (island roads are map.road).
 var roads := PackedByteArray()
+## Per cell: 1 where a drawn street is stairs (street_net.gd).
+var stairs := PackedByteArray()
+## Street lamps: {id, cell, pos, street, side, lit} (street_net.gd).
+var lamps: Array = []
 var happiness := 0.5
 var _next_id := 1
 var _growth := 0.0
@@ -37,6 +43,7 @@ func _init(island: RefCounted) -> void:
 	var n: int = map.width * map.height
 	occupied.resize(n)
 	roads.resize(n)
+	stairs.resize(n)
 	for k: String in Types.START: goods[k] = float(Types.START[k])
 	people = Types.START_PEOPLE
 
@@ -45,6 +52,17 @@ func _init(island: RefCounted) -> void:
 func road_at(c: Vector2i) -> bool:
 	if not map.inside(c): return false
 	return roads[map.index(c)] != 0 or (map.is_road(c) and occupied[map.index(c)] == 0)
+
+func stairs_at(c: Vector2i) -> bool:
+	return map.inside(c) and stairs[map.index(c)] != 0
+
+## Lights or puts out a lamp by id.
+func set_lamp(lamp_id: int, lit: bool) -> void:
+	for l: Dictionary in lamps:
+		if int(l.id) == lamp_id and bool(l.lit) != lit:
+			l.lit = lit
+			lamps_changed.emit()
+			return
 
 func building_at(c: Vector2i) -> Dictionary:
 	if not map.inside(c): return {}
