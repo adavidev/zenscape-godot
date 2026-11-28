@@ -101,25 +101,28 @@ const YARD_IDS := ["court","yard_well","yard_cistern","yard_oven","yard_laundry"
 ## court shift them.
 const YARD_WEIGHTS := {
 	#             pave well cist oven laun coop veg  oliv vine bench shed pots nets citr gard
-	"house":      [0.7, 0.3, 0.4, 0.3, 0.9, 0.2, 0.3, 0.4, 0.7, 0.7, 0.2, 1.0, 0.0, 0.3, 0.0],
-	"farmhouse":  [0.3, 0.7, 0.5, 0.8, 0.6, 1.2, 1.4, 1.0, 0.7, 0.2, 0.6, 0.3, 0.0, 0.4, 0.0],
+	"house":      [0.7, 0.3, 0.4, 0.3, 1.2, 0.2, 0.3, 0.4, 1.1, 0.7, 0.2, 1.0, 0.0, 0.3, 0.0],
+	"farmhouse":  [0.3, 0.7, 0.5, 0.8, 0.8, 1.2, 1.4, 1.0, 1.0, 0.2, 0.6, 0.3, 0.0, 0.4, 0.0],
 	"workshop":   [1.4, 0.3, 0.3, 0.3, 0.2, 0.0, 0.0, 0.2, 0.3, 0.3, 1.2, 0.5, 0.0, 0.0, 0.0],
 	"harbor_shed":[1.0, 0.0, 0.2, 0.0, 0.2, 0.0, 0.0, 0.0, 0.1, 0.3, 0.6, 0.3, 1.6, 0.0, 0.0],
 	"chapel":     [2.0, 0.3, 0.6, 0.0, 0.0, 0.0, 0.0, 0.8, 0.3, 0.6, 0.0, 0.6, 0.0, 0.2, 0.0],
 	"market":     [2.0, 0.4, 0.2, 0.2, 0.0, 0.0, 0.0, 0.3, 1.0, 0.8, 0.2, 0.8, 0.0, 0.2, 0.0],
 }
 ## What runs along a courtyard's edge on the plot line: nothing, the
-## whitewashed wall, its gate, a dry-stone wall, a wooden fence, a hedge, or
-## a low wall under an iron rail.
-enum Bound {OPEN, WALL, GATE, DRYSTONE, FENCE, HEDGE, RAIL}
-const BOUND_IDS := ["","court_wall","court_gate","edge_drystone","edge_fence","edge_hedge","edge_rail"]
+## whitewashed wall, its gate, a dry-stone wall, a painted picket fence, a
+## hedge, a low wall under an iron rail, or a brick wall.
+enum Bound {OPEN, WALL, GATE, DRYSTONE, FENCE, HEDGE, RAIL, BRICK}
+const BOUND_IDS := ["","court_wall","court_gate","edge_drystone","edge_fence","edge_hedge","edge_rail","edge_brick"]
 const BOUND_STYLE := {
-	#                  open wall gate dry  fence hedge rail
-	"greek_cycladic":  [1.0, 2.0, 1.0, 1.2, 0.3, 0.6, 0.5],
-	"italian_amalfi":  [1.0, 1.0, 1.0, 0.6, 0.5, 1.0, 2.0],
-	"italian_ligurian":[1.0, 0.8, 1.0, 0.9, 1.0, 1.0, 1.5],
-	"hydra_stone":     [1.0, 1.0, 1.0, 2.0, 0.4, 0.6, 1.0],
+	#                  open wall gate dry  fence hedge rail brick
+	"greek_cycladic":  [1.0, 2.0, 1.0, 1.2, 0.6, 0.6, 0.5, 0.3],
+	"italian_amalfi":  [1.0, 1.0, 1.0, 0.6, 0.9, 1.0, 2.0, 1.4],
+	"italian_ligurian":[1.0, 0.8, 1.0, 0.9, 1.3, 1.0, 1.5, 1.4],
+	"hydra_stone":     [1.0, 1.0, 1.0, 2.0, 0.7, 0.6, 1.0, 0.6],
 }
+## Climbing vines on a ground-floor blank wall, by style (Italy's grapes
+## and wisteria, Greece's bougainvillea); a court wall gets one half as often.
+const VINE_CHANCE := {"greek_cycladic":0.25,"italian_amalfi":0.4,"italian_ligurian":0.35,"hydra_stone":0.25}
 
 enum Cell {AIR, ROOM, EARTH}
 
@@ -176,6 +179,7 @@ class _Site:
 	var roof_slots: Array = []      # [x, y, top]
 	var roof_choice: PackedInt32Array
 	var stair_cell := Vector2i(-1,-1)
+	var stepped := {}                # court cells that are steps
 	var door := [-1,-1,0,0]         # x, y, level, dir
 	var modules: Array = []
 
@@ -635,6 +639,9 @@ static func _dress(b: _Site) -> void:
 	# The courtyard: what each cell holds, and what runs along the plot line.
 	_yard(b)
 	_bounds(b)
+	# Washing lines across the yards, vines up the walls.
+	_lines(b)
+	_vines(b)
 	# Bridges to the neighbours: an arch over the lane from a room two
 	# storeys tall on that edge (the middle one), carrying a room across.
 	for e in b.links:
@@ -686,6 +693,7 @@ static func _yard(b: _Site) -> void:
 				if b.inside(n) and b.court[b.at(n.x,n.y)] == 1 and b.step[b.at(n.x,n.y)] == b.step[i]+1: up = d
 			if up >= 0:
 				b.add("court_steps",x,y,b.step[i],(up+2)%4)
+				b.stepped[Vector2i(x,y)] = true
 				continue
 			index[Vector2i(x,y)] = cells.size()
 			cells.append(Vector2i(x,y))
@@ -785,7 +793,7 @@ static func _bounds(b: _Site) -> void:
 				if b.inside(c+DIRS[d]): continue
 				if b.walk[i] == 1 and d%2 == b.downhill%2: continue
 				var hint: String = b.hints[d]
-				var w := PackedFloat32Array([0,0,0,0,0,0,0])
+				var w := PackedFloat32Array([0,0,0,0,0,0,0,0])
 				var slot := Vector3i(x,y,d)
 				if slot == gate:
 					w[Bound.GATE] = 1.0
@@ -793,15 +801,15 @@ static func _bounds(b: _Site) -> void:
 					w[Bound.WALL] = 1.0
 				elif hint == "plot":
 					if d >= 2 and b.type != "farmhouse": continue
-					w = PackedFloat32Array([1.2,0.5,0,0.6,0.8,1.0,0.3])
+					w = PackedFloat32Array([1.2,0.5,0,0.6,1.1,1.0,0.3,0.6])
 					if b.type == "farmhouse": w[Bound.OPEN] = 0.0
 				elif hint == "road":
 					if not homes: continue
-					w = PackedFloat32Array([0,1.0,0,0.6,0.5,0.7,0.8])
+					w = PackedFloat32Array([0,1.0,0,0.6,0.8,0.7,0.8,0.7])
 				elif hint == "sea" or hint == "cliff":
-					w = PackedFloat32Array([0,1.0,0,0.4,0,0,2.0])
+					w = PackedFloat32Array([0,1.0,0,0.4,0,0,2.0,0.3])
 				else:
-					w = PackedFloat32Array([0.4,1.0,0,0.8,0.7,0.8,0.6])
+					w = PackedFloat32Array([0.4,1.0,0,0.8,1.0,0.8,0.6,0.7])
 				if b.type == "farmhouse":
 					w[Bound.DRYSTONE] *= 3.0
 					w[Bound.FENCE] *= 1.5
@@ -830,6 +838,51 @@ static func _bounds(b: _Site) -> void:
 		var pick: int = solved.choice[k] if solved.ok else (Bound.GATE if s == gate else Bound.WALL)
 		if pick == Bound.OPEN: continue
 		b.add(BOUND_IDS[pick],s.x,s.y,b.step[b.at(s.x,s.y)],s.z)
+
+## A washing line strung a storey up across a court cell, from wall to
+## wall where rooms two storeys tall stand either side (an inner garden, a
+## court between wings), or from the house across the walkway or yard to
+## the neighbour beyond the plot line now and then.
+static func _lines(b: _Site) -> void:
+	for y in range(b.h):
+		for x in range(b.w):
+			var i := b.at(x,y)
+			var c := Vector2i(x,y)
+			if b.court[i] == 0 or b.stepped.has(c) or c == b.stair_cell: continue
+			for d in [0,1]:
+				var a := c+DIRS[d]
+				var o := c-DIRS[d]
+				var tall_a := _tall_beside(b,a,b.step[i])
+				var tall_o := _tall_beside(b,o,b.step[i])
+				var p := 0.0
+				if tall_a and tall_o: p = 0.6
+				elif tall_a and not b.inside(o) and b.hints[(d+2)%4] in ["plot","road"]: p = 0.3
+				elif tall_o and not b.inside(a) and b.hints[d] in ["plot","road"]: p = 0.3
+				if p > 0.0 and b.rng.randf() < p:
+					b.add("line_across",x,y,b.step[i]+1,1 if d == 0 else 0)
+					break
+
+static func _tall_beside(b: _Site, c: Vector2i, floor_step: int) -> bool:
+	if not b.inside(c): return false
+	var j := b.at(c.x,c.y)
+	return b.room[j] == 1 and b.top[j] >= floor_step+2 and b.step[j] <= floor_step+1
+
+## Vines: up a ground-floor blank (or niche) wall onto a court, a lane or
+## open ground; and over the plot line's walls, half as high.
+static func _vines(b: _Site) -> void:
+	var p: float = VINE_CHANCE[b.style]
+	for s in range(b.face_slots.size()):
+		var f: Array = b.face_slots[s]
+		if f[2] != b.step[b.at(f[0],f[1])]: continue
+		if not b.face_choice[s] in [Face.BLANK,Face.NICHE]: continue
+		var n := Vector2i(f[0],f[1])+DIRS[f[3]]
+		if b.inside(n):
+			if b.court[b.at(n.x,n.y)] == 0: continue
+		elif b.hints[f[3]] == "plot": continue
+		if b.rng.randf() < p: b.add("wall_vine",f[0],f[1],f[2],f[3])
+	for m in b.modules.duplicate():
+		if m.moduleId in ["court_wall","edge_brick","edge_drystone"] and b.rng.randf() < p*0.5:
+			b.add("wall_vine",m.x,m.y,m.level,m.rotation,{"scaleY":0.55})
 
 static func _stair(b: _Site) -> void:
 	for y in range(b.h):
@@ -906,7 +959,7 @@ static func _tables() -> void:
 	for k in range(Bound.size()): _bound_next[k] = _mask([k,Bound.OPEN,Bound.GATE])
 	_bound_next[Bound.OPEN] = (1 << Bound.size())-1
 	_bound_next[Bound.GATE] = (1 << Bound.size())-1
-	for pair in [[Bound.WALL,Bound.RAIL],[Bound.HEDGE,Bound.FENCE],[Bound.HEDGE,Bound.DRYSTONE]]:
+	for pair in [[Bound.WALL,Bound.RAIL],[Bound.HEDGE,Bound.FENCE],[Bound.HEDGE,Bound.DRYSTONE],[Bound.BRICK,Bound.WALL],[Bound.BRICK,Bound.RAIL]]:
 		_bound_next[pair[0]] |= 1 << pair[1]
 		_bound_next[pair[1]] |= 1 << pair[0]
 

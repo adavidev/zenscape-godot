@@ -99,7 +99,7 @@ func _buildings() -> void:
 	for id in ["garden","court_steps","court","stair","wall_loggia"]:
 		check(seen.has(id),"Some houses have a %s" % id)
 	for id in Kit.PIECES:
-		if id.begins_with("yard_") or id.begins_with("edge_"): check(seen.has(id),"Some yards have a %s" % id)
+		if id.begins_with("yard_") or id.begins_with("edge_") or id in ["wall_vine","line_across"]: check(seen.has(id),"Some yards have a %s" % id)
 	check(blocked.is_empty(),"Nothing stands in front of a door (%d: %s)" % [blocked.size(),blocked.slice(0,3)])
 	check(doubled == 0,"One piece at most a stretch of plot line (%d doubled)" % doubled)
 	# A plot asking for a bridge to its north neighbour gets one, from a

@@ -115,9 +115,17 @@ of plots this way.
   The cell before the door, the gate's, the stair's and the walkway's
   stay clear (paving or pots). A piece turns its back to the house.
 - Plot lines: each court edge on the plot line gets a whitewashed wall, a
-  dry-stone wall, a fence, a hedge, a railed wall or nothing, by the
-  solver. A run meets only its own kind, its kin (wall and railed wall,
-  hedge and fence or dry stone), an opening or the gate. A plot builds
+  dry-stone wall, a painted picket fence, a hedge, a railed wall, a brick
+  wall or nothing, by the solver. A run meets only its own kind, its kin
+  (wall, railed wall and brick; hedge and fence or dry stone), an opening
+  or the gate. Brick is mostly Italian.
+- Vines and washing lines: ground-floor blank walls onto a court or lane
+  take a climbing vine (grapes in Italy, bougainvillea in Greece) a quarter
+  to two fifths of the time, and court, brick and dry-stone walls half as
+  often (wall_vine, scaled down). Roof pergolas carry grapes. A washing
+  line is strung a storey up across a court cell between two tall wings
+  (line_across, 6 in 10), or from the house across a walkway or yard to
+  the neighbour or lane (3 in 10). A plot builds
   the line it shares with a neighbour on its south and east sides only,
   so two neighbours never both build it. Sea and cliff sides get railed
   walls, farms dry stone and fences, roads (for homes) walls and hedges.

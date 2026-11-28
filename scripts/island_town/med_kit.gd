@@ -32,7 +32,7 @@ const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall
 	"garden","court_steps","link_arch",
 	"yard_well","yard_cistern","yard_oven","yard_laundry","yard_coop","yard_veg","yard_olive","yard_vine",
 	"yard_bench","yard_shed","yard_pots","yard_nets","yard_citrus",
-	"edge_drystone","edge_fence","edge_hedge","edge_rail"]
+	"edge_drystone","edge_fence","edge_hedge","edge_rail","edge_brick","wall_vine","line_across"]
 
 ## Colours (sRGB; turned linear as they are written).
 const PALETTE := {
@@ -116,6 +116,9 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"edge_fence": _fence(g,p)
 		"edge_hedge": _hedge(g,p)
 		"edge_rail": _rail(g,p)
+		"edge_brick": _brick(g,p)
+		"wall_vine": _wall_vine(g,p)
+		"line_across": _line_across(g,p)
 		"plinth": g.box(Vector3(-H,-1.0,-H),Vector3(H,0.0,H),p.plinth,p.plinth_tint)
 		_: g.box(Vector3(-H,0,-H),Vector3(H,STOREY,H),Color.MAGENTA,false)
 	if not is_equal_approx(cell,CELL): g.stretch(cell/CELL)
@@ -303,6 +306,9 @@ static func _pergola(g: _Geo, p: Dictionary) -> void:
 		var c := Vector3(r.randf_range(-1.6,1.6),hgt+0.25,r.randf_range(-1.6,1.6))
 		var s := Vector3(r.randf_range(0.3,0.6),r.randf_range(0.15,0.3),r.randf_range(0.3,0.6))
 		g.box(c-s,c+s,p.leaf.lightened(r.randf_range(-0.1,0.15)),false)
+		if i%3 == 0:
+			var f := Vector3(c.x,hgt+0.06,c.z)
+			g.box(f-Vector3(0.1,0.18,0.1),f+Vector3(0.1,0.0,0.1),GRAPES,false)
 
 static func _chimney(g: _Geo, p: Dictionary) -> void:
 	_slab(g,p,true)
@@ -693,15 +699,17 @@ static func _drystone(g: _Geo, p: Dictionary) -> void:
 			g.box(Vector3(x,y0,z0+inset+course*0.04),Vector3(x+run_len-0.02,top,H-inset),st.lightened(r.randf_range(-0.12,0.1)),false)
 			x += run_len
 
-## A low fence of posts and two rails.
+## A picket fence painted in the trim colour, between two stout posts.
 static func _fence(g: _Geo, p: Dictionary) -> void:
 	var z := H-0.12
-	var wood: Color = p.wood.lightened(0.1)
-	for k in range(5):
-		var x := -H+0.05+k*(CELL-0.1)/4.0
-		g.box(Vector3(x-0.05,-0.1,z-0.05),Vector3(x+0.05,1.1,z+0.05),wood,false)
-	for y in [0.45,0.9]:
-		g.box(Vector3(-H,y,z-0.03),Vector3(H,y+0.08,z+0.03),wood,false)
+	var paint: Color = p.trim.lightened(0.15)
+	for x in [-H+0.08,H-0.08]:
+		g.box(Vector3(x-0.08,-0.1,z-0.08),Vector3(x+0.08,1.25,z+0.08),Color.WHITE,true)
+	for y in [0.3,0.85]:
+		g.box(Vector3(-H,y,z-0.04),Vector3(H,y+0.08,z-0.01),paint.darkened(0.15),false)
+	for k in range(12):
+		var x := -H+0.3+k*(CELL-0.6)/11.0
+		g.box(Vector3(x-0.06,-0.05,z),Vector3(x+0.06,1.05+0.05*(k%2),z+0.04),paint,false)
 
 ## A clipped hedge on a stone kerb, bougainvillea through it here and there.
 static func _hedge(g: _Geo, p: Dictionary) -> void:
@@ -727,6 +735,63 @@ static func _rail(g: _Geo, p: Dictionary) -> void:
 		var x := -H+0.1+k*(CELL-0.2)/8.0
 		g.box(Vector3(x-0.02,0.76,z-0.02),Vector3(x+0.02,1.25,z+0.02),p.rail,false)
 	g.box(Vector3(-H,1.22,z-0.035),Vector3(H,1.28,z+0.035),p.rail,false)
+
+const BRICK := Color("a5523a")
+const MORTAR := Color("d8cfc0")
+const GRAPES := Color("4e2a57")
+const BOUGAINVILLEA := Color("c23f86")
+
+## A brick garden wall in running bond, pale mortar in the joints, a stone
+## coping on top.
+static func _brick(g: _Geo, p: Dictionary) -> void:
+	var z0 := H-0.28
+	g.box(Vector3(-H,-0.1,z0+0.02),Vector3(H,1.3,H-0.02),MORTAR,false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 11
+	var course := 0.22
+	for k in range(6):
+		var y0 := -0.1+k*course
+		var x := -H+(0.0 if k%2 == 0 else -0.5)
+		while x < H-0.01:
+			var x0 := maxf(x,-H)
+			var x1 := minf(x+1.0,H)
+			g.box(Vector3(x0+0.015,y0+0.015,z0),Vector3(x1-0.015,y0+course-0.015,H),BRICK.lightened(r.randf_range(-0.1,0.08)),false)
+			x += 1.0
+	g.box(Vector3(-H,1.22,z0-0.04),Vector3(H,1.34,H+0.04),p.stone.lightened(0.1),false)
+
+## A vine up the wall before the +Z face: a woody stem, leaf clumps, and
+## grapes (Italy) or bougainvillea flowers (Greece, Hydra).
+static func _wall_vine(g: _Geo, p: Dictionary) -> void:
+	var z := H
+	g.box(Vector3(-0.08,0.0,z),Vector3(0.08,2.0,z+0.1),p.wood.darkened(0.2),false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 23
+	var flower: Color = GRAPES if p.get("citrus",false) else BOUGAINVILLEA
+	for k in range(8):
+		var c := Vector3(r.randf_range(-1.3,1.3),r.randf_range(1.2,2.9),z+0.12)
+		var e := Vector3(r.randf_range(0.3,0.55),r.randf_range(0.2,0.35),0.12)
+		g.box(c-e,c+e,p.leaf.lightened(r.randf_range(-0.15,0.1)),false)
+		if k%2 == 0:
+			var f := c+Vector3(r.randf_range(-e.x,e.x)*0.6,-e.y,0.08)
+			var fe := Vector3(0.12,0.16,0.08) if flower == GRAPES else Vector3(0.2,0.14,0.08)
+			g.box(f-fe,f+fe,flower,false)
+
+## A washing line across the cell along x, a storey up from the court:
+## brackets on the walls each side, the wash pegged out between.
+static func _line_across(g: _Geo, _p: Dictionary) -> void:
+	var y := 1.0
+	for x in [-H,H-0.12]:
+		g.box(Vector3(x,y-0.05,-0.04),Vector3(x+0.12,y+0.05,0.04),Color("4a4d50"),false)
+	g.box(Vector3(-H,y-0.01,-0.01),Vector3(H,y+0.01,0.01),Color("dddddd"),false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 4
+	var x := -H+0.35
+	var k := 0
+	while x < H-0.6:
+		var wdt := r.randf_range(0.35,0.6)
+		g.box(Vector3(x,y-r.randf_range(0.45,0.85),-0.02),Vector3(x+wdt,y,0.02),CLOTHES[k%CLOTHES.size()],false)
+		x += wdt+r.randf_range(0.1,0.3)
+		k += 1
 
 # --- geometry ------------------------------------------------------------------
 
