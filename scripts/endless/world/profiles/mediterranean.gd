@@ -4,7 +4,7 @@ extends "res://scripts/endless/world/profiles/wilderness.gd"
 ## (scripts/endless/med_island.gd, through the coast isles' seam): a
 ## Santorini caldera rim, Cinque Terre terraces, a Procida harbour cove, mule
 ## paths and building plots, from the generator in tools/islandgen/
-## (--island=<dir> another bake under assets/islands/). Small on purpose: the
+## (--island=<dir> another bake under assets/islands/: test_island, long_island, twin_peaks, caldera). Small on purpose: the
 ## whole island is in view from the strategy camera, a test bed for how much
 ## town the engine holds at frame rate.
 ##

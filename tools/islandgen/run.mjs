@@ -5,8 +5,9 @@ import { deflateSync } from 'node:zlib';
 
 const seed = +(process.argv[2] ?? 1337);
 const out = process.argv[3] ?? '.';
+const shape = process.argv[4]; // round | long | twin | caldera (default: from the seed)
 mkdirSync(out, { recursive: true });
-const world = generateIsland({ seed });
+const world = generateIsland({ seed, shape });
 writeFileSync(`${out}/island.json`, JSON.stringify(toContractJSON(world)));
 console.log(JSON.stringify(world.stats, null, 1));
 

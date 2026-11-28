@@ -6,7 +6,7 @@ Bakes the island that `--world=mediterranean` stands on
 builder and the WFC buildings read. Plain Node (22+), no packages.
 
 ```sh
-node tools/islandgen/run.mjs 1337 assets/islands/test_island   # island.json + island-preview.png
+node tools/islandgen/run.mjs 1337 assets/islands/test_island [round|long|twin|caldera]   # island.json + island-preview.png
 node tools/islandgen/build-viewer.mjs scratch/island-viewer.html  # three.js preview, seed box to try others
 ```
 
@@ -15,6 +15,13 @@ Then `--world=mediterranean` (and `--island=<dir>` for another bake under
 for a JSON change but the editor may want one for the preview PNG.
 
 ## The island
+
+Four shapes (the fourth argument, else picked by the seed): `round` (one
+massif, a sheer cliff on one side), `long` (a narrow ridge, peaks along its
+spine), `twin` (two peaks and a saddle), `caldera` (a ring round a flooded
+crater, a breach to the sea, an islet in the middle). Baked: `test_island`
+(round, 1337), `long_island` (long, 7), `twin_peaks` (twin, 7), `caldera`
+(caldera, 1337); `--island=<dir>` picks one.
 
 256 x 256 cells at 3 m (768 m square), centred on world (0, 0), +z south.
 Generation is about 0.2 s. From a seed:
@@ -46,6 +53,7 @@ Planet), Mediterranean vegetation (Britannica, EUNIS maquis habitat).
   vegetation, style, road (0/1), terraceLevel (-1 none).
 - `plots[]`: id, rect (cells), entranceEdge, roadCell, baseHeight,
   heightRange, maxSlope, style, seed, edgeHints {N,E,S,W: road|plot|cliff|sea|open},
-  heights (per cell, m over the sea, row-major rect.w*rect.h),
+  heights (per cell, m over the sea, row-major rect.w*rect.h), yaw (radians about up, local S faces downhill: atan2(out.x, out.z)), downhill {x, z},
   and `world` {x, z, w, d, baseY, roadX, roadZ} in metres.
-- `harbor`, `villages`, `stats`.
+- `layers.contourBand`: floor(height / grid.engine.contourStep), one storey (3.2 m) bands, -1 sea.
+- `shape`, `harbor`, `villages`, `stats`.

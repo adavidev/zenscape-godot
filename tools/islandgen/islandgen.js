@@ -9,6 +9,9 @@
 export const TERRAIN = ['sea', 'beach', 'cliff', 'terrace', 'buildable', 'rock', 'harbor'];
 export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear'];
 export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
+export const SHAPES = ['round', 'long', 'twin', 'caldera'];
+// Smaller land climbs more gently, or it is all cliff.
+const SHAPE_PEAK = { round: 1, long: 0.55, twin: 0.62, caldera: 0.55 };
 
 const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
 const V = Object.fromEntries(VEGETATION.map((n, i) => [n, i]));
@@ -74,45 +77,103 @@ export function generateIsland(opts = {}) {
   const N = makeNoise(rand);
   const n = W * H;
 
-  // Island orientation: the caldera cliff faces `cliffDir`, the harbour cove faces the opposite way.
+  // The island's shape, one of SHAPES (opts.shape, else from the seed):
+  //   round    one massif, a sheer cliff cut on one side (Santorini's outer coast)
+  //   long     a narrow ridge island, peaks strung along its spine (Hydra, Kythnos)
+  //   twin     two peaks with a saddle between (Nisyros, Salina's twin cones)
+  //   caldera  a ring of land round a flooded crater, a breach to the sea and a
+  //            little volcanic islet in the middle (Santorini proper)
+  const shape = SHAPES.includes(opts.shape) ? opts.shape : SHAPES[(rand() * SHAPES.length) | 0];
   const cliffAngle = rand() * Math.PI * 2;
   const cdx = Math.cos(cliffAngle), cdy = Math.sin(cliffAngle);
   const coveAngle = cliffAngle + Math.PI + (rand() - 0.5) * 0.8;
   const ox = rand() * 1000, oy = rand() * 1000;
   const islandR = opts.islandRadius ?? 0.46; // fraction of the tile
+  // The long axis (long, twin) and the caldera's breach.
+  const axis = rand() * Math.PI;
+  const ax = Math.cos(axis), ay = Math.sin(axis);
+  const twinSplit = 0.14 + rand() * 0.04, twinLean = 0.75 + rand() * 0.25; // second peak's share of the first
+  const breach = cliffAngle; // the caldera opens where the round island has its cliff
+  const calderaIn = 0.36 + rand() * 0.05; // inner wall radius, share of the outer
+
+  // Per shape: d (0 centre .. 1 the coast, past 1 sea) and prof (0..1, the massif's
+  // height share there); `cut` the sheer seaward cliff weight.
+  const form = (dx, dy, wobble) => {
+    const along = dx * ax + dy * ay, across = -dx * ay + dy * ax;
+    const R = islandR + wobble;
+    if (shape === 'long') {
+      const d = Math.hypot(along / (R * 1.08), across / (R * 0.52));
+      const spine = 1 - Math.min(1, Math.abs(across) / (R * 0.52));
+      const along01 = along / (R * 1.08);
+      // Peaks strung along the spine.
+      const string = 0.65 + 0.35 * Math.cos(along01 * Math.PI * 2.4 + ox);
+      return { d, prof: spine * spine * (0.55 + 0.45 * string) * (1 - smooth(0.7, 1.0, Math.abs(along01))) };
+    }
+    if (shape === 'twin') {
+      const r1 = Math.hypot(along - twinSplit, across) / (R * 0.62);
+      const r2 = Math.hypot(along + twinSplit, across) / (R * 0.58);
+      const k = 0.6, hh = clamp(0.5 + 0.5 * (r2 - r1) / k, 0, 1);
+      const d = r2 * (1 - hh) + r1 * hh - k * hh * (1 - hh); // smooth min of the two
+      const p1 = Math.max(0, 1 - r1 * 1.15), p2 = Math.max(0, 1 - r2 * 1.15) * twinLean;
+      return { d, prof: Math.max(p1 * p1 * (3 - 2 * p1), p2 * p2 * (3 - 2 * p2)) };
+    }
+    if (shape === 'caldera') {
+      const r = Math.hypot(dx, dy) / R;
+      const a = Math.atan2(dy, dx), off = Math.abs(Math.atan2(Math.sin(a - breach), Math.cos(a - breach)));
+      const rim = calderaIn + 0.12;
+      // Outer slope down to the coast, inner wall falling sheer to the lagoon.
+      let prof = r > rim ? 1 - smooth(rim, 1.0, r) : smooth(calderaIn - 0.02, rim, r);
+      prof *= 1 - smooth(0.6, 0.25, off) * 0.98; // the breach
+      return { d: r, prof, inner: r < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, r) : 0, off };
+    }
+    const d = Math.hypot(dx, dy) / R;
+    return { d, prof: 1 - smooth(0.0, 1.0, d) * 0.6 };
+  };
 
   const height = new Float32Array(n);
   const baseAt = (u, v) => {
     const dx = u - 0.5, dy = v - 0.5;
-    // Domain-warped radial falloff -> irregular coastline.
+    // Domain warp -> irregular coastline.
     const wx = N.fbm(u * 3 + ox, v * 3 + oy, 4) * 0.12;
     const wy = N.fbm(u * 3 + ox + 50, v * 3 + oy + 50, 4) * 0.12;
     const ang = Math.atan2(dy, dx);
     const coastNoise = N.fbm(Math.cos(ang) * 1.6 + ox, Math.sin(ang) * 1.6 + oy, 4) * 0.09;
-    const d = Math.hypot(dx + wx, dy + wy) / (islandR + coastNoise);
+    const f = form(dx + wx * (shape === 'caldera' ? 0.4 : 1), dy + wy * (shape === 'caldera' ? 0.4 : 1), coastNoise);
+    const d = f.d;
     const mask = 1 - smooth(0.45, 1.0, d);
     const side = (dx * cdx + dy * cdy) / 0.5; // -1 cove side .. +1 cliff side
-    const rimBoost = smooth(0.1, 0.8, side);
+    const rimBoost = shape === 'round' ? smooth(0.1, 0.8, side) : 0.5;
     let h = 0.35 + 0.45 * N.fbm(u * 2.2 + ox, v * 2.2 + oy, 5) + 0.35 * N.ridged(u * 3 + ox, v * 3 + oy, 4);
-    h = h * (0.7 + 0.5 * rimBoost) * mask;
-    // Caldera cliff: on the cliff side, cut a near-vertical wall into the sea.
-    if (side > 0.25) {
+    h = h * (0.7 + 0.5 * rimBoost) * mask * (0.35 + 0.95 * f.prof);
+    if (shape === 'round' && side > 0.25) {
+      // The sheer seaward cliff on one side.
       const edge = smooth(0.78, 0.88, d), k = smooth(0.25, 0.6, side);
       h = h * (1 - edge * k) - edge * k * 0.3;
     }
-    // Steeper shore everywhere (Mediterranean coasts are mostly rocky, beaches are rare).
-    return h * peak - (1 - mask) * 30 - 4;
+    if (shape === 'caldera') {
+      // The flooded crater, deep, and the islet of new lava in its middle.
+      if (f.inner > 0) h = h * (1 - f.inner) - f.inner * 0.22;
+      const islet = 1 - smooth(0.0, 0.13, Math.hypot(dx - wx * 0.3, dy - wy * 0.3) / (islandR + coastNoise));
+      if (islet > 0) h = Math.max(h, islet * 0.2 - 0.04 + 0.05 * N.ridged(u * 9 + ox, v * 9 + oy, 3) * islet);
+      // The breach runs out to the open sea.
+      if (f.off < 0.32 && d < 1.05) h = Math.min(h, h * smooth(0.12, 0.32, f.off) - 0.15 * smooth(0.22, 0.08, f.off));
+    }
+    return h * peak * SHAPE_PEAK[shape] - (1 - mask) * 30 - 4;
   };
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) height[y * W + x] = baseAt(x / (W - 1), y / (H - 1));
 
-  // Find the coastline along a ray from the centre.
+  // Find the outer coastline along a ray from the centre (past any lagoon).
   const coastAlong = (a) => {
-    for (let r = 0.05; r < 0.7; r += 0.004) {
+    let onLand = false;
+    for (let r = 0.0; r < 0.7; r += 0.004) {
       const u = 0.5 + Math.cos(a) * r, v = 0.5 + Math.sin(a) * r;
       const x = Math.round(u * (W - 1)), y = Math.round(v * (H - 1));
-      if (x < 0 || y < 0 || x >= W || y >= H || height[y * W + x] <= 0) return { u, v, r };
+      if (x < 0 || y < 0 || x >= W || y >= H) return { u, v, r };
+      const land = height[y * W + x] > 0;
+      if (land && r > (shape === 'caldera' ? islandR * calderaIn : 0)) onLand = true;
+      if (onLand && !land) return { u, v, r };
     }
-    return { u: 0.5, v: 0.5, r: 0 };
+    return { u: 0.5, v: 0.5, r: 0.3 };
   };
   // Harbour cove (Procida / Hydra): a sheltered inlet carved below sea level, with a flat shelf around it.
   const cp = coastAlong(coveAngle);
@@ -245,7 +306,7 @@ export function generateIsland(opts = {}) {
   // Roads / mule paths: A* from the harbour to "village seeds" on buildable land.
   const road = new Uint8Array(n);
   const harborCells = []; for (let i = 0; i < n; i++) if (terrain[i] === T.harbor) harborCells.push(i);
-  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? 5, style, must: [S.greek_cycladic, S.italian_amalfi] });
+  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? 6, style, must: [S.greek_cycladic, S.italian_amalfi] });
   const root = harborCells.length ? harborCells[(harborCells.length / 2) | 0] : seeds[0];
   const nodes = [root, ...seeds];
   // Connect each seed to the nearest already-connected node (minimum spanning style).
@@ -262,7 +323,7 @@ export function generateIsland(opts = {}) {
   }
   // Short spurs out of each village seed so plots can line up.
   for (const s of seeds) {
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < 6; k++) {
       const a = rand() * Math.PI * 2, L = 10 + rand() * 12;
       const tx = clamp(Math.round((s % W) + Math.cos(a) * L), 1, W - 2);
       const ty = clamp(Math.round(((s / W) | 0) + Math.sin(a) * L), 1, H - 2);
@@ -298,7 +359,7 @@ export function generateIsland(opts = {}) {
   }
 
   const world = {
-    version: 0, seed, width: W, height: H, cellSize, seaLevel: 0, peak: maxH,
+    version: 0, seed, shape, width: W, height: H, cellSize, seaLevel: 0, peak: maxH,
     heights: height, slope, terrain, vegetation, style, road, terraceLevel, plots,
     harbor: harborCells.length ? { cells: harborCells.length, center: { x: root % W, y: (root / W) | 0 } } : null,
     villages: seeds.map((i) => ({ x: i % W, y: (i / W) | 0, style: STYLE[style[i]] })),
@@ -410,27 +471,31 @@ function placePlots({ W, H, terrain, slope, height, road, style, rand, seed }) {
   for (const rc of roadCells) {
     const rx = rc % W, ry = (rc / W) | 0;
     for (const s of sides) {
-      const w = 3 + ((rand() * 4) | 0), h = 3 + ((rand() * 4) | 0); // 9-18 m footprints at 3 m cells
-      let x0, y0;
-      if (s.edge === 'S') { x0 = rx - ((w / 2) | 0); y0 = ry - h; }
-      if (s.edge === 'N') { x0 = rx - ((w / 2) | 0); y0 = ry + 1; }
-      if (s.edge === 'E') { x0 = rx - w; y0 = ry - ((h / 2) | 0); }
-      if (s.edge === 'W') { x0 = rx + 1; y0 = ry - ((h / 2) | 0); }
-      let ok = true, lo = Infinity, hi = -Infinity, ms = 0;
-      for (let y = y0; y < y0 + h && ok; y++) for (let x = x0; x < x0 + w; x++) {
-        if (!okCell(x, y)) { ok = false; break; }
-        const i = y * W + x; lo = Math.min(lo, height[i]); hi = Math.max(hi, height[i]); ms = Math.max(ms, slope[i]);
+      // A random footprint first, then a small 3 x 3 house where that will not fit;
+      // both sides of a path can take one.
+      const tries = [[3 + ((rand() * 4) | 0), 3 + ((rand() * 4) | 0)], [3, 3]];
+      for (const [w, h] of tries) {
+        let x0, y0;
+        if (s.edge === 'S') { x0 = rx - ((w / 2) | 0); y0 = ry - h; }
+        if (s.edge === 'N') { x0 = rx - ((w / 2) | 0); y0 = ry + 1; }
+        if (s.edge === 'E') { x0 = rx - w; y0 = ry - ((h / 2) | 0); }
+        if (s.edge === 'W') { x0 = rx + 1; y0 = ry - ((h / 2) | 0); }
+        let ok = true, lo = Infinity, hi = -Infinity, ms = 0;
+        for (let y = y0; y < y0 + h && ok; y++) for (let x = x0; x < x0 + w; x++) {
+          if (!okCell(x, y)) { ok = false; break; }
+          const i = y * W + x; lo = Math.min(lo, height[i]); hi = Math.max(hi, height[i]); ms = Math.max(ms, slope[i]);
+        }
+        if (!ok || hi - lo > 6) continue;
+        for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) taken[y * W + x] = 1;
+        const cx = x0 + ((w / 2) | 0), cy = y0 + ((h / 2) | 0);
+        plots.push({
+          id: plots.length, rect: { x: x0, y: y0, w, h }, entranceEdge: s.edge, roadCell: { x: rx, y: ry },
+          baseHeight: +((lo + hi) / 2).toFixed(2), heightRange: +(hi - lo).toFixed(2), maxSlope: +ms.toFixed(1),
+          style: STYLE[style[cy * W + cx]], seed: (Math.imul(seed, 2654435761) ^ (plots.length * 40503)) >>> 0,
+          edgeHints: null,
+        });
+        break;
       }
-      if (!ok || hi - lo > 4.5) continue;
-      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) taken[y * W + x] = 1;
-      const cx = x0 + ((w / 2) | 0), cy = y0 + ((h / 2) | 0);
-      plots.push({
-        id: plots.length, rect: { x: x0, y: y0, w, h }, entranceEdge: s.edge, roadCell: { x: rx, y: ry },
-        baseHeight: +((lo + hi) / 2).toFixed(2), heightRange: +(hi - lo).toFixed(2), maxSlope: +ms.toFixed(1),
-        style: STYLE[style[cy * W + cx]], seed: (Math.imul(seed, 2654435761) ^ (plots.length * 40503)) >>> 0,
-        edgeHints: null,
-      });
-      break;
     }
   }
   // Edge hints after all plots exist.
@@ -488,6 +553,7 @@ export function applyFoundation(world, plot, foundation, blend = 2) {
 // World placement (ZenScape): the grid is centred on world (0, 0); cell (i, j) has its centre at
 // world x = originX + i * cellSize, z = originZ + j * cellSize (+z south). World Y = height + seaY.
 export const ENGINE_SEA_Y = -40;
+export const CONTOUR_STEP = 3.2;
 export function worldOrigin(world) {
   return { x: -((world.width - 1) * world.cellSize) / 2, z: -((world.height - 1) * world.cellSize) / 2 };
 }
@@ -504,19 +570,32 @@ export function toContractJSON(world) {
   const r2 = (a) => Array.from(a, (v) => Math.round(v * 100) / 100);
   const r1 = (a) => Array.from(a, (v) => Math.round(v * 10) / 10);
   return {
-    format: 'island.json', version: world.version, seed: world.seed,
+    format: 'island.json', version: world.version, seed: world.seed, shape: world.shape,
     grid: { width: world.width, height: world.height, cellSize: world.cellSize, origin: 'top-left, row-major, x east, y south', seaLevel: 0,
-      engine: { worldOriginX: worldOrigin(world).x, worldOriginZ: worldOrigin(world).z, seaY: ENGINE_SEA_Y, note: 'cell (i,j) centre = (worldOriginX + i*cellSize, worldOriginZ + j*cellSize); world Y = height + seaY' } },
+      engine: { worldOriginX: worldOrigin(world).x, worldOriginZ: worldOrigin(world).z, seaY: ENGINE_SEA_Y, contourStep: CONTOUR_STEP, note: 'cell (i,j) centre = (worldOriginX + i*cellSize, worldOriginZ + j*cellSize); world Y = height + seaY' } },
     legend: { terrain: TERRAIN, vegetation: VEGETATION, style: STYLE },
     layers: {
       height: r2(world.heights), slope: r1(world.slope),
       terrain: Array.from(world.terrain), vegetation: Array.from(world.vegetation), style: Array.from(world.style),
       road: Array.from(world.road), terraceLevel: Array.from(world.terraceLevel),
+      // One storey (CONTOUR_STEP m) bands: lanes run along the band edges, plots snap to a band.
+      contourBand: Array.from(world.heights, (h) => (h > 0 ? Math.floor(h / CONTOUR_STEP) : -1)),
     },
     plots: world.plots.map((p) => {
       const hs = [];
       for (let y = p.rect.y; y < p.rect.y + p.rect.h; y++) for (let x = p.rect.x; x < p.rect.x + p.rect.w; x++) hs.push(Math.round(world.heights[y * world.width + x] * 100) / 100);
-      return { ...p, heights: hs, world: plotWorld(world, p) }; // heights: m over the sea, row-major rect.w * rect.h
+      // Downhill: the mean gradient over the footprint and a cell round it; yaw turns the
+      // plot so its local S side faces out and down the hill (WFC contour lattice).
+      let gx = 0, gz = 0;
+      const W = world.width, H = world.height, hh = world.heights;
+      for (let y = Math.max(1, p.rect.y - 1); y <= Math.min(H - 2, p.rect.y + p.rect.h); y++)
+        for (let x = Math.max(1, p.rect.x - 1); x <= Math.min(W - 2, p.rect.x + p.rect.w); x++) {
+          gx += hh[y * W + x + 1] - hh[y * W + x - 1]; gz += hh[(y + 1) * W + x] - hh[(y - 1) * W + x];
+        }
+      const gl = Math.hypot(gx, gz);
+      const out = gl > 1e-6 ? { x: -gx / gl, z: -gz / gl } : { x: 0, z: 1 };
+      const yaw = +Math.atan2(out.x, out.z).toFixed(4);
+      return { ...p, heights: hs, yaw, downhill: { x: +out.x.toFixed(4), z: +out.z.toFixed(4) }, world: plotWorld(world, p) }; // heights: m over the sea, row-major rect.w * rect.h (axis-aligned cells)
     }), harbor: world.harbor, villages: world.villages, stats: world.stats,
   };
 }
