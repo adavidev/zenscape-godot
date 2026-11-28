@@ -27,6 +27,22 @@ static func dress(plot: Dictionary) -> Dictionary:
 static func library(cell: float = Arch.CELL) -> Dictionary:
 	return Kit.library(cell)
 
+## Batched drawing, one MultiMesh a piece for every style: group modules by
+## `batch_key(moduleId)`, take meshes from `batch_library(cell)`, and give
+## each instance `custom(tint, moduleId)` as its custom data (the tint,
+## linear, and the style in alpha).
+static func batch_key(module_id: String, cell: float = Arch.CELL) -> String:
+	return Kit.batch_key(module_id,cell)
+
+static func batch_library(cell: float = Arch.CELL) -> Dictionary:
+	return Kit.batch_library(cell)
+
+static func custom(tint: Color, module_id: String) -> Color:
+	var c := Color(tint.r,tint.g,tint.b).srgb_to_linear()
+	c.a = (Arch.STYLES.find(module_id.get_slice("/",0))+1)/4.0
+	if c.a <= 0.0: c.a = 1.0
+	return c
+
 ## A module's pose in the world: `corner` is the plot's first cell's middle
 ## (its rect's x, y) on y 0. The plot turns about that point by its `yaw`
 ## (radians about up; 0 keeps x east and y south), so plots laid along a

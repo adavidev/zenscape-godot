@@ -138,6 +138,35 @@ func _kit() -> void:
 	var wide: AABB = Kit.mesh("wall_blank","greek_cycladic",3.0).get_aabb()
 	check(is_equal_approx(wide.size.x,3.0),"A piece stretches to the plot's cell (%s)" % wide.size)
 	check(Dresser.dress({"buildingType":"olive_grove"}).is_empty(),"A type with no building gives nothing")
+	# Shared pieces: one mesh for every style whose palette gives back each
+	# style's own colours, vertex for vertex.
+	var shared := 0
+	var wrong := []
+	for id in Kit.PIECES:
+		var m := Kit.shared(id,3.0)
+		if m == null: continue
+		shared += 1
+		var cols: PackedColorArray = m.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		for style in Arch.STYLES:
+			var own: PackedColorArray = Kit.mesh(id,style,3.0).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			for i in range(0,own.size(),7):
+				var row := int(round(cols[i].r*255.0))+int(round(cols[i].g*255.0))*256
+				var c := Kit.palette_colour(row,style)
+				if not (is_equal_approx(c.r,own[i].r) and is_equal_approx(c.g,own[i].g) and is_equal_approx(c.b,own[i].b) and cols[i].a == own[i].a):
+					wrong.append("%s %s" % [style,id])
+					break
+	check(shared*5 >= Kit.PIECES.size()*4,"Most pieces are shared by every style (%d of %d)" % [shared,Kit.PIECES.size()])
+	check(wrong.is_empty(),"A shared piece's palette gives each style its own colours (%s)" % [wrong.slice(0,3)])
+	var lib := Dresser.batch_library(3.0)
+	var keys := {}
+	for kind in ["house","farmhouse","chapel"]:
+		for style in Arch.STYLES:
+			var b := Dresser.dress(_plot(77,3,3,style,1.5,kind))
+			for m in b.modules:
+				var k := Dresser.batch_key(m.moduleId,3.0)
+				keys[k] = true
+				if not lib.has(k): check(false,"Every batch key has a mesh (%s)" % k)
+	print("  %d shared pieces; %d batches for 12 buildings in four styles" % [shared,keys.size()])
 	var twin := {"modules":[{"moduleId":"wall_door","x":0,"y":0,"level":0,"rotation":0},{"moduleId":"wall_door","x":1,"y":0,"level":0,"rotation":0}]}
 	check(not Arch.check(twin).is_empty(),"The check catches two doors side by side")
 

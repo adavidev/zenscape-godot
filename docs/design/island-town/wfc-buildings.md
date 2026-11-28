@@ -140,6 +140,20 @@ of plots this way.
   vault and one dome on the cell furthest from its door, plus a bell gable.
   Workshops and sheds vault along their length.
 
+## Drawing (batched)
+
+Most pieces are the same shape in every style. `Kit.shared(id, cell)`
+builds such a piece once, its vertex colours turned to rows of one palette
+(a column a style), drawn by shaders/island_town_shared.gdshader with the
+style in the instance's custom alpha ((style + 1) / 4). A piece whose shape
+or tinted parts differ by style (the garden, vines, plinth and a few more)
+keeps its per-style meshes. To draw: group modules by
+`Dresser.batch_key(moduleId, cell)`, take meshes from
+`Dresser.batch_library(cell)`, and set each instance's custom data to
+`Dresser.custom(tint, moduleId)` (scripts/island_town/med_town.gd). An
+island of ~240 buildings draws in ~63 calls instead of ~170. moduleIds
+are unchanged; the per-style `library` stays for the preview's kit.glb.
+
 ## Next
 
 - Read the village simulator's own rules once it is found, and fold them

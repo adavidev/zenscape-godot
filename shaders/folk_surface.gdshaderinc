@@ -98,8 +98,20 @@ varying vec3 world_at;
 #ifdef ZS_PLANE_FLEX
 uniform float flex = 0.0;
 #endif
+#ifdef ZS_PALETTE
+// The island town's shared pieces (scripts/island_town/med_kit.gd
+// `shared`): a vertex's red and green bytes index a row of this palette,
+// one column a style; the instance's custom alpha names the style
+// ((style + 1) / 4).
+uniform sampler2D zs_palette : filter_nearest, repeat_disable;
+#endif
 void vertex() {
 	local = VERTEX;
+#ifdef ZS_PALETTE
+	int zs_row = int(round(COLOR.r * 255.0)) + int(round(COLOR.g * 255.0)) * 256;
+	int zs_style = clamp(int(round(INSTANCE_CUSTOM.a * 4.0)) - 1, 0, 3);
+	COLOR.rgb = texelFetch(zs_palette, ivec2(zs_style, zs_row), 0).rgb;
+#endif
 #ifdef ZS_INSTANCE_TINT
 	// The island town's walls (shaders/island_town.gdshader): where the
 	// vertex alpha says so, the instance's custom colour tints the piece.

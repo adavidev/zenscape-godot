@@ -1,8 +1,9 @@
 extends Node3D
 ## Draws a town of island buildings (scripts/island_town/med_dresser.gd
-## `dress`): one MultiMesh a piece for the whole town, every instance
-## carrying its building's wall colour as custom data, so a town of a few
-## hundred houses is a few dozen draw calls. `add` a building at its plot's
+## `dress`): one MultiMesh a piece for the whole town and every style
+## (`Dresser.batch_key`), every instance carrying its building's wall colour
+## and its style as custom data, so a town of a few hundred houses is a few
+## dozen draw calls. `add` a building at its plot's
 ## corner, then `commit`; `clear` empties it.
 
 const Dresser = preload("res://scripts/island_town/med_dresser.gd")
@@ -16,15 +17,16 @@ func add(building: Dictionary, corner: Vector3) -> void:
 	_cell = building.cellSize
 	var tint: Color = building.get("tint",Color.WHITE)
 	for m in building.modules:
-		if not _pending.has(m.moduleId): _pending[m.moduleId] = []
-		_pending[m.moduleId].append([Dresser.pose(building,m,corner),tint])
+		var key := Dresser.batch_key(m.moduleId,_cell)
+		if not _pending.has(key): _pending[key] = []
+		_pending[key].append([Dresser.pose(building,m,corner),Dresser.custom(tint,m.moduleId)])
 
 func clear() -> void:
 	_pending.clear()
 	for id in _multis: (_multis[id] as MultiMeshInstance3D).multimesh.instance_count = 0
 
 func commit() -> void:
-	var lib := Dresser.library(_cell)
+	var lib := Dresser.batch_library(_cell)
 	for id in _multis:
 		if not _pending.has(id): (_multis[id] as MultiMeshInstance3D).multimesh.instance_count = 0
 	for id: String in _pending:
@@ -47,9 +49,8 @@ func commit() -> void:
 		mmi.multimesh.instance_count = list.size()
 		for i in range(list.size()):
 			mmi.multimesh.set_instance_transform(i,list[i][0])
-			var c: Color = list[i][1]
 			mmi.multimesh.set_instance_color(i,Color.WHITE)
-			mmi.multimesh.set_instance_custom_data(i,Color(c.r,c.g,c.b,1.0).srgb_to_linear())
+			mmi.multimesh.set_instance_custom_data(i,list[i][1])
 	_pending.clear()
 
 ## Draw calls (MultiMeshes with instances) and triangles, for the budget.

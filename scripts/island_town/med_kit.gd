@@ -148,6 +148,99 @@ static func library(cell: float = CELL) -> Dictionary:
 		for id in PIECES: out[style+"/"+id] = mesh(id,style,cell)
 	return out
 
+# --- shared across the styles ------------------------------------------------
+# Most pieces are the same shape in every style and differ only in colour.
+# `shared(id, cell)` gives such a piece once, its vertex colours turned to
+# rows of one palette (a column a style: the colours the four styles give
+# that vertex), so a whole island draws in one MultiMesh a piece with the
+# style in the instance's custom alpha (shaders/island_town_shared.gdshader).
+# A piece whose shape or tinted parts differ by style gives null and keeps
+# its per-style meshes.
+
+static var _rows := {}               # four colours (linear) -> palette row
+static var _palette_rows: Array = [] # row -> [Color x 4]
+static var _shared := {}             # "id/cell" -> ArrayMesh or null
+static var _shared_material: ShaderMaterial
+static var _palette_size := -1
+
+## The piece `id` shared by every style, or null where the styles differ.
+static func shared(id: String, cell: float = CELL) -> ArrayMesh:
+	var key := "%s/%.3f" % [id,cell]
+	if _shared.has(key): return _shared[key]
+	var arrays := []
+	for style in Arch.STYLES: arrays.append(mesh(id,style,cell).surface_get_arrays(0))
+	var v: PackedVector3Array = arrays[0][Mesh.ARRAY_VERTEX]
+	var out: ArrayMesh = null
+	var same := true
+	for k in range(1,arrays.size()):
+		if arrays[k][Mesh.ARRAY_VERTEX] != v: same = false
+		var a: PackedColorArray = arrays[k][Mesh.ARRAY_COLOR]
+		var a0: PackedColorArray = arrays[0][Mesh.ARRAY_COLOR]
+		if same:
+			for i in range(a.size()):
+				if a[i].a != a0[i].a:
+					same = false
+					break
+	if same:
+		var cols := PackedColorArray()
+		cols.resize(v.size())
+		for i in range(v.size()):
+			var four := []
+			for k in range(arrays.size()):
+				var c: Color = arrays[k][Mesh.ARRAY_COLOR][i]
+				four.append(Color(c.r,c.g,c.b))
+			var row: int = _rows.get(four,-1)
+			if row < 0:
+				row = _palette_rows.size()
+				_rows[four] = row
+				_palette_rows.append(four)
+			cols[i] = Color((row%256)/255.0,(row/256)/255.0,0.0,arrays[0][Mesh.ARRAY_COLOR][i].a)
+		var surf: Array = (arrays[0] as Array).duplicate()
+		surf[Mesh.ARRAY_COLOR] = cols
+		out = ArrayMesh.new()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,surf)
+		out.surface_set_material(0,shared_material())
+	_shared[key] = out
+	return out
+
+## The palette's colour for `row` in `style` (tests decode with it).
+static func palette_colour(row: int, style: String) -> Color:
+	return _palette_rows[row][Arch.STYLES.find(style)]
+
+## The material the shared pieces draw with: its palette brought up to date
+## with every row made so far.
+static func shared_material() -> ShaderMaterial:
+	if _shared_material == null:
+		_shared_material = ShaderMaterial.new()
+		_shared_material.shader = load("res://shaders/island_town_shared.gdshader")
+	if _palette_size != _palette_rows.size():
+		_palette_size = _palette_rows.size()
+		var img := Image.create(4,maxi(_palette_size,1),false,Image.FORMAT_RGBA8)
+		for r in range(_palette_size):
+			for k in range(4):
+				var c: Color = _palette_rows[r][k]
+				img.set_pixel(k,r,Color(c.r,c.g,c.b,1.0))
+		_shared_material.set_shader_parameter("zs_palette",ImageTexture.create_from_image(img))
+	return _shared_material
+
+## The mesh a module draws with in a batched town: the shared piece where
+## there is one ("shared/<id>"), else the style's own ("<style>/<id>").
+static func batch_key(module_id: String, cell: float = CELL) -> String:
+	var id := module_id.get_slice("/",1)
+	return "shared/"+id if shared(id,cell) != null else module_id
+
+## Every batch key's mesh, for cells `cell` m across: one shared mesh a
+## piece where the styles agree, per-style meshes for the rest.
+static func batch_library(cell: float = CELL) -> Dictionary:
+	var out := {}
+	for id in PIECES:
+		var m := shared(id,cell)
+		if m != null: out["shared/"+id] = m
+		else:
+			for style in Arch.STYLES: out[style+"/"+id] = mesh(id,style,cell)
+	shared_material()
+	return out
+
 # --- walls -------------------------------------------------------------------
 
 static func _window(x: float) -> Dictionary:
