@@ -152,7 +152,13 @@ const DRESSER := "res://scripts/island_town/med_dresser.gd"
 func _hook_dresser() -> void:
 	if "--greybox" in LaunchArgs.user_args() or not ResourceLoader.exists(DRESSER): return
 	var dresser: Script = load(DRESSER)
-	view.modules_lib = dresser.library(map.cell_size)
+	# The batched kit (one MultiMesh a piece for every style) when the dresser has it.
+	if dresser.has_method("batch_library"):
+		view.modules_lib = dresser.batch_library(map.cell_size)
+		view.batch_key = func(id: String) -> String: return dresser.batch_key(id, map.cell_size)
+		view.custom_of = func(tint: Color, id: String) -> Color: return dresser.custom(tint, id)
+	else:
+		view.modules_lib = dresser.library(map.cell_size)
 	view.dresser = func(plot: Dictionary) -> Dictionary: return dresser.dress(plot)
 
 func _build_camera() -> void:

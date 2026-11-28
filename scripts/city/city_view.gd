@@ -15,6 +15,11 @@ var sim: RefCounted
 var map: RefCounted
 var dresser: Callable
 var modules_lib: Dictionary = {}
+## Batched kits (one mesh a piece for every style): moduleId -> library key,
+## and (sRGB tint, moduleId) -> the instance's custom data. Unset, each
+## moduleId is its own mesh and the custom data is the linear tint.
+var batch_key: Callable
+var custom_of: Callable
 ## Floor height of one level, for modules and greybox blocks (m).
 var level_height := 3.2
 
@@ -113,19 +118,24 @@ func _block(b: Dictionary) -> Transform3D:
 func _has_modules(mods: Variant) -> bool:
 	if not mods is Array or (mods as Array).is_empty(): return false
 	for m: Dictionary in mods:
-		if modules_lib.has(String(m.get("moduleId", ""))): return true
+		if modules_lib.has(_key(String(m.get("moduleId", "")))): return true
 	return false
+
+func _key(id: String) -> String:
+	return String(batch_key.call(id)) if batch_key.is_valid() else id
 
 func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary) -> void:
 	var rect: Rect2i = b.rect
 	var origin_h := float(built.get("originHeight", sim.plot_for(b).baseHeight))
 	var storey := float(built.get("storey", level_height))
-	var tint: Color = built.get("tint", Color.WHITE)
-	tint = tint.srgb_to_linear()
+	var srgb: Color = built.get("tint", Color.WHITE)
+	var tint := srgb.srgb_to_linear()
 	tint.a = 1.0
 	for m: Dictionary in built.modules:
-		var id := String(m.get("moduleId", ""))
+		var mid := String(m.get("moduleId", ""))
+		var id := _key(mid)
 		if not modules_lib.has(id): continue
+		var data: Color = custom_of.call(srgb, mid) if custom_of.is_valid() else tint
 		var c := rect.position + Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
 		var p: Vector3 = map.world_at(c)
 		p.y = origin_h + map.sea_y + float(m.get("level", 0)) * storey
@@ -134,7 +144,7 @@ func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary) -> void:
 		var sy := float(m.get("scaleY", 1.0))
 		if sy != 1.0: basis = basis * Basis.from_scale(Vector3(1.0, sy, 1.0))
 		if not out.has(id): out[id] = []
-		(out[id] as Array).append([Transform3D(basis, p), tint])
+		(out[id] as Array).append([Transform3D(basis, p), data])
 
 ## The placement ghost over `rect`, green when it fits, red when not.
 func show_ghost(rect: Rect2i, ok: bool) -> void:
