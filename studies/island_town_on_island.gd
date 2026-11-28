@@ -8,7 +8,9 @@ extends Node3D
 ## (studies/island_city.tscn) is where plots are placed.
 ##   --island=NAME|PATH (a bake under assets/islands/, test_island by
 ##   default, or an island.json), --village=N (frame village N),
-##   --cam=x,y,z --look=x,y,z, --shot=PATH (save a still and quit).
+##   --cam=x,y,z --look=x,y,z, --shot=PATH (save a still and quit),
+##   --export=DIR (write DIR/<shape>.json, the pieces' poses for the web
+##   preview, and DIR/kit.glb, the pieces, then quit; `_export`).
 
 const Dresser = preload("res://scripts/island_town/med_dresser.gd")
 const Town = preload("res://scripts/island_town/med_town.gd")
@@ -28,11 +30,13 @@ var ox := 0.0
 var oz := 0.0
 var sea_y := -40.0
 var town: Node3D
+var placed := []   # [building, corner] for --export
 
 func _ready() -> void:
 	var path := "res://assets/islands/test_island/island.json"
 	var village := 0
 	var shot := ""
+	var export_dir := ""
 	var cam_at = null
 	var look_at_p = null
 	for a in LaunchArgs.user_args():
@@ -42,6 +46,7 @@ func _ready() -> void:
 			if not path.ends_with(".json"): path = "res://assets/islands/%s/island.json" % path
 		if a.begins_with("--village="): village = int(a.get_slice("=",1))
 		if a.begins_with("--shot="): shot = a.get_slice("=",1)
+		if a.begins_with("--export="): export_dir = a.get_slice("=",1)
 		if a.begins_with("--cam="): cam_at = _vec(a)
 		if a.begins_with("--look="): look_at_p = _vec(a)
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -61,6 +66,10 @@ func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	var n := _plots(data)
 	print("island %s: %d buildings in %d ms, %s" % [data.get("shape",""),n,Time.get_ticks_msec()-t0,town.counts()])
+	if export_dir != "":
+		_export(data,export_dir)
+		get_tree().quit()
+		return
 	var cam := Camera3D.new()
 	cam.fov = 50.0
 	cam.far = 6000.0
@@ -145,6 +154,7 @@ func _plots(data: Dictionary) -> int:
 		var b := Dresser.dress(plot)
 		if b.is_empty(): continue
 		town.add(b,corner+Vector3(0,sea_y,0))
+		placed.append([b,corner+Vector3(0,sea_y,0)])
 		n += 1
 	town.commit()
 	return n
@@ -260,6 +270,81 @@ func _light() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 900.0
 	add_child(sun)
+
+## The web preview's files (three.js, one InstancedMesh a piece part):
+## <shape>.json {island, seed, shape, cellSize, instances: [{m, p [x,y,z],
+## r (yaw, radians about up, as three.js rotation.y), sy (y stretch, plinths
+## only), c "#rrggbb" (the wall tint)}]} in engine world metres (y the
+## engine's, the sea at seaY), to the cm; and kit.glb, a node a piece named
+## by its id with "/" as "__", each holding "wall" (vertex colours, to take
+## the tint by instance colour) and "trim" (vertex colours, untinted).
+func _export(data: Dictionary, dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var out := []
+	for pair in placed:
+		var b: Dictionary = pair[0]
+		var corner: Vector3 = pair[1]
+		var tint: Color = b.get("tint",Color.WHITE)
+		for m in b.modules:
+			var t := Dresser.pose(b,m,corner)
+			var yaw := fposmod(float(b.get("yaw",0.0))+m.rotation*PI*0.5,TAU)
+			var e := {"m":m.moduleId,"p":[snappedf(t.origin.x,0.01),snappedf(t.origin.y,0.01),snappedf(t.origin.z,0.01)],
+				"r":snappedf(yaw,0.0001),"c":"#"+tint.to_html(false)}
+			if m.has("scaleY"): e.sy = snappedf(m.scaleY,0.01)
+			out.append(e)
+	var doc := {"island":data.get("shape",""),"seed":data.get("seed",0),"shape":data.get("shape",""),"cellSize":cell,"instances":out}
+	var name := str(data.get("shape","island"))
+	var f := FileAccess.open(dir.path_join(name+".json"),FileAccess.WRITE)
+	f.store_string(JSON.stringify(doc,"",false))
+	f.close()
+	print("exported %d instances to %s" % [out.size(),dir.path_join(name+".json")])
+	if FileAccess.file_exists(dir.path_join("kit.glb")): return
+	var root := Node3D.new()
+	root.name = "kit"
+	var lib := Dresser.library(cell)
+	for id: String in lib:
+		var node := Node3D.new()
+		node.name = id.replace("/","__")
+		root.add_child(node)
+		node.owner = root
+		var arrays: Array = (lib[id] as ArrayMesh).surface_get_arrays(0)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var c: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for part in ["wall","trim"]:
+			var pv := PackedVector3Array()
+			var pn := PackedVector3Array()
+			var pc := PackedColorArray()
+			for i in range(0,v.size(),3):
+				if (c[i].a > 0.5) != (part == "wall"): continue
+				for k in range(3):
+					pv.append(v[i+k])
+					pn.append(n[i+k])
+					pc.append(Color(c[i+k].r,c[i+k].g,c[i+k].b,1.0))
+			if pv.is_empty(): continue
+			var a := []
+			a.resize(Mesh.ARRAY_MAX)
+			a[Mesh.ARRAY_VERTEX] = pv
+			a[Mesh.ARRAY_NORMAL] = pn
+			a[Mesh.ARRAY_COLOR] = pc
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+			var mat := StandardMaterial3D.new()
+			mat.vertex_color_use_as_albedo = true
+			mat.roughness = 0.95
+			mat.resource_name = part
+			mesh.surface_set_material(0,mat)
+			var mi := MeshInstance3D.new()
+			mi.name = part
+			mi.mesh = mesh
+			node.add_child(mi)
+			mi.owner = root
+	var gltf := GLTFDocument.new()
+	var state := GLTFState.new()
+	gltf.append_from_scene(root,state)
+	var err := gltf.write_to_filesystem(state,dir.path_join("kit.glb"))
+	print("kit.glb: ",error_string(err))
+	root.free()
 
 static func _vec(a: String) -> Vector3:
 	var p := a.get_slice("=",1).split(",")
