@@ -113,21 +113,22 @@ const Y = { PAVE: 0, WELL: 1, CISTERN: 2, OVEN: 3, LAUNDRY: 4, COOP: 5, VEG: 6, 
 const YARD_IDS = ['court', 'yard_well', 'yard_cistern', 'yard_oven', 'yard_laundry', 'yard_coop', 'yard_veg', 'yard_olive',
   'yard_vine', 'yard_bench', 'yard_shed', 'yard_pots', 'yard_nets', 'yard_citrus', 'garden'];
 const YARD_WEIGHTS = {
-  house:       [0.7, 0.3, 0.4, 0.3, 0.9, 0.2, 0.3, 0.4, 0.7, 0.7, 0.2, 1.0, 0.0, 0.3, 0.0],
-  farmhouse:   [0.3, 0.7, 0.5, 0.8, 0.6, 1.2, 1.4, 1.0, 0.7, 0.2, 0.6, 0.3, 0.0, 0.4, 0.0],
+  house:       [0.7, 0.3, 0.4, 0.3, 1.2, 0.2, 0.3, 0.4, 1.1, 0.7, 0.2, 1.0, 0.0, 0.3, 0.0],
+  farmhouse:   [0.3, 0.7, 0.5, 0.8, 0.8, 1.2, 1.4, 1.0, 1.0, 0.2, 0.6, 0.3, 0.0, 0.4, 0.0],
   workshop:    [1.4, 0.3, 0.3, 0.3, 0.2, 0.0, 0.0, 0.2, 0.3, 0.3, 1.2, 0.5, 0.0, 0.0, 0.0],
   harbor_shed: [1.0, 0.0, 0.2, 0.0, 0.2, 0.0, 0.0, 0.0, 0.1, 0.3, 0.6, 0.3, 1.6, 0.0, 0.0],
   chapel:      [2.0, 0.3, 0.6, 0.0, 0.0, 0.0, 0.0, 0.8, 0.3, 0.6, 0.0, 0.6, 0.0, 0.2, 0.0],
   market:      [2.0, 0.4, 0.2, 0.2, 0.0, 0.0, 0.0, 0.3, 1.0, 0.8, 0.2, 0.8, 0.0, 0.2, 0.0],
 };
-const B = { OPEN: 0, WALL: 1, GATE: 2, DRYSTONE: 3, FENCE: 4, HEDGE: 5, RAIL: 6 }, NB = 7;
-const BOUND_IDS = ['', 'court_wall', 'court_gate', 'edge_drystone', 'edge_fence', 'edge_hedge', 'edge_rail'];
+const B = { OPEN: 0, WALL: 1, GATE: 2, DRYSTONE: 3, FENCE: 4, HEDGE: 5, RAIL: 6, BRICK: 7 }, NB = 8;
+const BOUND_IDS = ['', 'court_wall', 'court_gate', 'edge_drystone', 'edge_fence', 'edge_hedge', 'edge_rail', 'edge_brick'];
 const BOUND_STYLE = {
-  greek_cycladic:   [1.0, 2.0, 1.0, 1.2, 0.3, 0.6, 0.5],
-  italian_amalfi:   [1.0, 1.0, 1.0, 0.6, 0.5, 1.0, 2.0],
-  italian_ligurian: [1.0, 0.8, 1.0, 0.9, 1.0, 1.0, 1.5],
-  hydra_stone:      [1.0, 1.0, 1.0, 2.0, 0.4, 0.6, 1.0],
+  greek_cycladic:   [1.0, 2.0, 1.0, 1.2, 0.6, 0.6, 0.5, 0.3],
+  italian_amalfi:   [1.0, 1.0, 1.0, 0.6, 0.9, 1.0, 2.0, 1.4],
+  italian_ligurian: [1.0, 0.8, 1.0, 0.9, 1.3, 1.0, 1.5, 1.4],
+  hydra_stone:      [1.0, 1.0, 1.0, 2.0, 0.7, 0.6, 1.0, 0.6],
 };
+const VINE_CHANCE = { greek_cycladic: 0.25, italian_amalfi: 0.4, italian_ligurian: 0.35, hydra_stone: 0.25 };
 
 const _mask = (list) => list.reduce((m, i) => m | (1 << i), 0);
 const _ban = (t, a, b) => { t[a] &= ~(1 << b); };
@@ -155,7 +156,7 @@ const TABLES = (() => {
   const bn = new Int32Array(NB);
   for (let k = 0; k < NB; k++) bn[k] = _mask([k, B.OPEN, B.GATE]);
   bn[B.OPEN] = (1 << NB) - 1; bn[B.GATE] = (1 << NB) - 1;
-  for (const [a, c] of [[B.WALL, B.RAIL], [B.HEDGE, B.FENCE], [B.HEDGE, B.DRYSTONE]]) { bn[a] |= 1 << c; bn[c] |= 1 << a; }
+  for (const [a, c] of [[B.WALL, B.RAIL], [B.HEDGE, B.FENCE], [B.HEDGE, B.DRYSTONE], [B.BRICK, B.WALL], [B.BRICK, B.RAIL]]) { bn[a] |= 1 << c; bn[c] |= 1 << a; }
   return { faceLateral: fl, faceVertical: fv, roofEast: re, roofSouth: rs, yardNext: yn, boundNext: bn };
 })();
 
@@ -175,7 +176,7 @@ class Site {
     this.entrance = Math.max(0, EDGE_NAMES.indexOf(p.entranceEdge ?? 'S'));
     this.links = [];
     for (const e of p.links || []) { const k = EDGE_NAMES.indexOf(e); if (k >= 0 && !this.links.includes(k)) this.links.push(k); }
-    this.faceSlots = []; this.roofSlots = []; this.door = [-1, -1, 0, 0]; this.modules = []; this.downhill = 0; this.stairCell = [-1, -1];
+    this.faceSlots = []; this.roofSlots = []; this.door = [-1, -1, 0, 0]; this.modules = []; this.downhill = 0; this.stairCell = [-1, -1]; this.stepped = new Set();
     this.ground_();
   }
   ground_() {
@@ -429,6 +430,8 @@ function _dress(b) {
   if (b.type === 'house' || b.type === 'farmhouse') _stair(b);
   _yard(b);
   _bounds(b);
+  _lines(b);
+  _vines(b);
   for (const e of b.links) {
     let best = -1, bestK = Infinity;
     for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
@@ -477,7 +480,7 @@ function _yard(b) {
       const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
       if (b.inside(nx, ny) && b.court[b.at(nx, ny)] === 1 && b.step[b.at(nx, ny)] === b.step[i] + 1) up = d;
     }
-    if (up >= 0) { b.add('court_steps', x, y, b.step[i], (up + 2) % 4); continue; }
+    if (up >= 0) { b.add('court_steps', x, y, b.step[i], (up + 2) % 4); b.stepped.add(key(x, y)); continue; }
     index.set(key(x, y), cells.length); cells.push([x, y]);
   }
   if (!cells.length) return;
@@ -522,18 +525,18 @@ function _bounds(b) {
       if (b.inside(x + DIRS[d][0], y + DIRS[d][1])) continue;
       if (b.walk[i] === 1 && d % 2 === b.downhill % 2) continue;
       const hint = b.hints[d];
-      let w = [0, 0, 0, 0, 0, 0, 0];
+      let w = [0, 0, 0, 0, 0, 0, 0, 0];
       if (gate && gate[0] === x && gate[1] === y && gate[2] === d) w[B.GATE] = 1;
       else if (b.type === 'chapel') w[B.WALL] = 1;
       else if (hint === 'plot') {
         if (d >= 2 && b.type !== 'farmhouse') continue;
-        w = [1.2, 0.5, 0, 0.6, 0.8, 1.0, 0.3];
+        w = [1.2, 0.5, 0, 0.6, 1.1, 1.0, 0.3, 0.6];
         if (b.type === 'farmhouse') w[B.OPEN] = 0;
       } else if (hint === 'road') {
         if (!homes) continue;
-        w = [0, 1.0, 0, 0.6, 0.5, 0.7, 0.8];
-      } else if (hint === 'sea' || hint === 'cliff') w = [0, 1.0, 0, 0.4, 0, 0, 2.0];
-      else w = [0.4, 1.0, 0, 0.8, 0.7, 0.8, 0.6];
+        w = [0, 1.0, 0, 0.6, 0.8, 0.7, 0.8, 0.7];
+      } else if (hint === 'sea' || hint === 'cliff') w = [0, 1.0, 0, 0.4, 0, 0, 2.0, 0.3];
+      else w = [0.4, 1.0, 0, 0.8, 1.0, 0.8, 0.6, 0.7];
       if (b.type === 'farmhouse') { w[B.DRYSTONE] *= 3; w[B.FENCE] *= 1.5; w[B.WALL] *= 0.5; }
       for (let k = 0; k < NB; k++) if (k !== B.GATE) w[k] *= sw[k];
       let dom = 0;
@@ -556,6 +559,44 @@ function _bounds(b) {
     const pick = solved.ok ? solved.choice[k] : (isGate ? B.GATE : B.WALL);
     if (pick !== B.OPEN) b.add(BOUND_IDS[pick], x, y, b.step[b.at(x, y)], d);
   });
+}
+
+function _tallBeside(b, x, y, floorStep) {
+  if (!b.inside(x, y)) return false;
+  const j = b.at(x, y);
+  return b.room[j] === 1 && b.top[j] >= floorStep + 2 && b.step[j] <= floorStep + 1;
+}
+
+function _lines(b) {
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+    const i = b.at(x, y);
+    if (b.court[i] === 0 || b.stepped.has(x + ',' + y) || (x === b.stairCell[0] && y === b.stairCell[1])) continue;
+    for (const d of [0, 1]) {
+      const ax = x + DIRS[d][0], ay = y + DIRS[d][1], ox = x - DIRS[d][0], oy = y - DIRS[d][1];
+      const ta = _tallBeside(b, ax, ay, b.step[i]), to = _tallBeside(b, ox, oy, b.step[i]);
+      let p = 0;
+      if (ta && to) p = 0.6;
+      else if (ta && !b.inside(ox, oy) && ['plot', 'road'].includes(b.hints[(d + 2) % 4])) p = 0.3;
+      else if (to && !b.inside(ax, ay) && ['plot', 'road'].includes(b.hints[d])) p = 0.3;
+      if (p > 0 && b.rng.randf() < p) { b.add('line_across', x, y, b.step[i] + 1, d === 0 ? 1 : 0); break; }
+    }
+  }
+}
+
+function _vines(b) {
+  const p = VINE_CHANCE[b.style];
+  for (let s = 0; s < b.faceSlots.length; s++) {
+    const [x, y, level, d] = b.faceSlots[s];
+    if (level !== b.step[b.at(x, y)]) continue;
+    if (b.faceChoice[s] !== F.BLANK && b.faceChoice[s] !== F.NICHE) continue;
+    const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+    if (b.inside(nx, ny)) { if (b.court[b.at(nx, ny)] === 0) continue; }
+    else if (b.hints[d] === 'plot') continue;
+    if (b.rng.randf() < p) b.add('wall_vine', x, y, level, d);
+  }
+  for (const m of b.modules.slice())
+    if (['court_wall', 'edge_brick', 'edge_drystone'].includes(m.moduleId) && b.rng.randf() < p * 0.5)
+      b.add('wall_vine', m.x, m.y, m.level, m.rotation, { scaleY: 0.55 });
 }
 
 function _stair(b) {
