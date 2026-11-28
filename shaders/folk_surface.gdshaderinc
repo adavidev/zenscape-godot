@@ -93,6 +93,14 @@ uniform float flex = 0.0;
 #endif
 void vertex() {
 	local = VERTEX;
+#ifdef ZS_INSTANCE_TINT
+	// The island town's walls (shaders/island_town.gdshader): where the
+	// vertex alpha says so, the instance's custom colour tints the piece.
+	// An instance with no custom colour (all zero) keeps the vertex's own.
+	if (INSTANCE_CUSTOM.a > 0.0) {
+		COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * INSTANCE_CUSTOM.rgb, COLOR.a);
+	}
+#endif
 #ifdef ZS_STONE_TILE
 	stone_tile_n = NORMAL;
 #endif

@@ -1,0 +1,400 @@
+extends RefCounted
+## The island town's building pieces (scripts/island_town/med_architecture.gd
+## lays them out): whitewashed Cycladic cubes with blue doors, shutters and
+## domes, or Amalfi's pastel houses with green shutters, barrel-vaulted roofs
+## and majolica domes. Built here in code as flat-faceted, vertex-coloured
+## meshes (no textures), as the ruin kit's are, and drawn through
+## shaders/island_town.gdshader, which takes the world's light the way the
+## folk and the ruins do (shaders/folk_surface.gdshaderinc).
+##
+## Each piece is one mesh for one cell (CELL m across, one STOREY high), its
+## foot on y 0 at the cell's middle, its front toward +Z. A wall piece's face
+## is the cell's +Z side; a roof piece stands on the walls' top. Whatever
+## takes the building's own colour (the whitewash, Amalfi's pastel) has
+## vertex alpha 1, and the shader multiplies it by the instance's custom
+## colour (`tint`); trim, glass, wood, tile and stone have alpha 0 and keep
+## their own. So every house of a style shares the same meshes, and a whole
+## town draws in one MultiMesh a piece (scripts/island_town/med_town.gd).
+##
+## `mesh(id, style)` builds a piece once and keeps it; `PIECES` lists them.
+## `tint(style, seed)` gives a building's wall colour.
+
+const Arch = preload("res://scripts/island_town/med_architecture.gd")
+
+const CELL := Arch.CELL
+const STOREY := Arch.STOREY
+const H := CELL*0.5
+
+const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall_arch_window","wall_loggia",
+	"wall_balcony","wall_niche","wall_boat_arch","roof_terrace","roof_flat","roof_vault","roof_dome","roof_pergola",
+	"roof_chimney","parapet","court","court_wall","court_gate","stair","bell_gable","plinth"]
+
+## Colours (sRGB; turned linear as they are written).
+const PALETTE := {
+	"greek_cycladic": {"trim":Color("2a64b0"),"dome":Color("2457a5"),"dome2":Color("2457a5"),"glass":Color("27303b"),
+		"wood":Color("8a6a48"),"pave":Color("8f949a"),"plinth":Color("ffffff"),"plinth_tint":true,"rail":Color("f2f0ea"),"leaf":Color("5e7b3a"),"bell":Color("5a4a33")},
+	"italian_amalfi": {"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
+		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33")},
+}
+## Building wall colours: Cycladic whites (now and then an accent), Amalfi's
+## pastels.
+const WHITES := [Color("f6f3ec"),Color("f3efe6"),Color("f8f6f1"),Color("efebe2")]
+const ACCENTS := [Color("efdcb4"),Color("e3ecf0"),Color("f0d9d2")]
+const PASTELS := [Color("e8c27a"),Color("e6a99a"),Color("f0e2c0"),Color("f2d27c"),Color("e9b48a"),Color("f3ead8"),Color("dcc7a0")]
+
+static var _meshes := {}
+
+static func tint(style: String, seed: int) -> Color:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([seed,"tint"])
+	if style == "italian_amalfi": return PASTELS[r.randi()%PASTELS.size()]
+	if r.randf() < 0.1: return ACCENTS[r.randi()%ACCENTS.size()]
+	return WHITES[r.randi()%WHITES.size()]
+
+## The piece `id` in `style`, for cells `cell` m across (built at CELL and
+## stretched on x and z; its height stays the storey's). Kept once built.
+static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
+	var key := "%s/%s/%.3f" % [style,id,cell]
+	if _meshes.has(key): return _meshes[key]
+	var p: Dictionary = PALETTE.get(style,PALETTE["greek_cycladic"])
+	var g := _Geo.new()
+	match id:
+		"wall_blank": _wall(g,p,[])
+		"wall_window": _wall(g,p,[_window(0.0)])
+		"wall_window_pair": _wall(g,p,[_window(-0.95),_window(0.95)])
+		"wall_door": _wall(g,p,[{"x":0.0,"w":1.0,"y0":0.0,"ys":2.1,"rise":0.0,"depth":0.22,"back":p.trim,"step":true}])
+		"wall_arch_window": _wall(g,p,[{"x":0.0,"w":0.9,"y0":0.95,"ys":1.85,"rise":0.45,"depth":0.3,"back":p.glass,"sill":true}])
+		"wall_loggia": _wall(g,p,[{"x":0.0,"w":2.6,"y0":0.0,"ys":1.95,"rise":0.75,"depth":1.4,"back":null}])
+		"wall_balcony": _wall(g,p,[{"x":0.0,"w":1.0,"y0":0.05,"ys":2.2,"rise":0.0,"depth":0.25,"back":p.glass,"shutters":true,"balcony":true}])
+		"wall_niche": _wall(g,p,[{"x":0.0,"w":0.6,"y0":1.15,"ys":1.75,"rise":0.3,"depth":0.18,"back":null}])
+		"wall_boat_arch": _wall(g,p,[{"x":0.0,"w":2.8,"y0":0.0,"ys":1.5,"rise":1.0,"depth":0.3,"back":p.trim}])
+		"roof_terrace": _slab(g,p,true)
+		"roof_flat": _slab(g,p,false)
+		"roof_vault": _vault(g,p)
+		"roof_dome": _dome(g,p)
+		"roof_pergola": _pergola(g,p)
+		"roof_chimney": _chimney(g,p)
+		"parapet": g.box(Vector3(-H,0.1,H-0.24),Vector3(H,0.95,H),Color.WHITE,true)
+		"court": _court(g,p)
+		"court_wall": g.box(Vector3(-H,-0.1,H-0.25),Vector3(H,1.3,H),Color.WHITE,true)
+		"court_gate": _gate(g,p)
+		"stair": _stair(g,p)
+		"bell_gable": _bell(g,p)
+		"plinth": g.box(Vector3(-H,-1.0,-H),Vector3(H,0.0,H),p.plinth,p.plinth_tint)
+		_: g.box(Vector3(-H,0,-H),Vector3(H,STOREY,H),Color.MAGENTA,false)
+	if not is_equal_approx(cell,CELL): g.stretch(cell/CELL)
+	var m := g.commit()
+	m.surface_set_material(0,material())
+	_meshes[key] = m
+	return m
+
+static var _material: ShaderMaterial
+
+## The one material every piece shares.
+static func material() -> ShaderMaterial:
+	if _material == null:
+		_material = ShaderMaterial.new()
+		_material.shader = load("res://shaders/island_town.gdshader")
+	return _material
+
+## Triangles in the piece, for the budget (tests).
+static func triangles(id: String, style: String) -> int:
+	return mesh(id,style).surface_get_array_len(0)/3
+
+## Every piece of a style, by `<style>/<id>` (the ids `dress` gives), built
+## for cells `cell` m across.
+static func library(cell: float = CELL) -> Dictionary:
+	var out := {}
+	for style in Arch.STYLES:
+		for id in PIECES: out[style+"/"+id] = mesh(id,style,cell)
+	return out
+
+# --- walls -------------------------------------------------------------------
+
+static func _window(x: float) -> Dictionary:
+	return {"x":x,"w":0.8,"y0":1.0,"ys":2.1,"rise":0.0,"depth":0.3,"shutters":true,"sill":true}
+
+## The wall face at z = +H with its openings (holes, left to right).
+static func _wall(g: _Geo, p: Dictionary, holes: Array) -> void:
+	var z := H
+	var x := -H
+	var wall := Color.WHITE
+	for hole in holes:
+		var hx0: float = hole.x-hole.w*0.5
+		var hx1: float = hole.x+hole.w*0.5
+		g.rect_z(x,0.0,hx0,STOREY,z,wall,true)
+		var outline := _outline(hole)
+		if hole.y0 > 0.0: g.rect_z(hx0,0.0,hx1,hole.y0,z,wall,true)
+		# Above the opening: from its head to the wall's top.
+		var above := PackedVector2Array()
+		for i in range(outline.size()):
+			var q := outline[i]
+			if q.y >= hole.ys-0.001: above.append(q)
+		# The head runs right to left in the outline; close along the top.
+		above.append(Vector2(hx0,STOREY))
+		above.append(Vector2(hx1,STOREY))
+		g.poly_z(above,z,wall,true)
+		var back = hole.get("back",null)
+		var depth: float = hole.depth
+		var inner: Color = wall.darkened(0.12) if back == null else back
+		g.reveal(outline,z,z-depth,wall.darkened(0.06),true)
+		g.poly_z(outline,z-depth,inner if back != null else wall.darkened(0.2),back == null)
+		if hole.get("sill",false): g.box(Vector3(hx0-0.08,hole.y0-0.07,z-0.05),Vector3(hx1+0.08,hole.y0,z+0.07),wall,true)
+		if hole.get("shutters",false):
+			g.box(Vector3(hx0-hole.w*0.5-0.02,hole.y0,z),Vector3(hx0-0.02,hole.ys,z+0.05),p.trim,false)
+			g.box(Vector3(hx1+0.02,hole.y0,z),Vector3(hx1+hole.w*0.5+0.02,hole.ys,z+0.05),p.trim,false)
+		if hole.get("step",false): g.box(Vector3(hx0-0.15,-0.05,z),Vector3(hx1+0.15,0.14,z+0.35),wall,true)
+		if hole.get("balcony",false):
+			g.box(Vector3(hx0-0.35,-0.04,z),Vector3(hx1+0.35,0.1,z+0.65),wall,true)
+			g.box(Vector3(hx0-0.35,0.95,z+0.6),Vector3(hx1+0.35,1.0,z+0.65),p.rail,false)
+			var n := 7
+			for i in range(n):
+				var px: float = lerpf(hx0-0.32,hx1+0.32,float(i)/(n-1))
+				g.box(Vector3(px-0.02,0.1,z+0.6),Vector3(px+0.02,0.95,z+0.64),p.rail,false)
+		x = hx1
+	g.rect_z(x,0.0,H,STOREY,z,wall,true)
+
+## An opening's outline in the face's plane, counter-clockwise: the foot,
+## up the right jamb, over the head (flat, or an arch of `rise`) and down.
+static func _outline(hole: Dictionary) -> PackedVector2Array:
+	var x0: float = hole.x-hole.w*0.5
+	var x1: float = hole.x+hole.w*0.5
+	var out := PackedVector2Array([Vector2(x0,hole.y0),Vector2(x1,hole.y0),Vector2(x1,hole.ys)])
+	var rise: float = hole.rise
+	if rise > 0.0:
+		var n := 8
+		for i in range(1,n):
+			var t := PI*float(i)/n
+			out.append(Vector2(hole.x+cos(t)*hole.w*0.5,hole.ys+sin(t)*rise))
+	out.append(Vector2(x0,hole.ys))
+	return out
+
+# --- roofs -------------------------------------------------------------------
+
+static func _slab(g: _Geo, p: Dictionary, terrace: bool) -> void:
+	g.box(Vector3(-H-0.04,-0.05,-H-0.04),Vector3(H+0.04,0.12 if terrace else 0.18,H+0.04),Color.WHITE,true)
+	if terrace and p == PALETTE["italian_amalfi"]:
+		g.box(Vector3(-H+0.25,0.12,-H+0.25),Vector3(H-0.25,0.14,H-0.25),p.pave,false)
+
+static func _vault(g: _Geo, _p: Dictionary) -> void:
+	g.box(Vector3(-H-0.04,-0.05,-H-0.04),Vector3(H+0.04,0.12,H+0.04),Color.WHITE,true)
+	var n := 8
+	var rise := 0.85
+	var prof := PackedVector2Array()  # (z, y)
+	for i in range(n+1):
+		var t := PI*float(i)/n
+		prof.append(Vector2(-cos(t)*H,0.12+sin(t)*rise))
+	for i in range(n):
+		var a := prof[i]
+		var b := prof[i+1]
+		var out := Vector3(0,(a.y+b.y)*0.5-0.12,(a.x+b.x)*0.5).normalized()
+		g.quad(Vector3(-H,a.y,a.x),Vector3(H,a.y,a.x),Vector3(H,b.y,b.x),Vector3(-H,b.y,b.x),Color.WHITE,true,out)
+	for sx in [-H,H]:
+		for i in range(n):
+			g.tri(Vector3(sx,0.12,0),Vector3(sx,prof[i].y,prof[i].x),Vector3(sx,prof[i+1].y,prof[i+1].x),Color.WHITE.darkened(0.04),true,Vector3(sign(sx),0,0))
+
+static func _dome(g: _Geo, p: Dictionary) -> void:
+	g.box(Vector3(-H-0.04,-0.05,-H-0.04),Vector3(H+0.04,0.12,H+0.04),Color.WHITE,true)
+	var sides := 12
+	var r := 1.35
+	var drum := 0.75
+	g.box(Vector3(-1.55,0.12,-1.55),Vector3(1.55,0.3,1.55),Color.WHITE,true)
+	for i in range(sides):
+		var a0 := TAU*i/sides
+		var a1 := TAU*(i+1)/sides
+		var p0 := Vector3(cos(a0)*r,0,sin(a0)*r)
+		var p1 := Vector3(cos(a1)*r,0,sin(a1)*r)
+		var out := (p0+p1).normalized()
+		g.quad(p0+Vector3(0,0.3,0),p1+Vector3(0,0.3,0),p1+Vector3(0,0.3+drum,0),p0+Vector3(0,0.3+drum,0),Color.WHITE,true,out)
+	var base_y := 0.3+drum
+	var rings := 4
+	for j in range(rings):
+		var t0 := PI*0.5*j/rings
+		var t1 := PI*0.5*(j+1)/rings
+		for i in range(sides):
+			var a0 := TAU*i/sides
+			var a1 := TAU*(i+1)/sides
+			var col: Color = p.dome if (i%2 == 0) else p.dome2
+			var q := [Vector3(cos(a0)*cos(t0)*r,base_y+sin(t0)*r,sin(a0)*cos(t0)*r),Vector3(cos(a1)*cos(t0)*r,base_y+sin(t0)*r,sin(a1)*cos(t0)*r),
+				Vector3(cos(a1)*cos(t1)*r,base_y+sin(t1)*r,sin(a1)*cos(t1)*r),Vector3(cos(a0)*cos(t1)*r,base_y+sin(t1)*r,sin(a0)*cos(t1)*r)]
+			var out: Vector3 = ((q[0]+q[2])*0.5-Vector3(0,base_y,0)).normalized()
+			if j == rings-1: g.tri(q[0],q[1],q[2],col,false,out)
+			else: g.quad(q[0],q[1],q[2],q[3],col,false,out)
+	# The lantern and its cross.
+	var top := base_y+r
+	g.box(Vector3(-0.12,top-0.05,-0.12),Vector3(0.12,top+0.3,0.12),Color.WHITE,true)
+	g.box(Vector3(-0.025,top+0.3,-0.025),Vector3(0.025,top+0.75,0.025),p.rail,false)
+	g.box(Vector3(-0.15,top+0.55,-0.025),Vector3(0.15,top+0.6,0.025),p.rail,false)
+
+static func _pergola(g: _Geo, p: Dictionary) -> void:
+	_slab(g,p,true)
+	var post := 0.1
+	var hgt := 2.3
+	for sx in [-1.6,1.6]:
+		for sz in [-1.6,1.6]:
+			g.box(Vector3(sx-post,0.12,sz-post),Vector3(sx+post,hgt,sz+post),Color.WHITE,true)
+	for sz in [-1.6,0.0,1.6]:
+		g.box(Vector3(-1.8,hgt,sz-0.06),Vector3(1.8,hgt+0.14,sz+0.06),p.wood,false)
+	for i in range(6):
+		var sx := lerpf(-1.7,1.7,i/5.0)
+		g.box(Vector3(sx-0.04,hgt+0.14,-1.8),Vector3(sx+0.04,hgt+0.22,1.8),p.wood,false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 77
+	for i in range(9):
+		var c := Vector3(r.randf_range(-1.6,1.6),hgt+0.25,r.randf_range(-1.6,1.6))
+		var s := Vector3(r.randf_range(0.3,0.6),r.randf_range(0.15,0.3),r.randf_range(0.3,0.6))
+		g.box(c-s,c+s,p.leaf.lightened(r.randf_range(-0.1,0.15)),false)
+
+static func _chimney(g: _Geo, p: Dictionary) -> void:
+	_slab(g,p,true)
+	var c := Vector3(1.25,0.12,-1.25)
+	g.box(c+Vector3(-0.3,0,-0.3),c+Vector3(0.3,1.25,0.3),Color.WHITE,true)
+	g.box(c+Vector3(-0.42,1.25,-0.42),c+Vector3(0.42,1.35,0.42),Color.WHITE,true)
+	g.box(c+Vector3(-0.12,1.35,-0.12),c+Vector3(0.12,1.6,0.12),Color.WHITE,true)
+	g.box(c+Vector3(-0.31,0.85,-0.08),c+Vector3(-0.29,1.05,0.08),p.glass,false)
+
+# --- the ground and the rest ---------------------------------------------------
+
+static func _court(g: _Geo, p: Dictionary) -> void:
+	g.box(Vector3(-H,-0.15,-H),Vector3(H,0.04,H),Color.WHITE,true)
+	var n := 3
+	var tile := CELL/n
+	var r := RandomNumberGenerator.new()
+	r.seed = 5
+	for i in range(n):
+		for j in range(n):
+			var x0 := -H+i*tile+0.06
+			var z0 := -H+j*tile+0.06
+			g.box(Vector3(x0,0.04,z0),Vector3(x0+tile-0.12,0.06,z0+tile-0.12),p.pave.lightened(r.randf_range(-0.06,0.08)),false)
+
+static func _gate(g: _Geo, p: Dictionary) -> void:
+	var z0 := H-0.25
+	g.box(Vector3(-H,-0.1,z0),Vector3(-0.75,1.3,H),Color.WHITE,true)
+	g.box(Vector3(0.75,-0.1,z0),Vector3(H,1.3,H),Color.WHITE,true)
+	g.box(Vector3(-0.95,-0.1,z0-0.05),Vector3(-0.75,2.1,H+0.05),Color.WHITE,true)
+	g.box(Vector3(0.75,-0.1,z0-0.05),Vector3(0.95,2.1,H+0.05),Color.WHITE,true)
+	g.box(Vector3(-0.95,2.1,z0-0.05),Vector3(0.95,2.35,H+0.05),Color.WHITE,true)
+	g.box(Vector3(-0.72,0.05,z0+0.08),Vector3(0.72,1.55,z0+0.14),p.trim,false)
+
+static func _stair(g: _Geo, _p: Dictionary) -> void:
+	var n := 11
+	var run := CELL-0.4
+	var rise := STOREY/n
+	for i in range(n):
+		var x0 := -H+0.2+run*i/n
+		g.box(Vector3(x0,-0.05,-H),Vector3(x0+run/n+0.01,rise*(i+1),-H+1.0),Color.WHITE,true)
+	# A low wall up its open side.
+	for i in range(n):
+		var x0 := -H+0.2+run*i/n
+		g.box(Vector3(x0,rise*(i+1),-H+0.88),Vector3(x0+run/n+0.01,rise*(i+1)+0.5,-H+1.0),Color.WHITE,true)
+
+static func _bell(g: _Geo, p: Dictionary) -> void:
+	var z1 := H
+	var z0 := H-0.3
+	var hole := {"x":0.0,"w":0.6,"y0":0.6,"ys":1.25,"rise":0.3}
+	var outline := _outline(hole)
+	var wall := Color.WHITE
+	for side in [z1,z0]:
+		var flip: bool = side == z0
+		g.rect_z(-0.9,0.0,-0.3,2.0,side,wall,true,flip)
+		g.rect_z(0.3,0.0,0.9,2.0,side,wall,true,flip)
+		g.rect_z(-0.3,0.0,0.3,0.6,side,wall,true,flip)
+		var above := PackedVector2Array()
+		for q in outline:
+			if q.y >= 1.249: above.append(q)
+		above.append(Vector2(-0.3,2.0))
+		above.append(Vector2(0.3,2.0))
+		g.poly_z(above,side,wall,true,flip)
+	g.reveal(outline,z1,z0,wall.darkened(0.08),true)
+	g.box(Vector3(-0.9,2.0,z0),Vector3(0.9,2.12,z1),wall,true)
+	g.box(Vector3(-0.9,0.0,z0),Vector3(-0.89,2.0,z1),wall,true)
+	g.box(Vector3(0.89,0.0,z0),Vector3(0.9,2.0,z1),wall,true)
+	g.box(Vector3(-0.12,0.95,z0+0.05),Vector3(0.12,1.3,z1-0.05),p.bell,false)
+	g.box(Vector3(-0.025,2.12,(z0+z1)*0.5-0.025),Vector3(0.025,2.6,(z0+z1)*0.5+0.025),p.rail,false)
+	g.box(Vector3(-0.14,2.38,(z0+z1)*0.5-0.025),Vector3(0.14,2.43,(z0+z1)*0.5+0.025),p.rail,false)
+
+# --- geometry ------------------------------------------------------------------
+
+## Flat-faceted triangles with their colour (linear, alpha 1 where the
+## building's tint applies), wound for Godot's front faces.
+class _Geo:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+
+	func tri(a: Vector3, b: Vector3, d: Vector3, col: Color, tinted: bool, out: Vector3) -> void:
+		var normal := (b-a).cross(d-a)
+		if normal.length_squared() < 1e-12: return
+		# Godot's front faces wind clockwise seen from the front.
+		if normal.dot(out) > 0.0:
+			var t := b
+			b = d
+			d = t
+			normal = -normal
+		var lin := col.srgb_to_linear()
+		lin.a = 1.0 if tinted else 0.0
+		var nn := -normal.normalized()
+		for q in [a,b,d]:
+			v.append(q)
+			n.append(nn)
+			c.append(lin)
+
+	func quad(a: Vector3, b: Vector3, d: Vector3, e: Vector3, col: Color, tinted: bool, out: Vector3) -> void:
+		tri(a,b,d,col,tinted,out)
+		tri(a,d,e,col,tinted,out)
+
+	func box(lo: Vector3, hi: Vector3, col: Color, tinted: bool) -> void:
+		var p := [Vector3(lo.x,lo.y,lo.z),Vector3(hi.x,lo.y,lo.z),Vector3(hi.x,hi.y,lo.z),Vector3(lo.x,hi.y,lo.z),
+			Vector3(lo.x,lo.y,hi.z),Vector3(hi.x,lo.y,hi.z),Vector3(hi.x,hi.y,hi.z),Vector3(lo.x,hi.y,hi.z)]
+		quad(p[4],p[5],p[6],p[7],col,tinted,Vector3.BACK)
+		quad(p[0],p[1],p[2],p[3],col,tinted,Vector3.FORWARD)
+		quad(p[1],p[5],p[6],p[2],col,tinted,Vector3.RIGHT)
+		quad(p[0],p[4],p[7],p[3],col,tinted,Vector3.LEFT)
+		quad(p[3],p[2],p[6],p[7],col,tinted,Vector3.UP)
+		quad(p[0],p[1],p[5],p[4],col,tinted,Vector3.DOWN)
+
+	## A rectangle in the plane z, facing +Z (or -Z when flipped).
+	func rect_z(x0: float, y0: float, x1: float, y1: float, z: float, col: Color, tinted: bool, flip: bool = false) -> void:
+		if x1-x0 < 1e-4 or y1-y0 < 1e-4: return
+		quad(Vector3(x0,y0,z),Vector3(x1,y0,z),Vector3(x1,y1,z),Vector3(x0,y1,z),col,tinted,Vector3.FORWARD if flip else Vector3.BACK)
+
+	## A simple polygon (x, y) in the plane z, facing +Z (or -Z).
+	func poly_z(points: PackedVector2Array, z: float, col: Color, tinted: bool, flip: bool = false) -> void:
+		var idx := Geometry2D.triangulate_polygon(points)
+		for i in range(0,idx.size(),3):
+			var a := points[idx[i]]
+			var b := points[idx[i+1]]
+			var d := points[idx[i+2]]
+			tri(Vector3(a.x,a.y,z),Vector3(b.x,b.y,z),Vector3(d.x,d.y,z),col,tinted,Vector3.FORWARD if flip else Vector3.BACK)
+
+	## The sides of an opening (its outline, counter-clockwise), from the
+	## face at z0 back to z1, facing into the opening.
+	func reveal(outline: PackedVector2Array, z0: float, z1: float, col: Color, tinted: bool) -> void:
+		var centre := Vector2.ZERO
+		for q in outline: centre += q
+		centre /= outline.size()
+		for i in range(outline.size()):
+			var a := outline[i]
+			var b := outline[(i+1)%outline.size()]
+			var mid := (a+b)*0.5
+			var into := Vector3(centre.x-mid.x,centre.y-mid.y,0.0)
+			var along := b-a
+			var perp := Vector2(-along.y,along.x)
+			if perp.dot(centre-mid) < 0.0: perp = -perp
+			into = Vector3(perp.x,perp.y,0.0)
+			quad(Vector3(a.x,a.y,z0),Vector3(b.x,b.y,z0),Vector3(b.x,b.y,z1),Vector3(a.x,a.y,z1),col,tinted,into)
+
+	func stretch(k: float) -> void:
+		for i in range(v.size()):
+			v[i] = Vector3(v[i].x*k,v[i].y,v[i].z*k)
+			n[i] = Vector3(n[i].x/k,n[i].y,n[i].z/k).normalized()
+
+	func commit() -> ArrayMesh:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = v
+		arrays[Mesh.ARRAY_NORMAL] = n
+		arrays[Mesh.ARRAY_COLOR] = c
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		return m

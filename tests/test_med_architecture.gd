@@ -1,0 +1,118 @@
+extends SceneTree
+## suite: serial
+## The island town's buildings (scripts/island_town/med_architecture.gd,
+## town_wfc.gd, med_kit.gd, med_dresser.gd): over many plots (2 x 2 to
+## 4 x 4 cells, flat and on hillsides, both styles, every type) every
+## building keeps the solver's tables, has its door, stays on its plot,
+## gives the same answer twice, names only pieces the kit has, and is laid
+## out inside the time budget (BUDGET_MS a building on average). The kit's
+## pieces each stay under TRI_BUDGET triangles.
+
+const Arch = preload("res://scripts/island_town/med_architecture.gd")
+const Wfc = preload("res://scripts/island_town/town_wfc.gd")
+const Kit = preload("res://scripts/island_town/med_kit.gd")
+const Dresser = preload("res://scripts/island_town/med_dresser.gd")
+
+const BUDGET_MS := 3.0
+const TRI_BUDGET := 400
+
+var failures := 0
+
+func _initialize() -> void:
+	_solver()
+	_buildings()
+	_kit()
+	print("Island town building checks: ", failures, " failures")
+	quit(1 if failures else 0)
+
+func _solver() -> void:
+	# Two slots that must differ, three options, one forbidden by weight.
+	var rel := PackedInt32Array([0b110,0b101,0b011])
+	var w := PackedFloat32Array([1,1,0])
+	var r := Wfc.solve(3,PackedInt32Array([7,7]),[w,w],[[0,1,0]],[rel],1)
+	check(r.ok and r.choice[0] != r.choice[1] and not 2 in r.choice,"The solver keeps a relation and a zero weight")
+	var bad := Wfc.solve(3,PackedInt32Array([1,1]),[w,w],[[0,1,0]],[rel],1)
+	check(not bad.ok,"The solver says when a problem has no answer")
+
+func _plot(n: int, w: int, h: int, style: String, slope: float, kind: String) -> Dictionary:
+	var r := RandomNumberGenerator.new()
+	r.seed = n
+	var hs := []
+	for y in range(h):
+		for x in range(w): hs.append(10.0+y*slope+r.randf_range(-0.4,0.4)*minf(slope,1.0))
+	var edges := ["N","E","S","W"]
+	var hints := {}
+	for e in edges: hints[e] = ["road","plot","sea","cliff","open"][r.randi()%5]
+	return {"id":n,"rect":{"x":r.randi_range(0,40),"y":r.randi_range(0,40),"w":w,"h":h},"entranceEdge":edges[r.randi()%4],
+		"roadCell":{"x":r.randi_range(0,40),"y":r.randi_range(0,40)},"baseHeight":10.0,"style":style,"seed":r.randi(),
+		"edgeHints":hints,"heights":hs,"cellSize":[3.0,4.0][n%2],"buildingType":kind}
+
+func _buildings() -> void:
+	var n := 0
+	var usec := 0
+	var fallbacks := 0
+	var problems := []
+	var no_door := []
+	var off_plot := []
+	var unknown := {}
+	var domes := 0
+	var chapels := 0
+	var stepped := 0
+	var lib := Kit.library()
+	for kind in Arch.TYPES:
+		for style in Arch.STYLES:
+			for size in [Vector2i(2,2),Vector2i(3,2),Vector2i(2,3),Vector2i(3,3),Vector2i(4,4)]:
+				for slope in [0.0,1.5,3.5]:
+					for s in range(4):
+						n += 1
+						var plot := _plot(n,size.x,size.y,style,slope,kind)
+						var b := Dresser.dress(plot)
+						usec += int(b.stats.usec)
+						if b.fallback: fallbacks += 1
+						for p in Arch.check(_bare(b)): problems.append("%s %s: %s" % [kind,style,p])
+						if b.doorCell.x < 0: no_door.append("%s %s %s" % [kind,style,size])
+						var deepest := 0
+						for m in b.modules:
+							if m.x < 0 or m.y < 0 or m.x >= size.x or m.y >= size.y: off_plot.append(m)
+							if not lib.has(m.moduleId): unknown[m.moduleId] = true
+							if m.moduleId.ends_with("/roof_dome"): domes += 1
+							deepest = maxi(deepest,m.level)
+						if kind == "chapel": chapels += 1
+						if slope >= 3.5 and deepest >= 2: stepped += 1
+						if b.foundation.size() != size.x*size.y: check(false,"The foundation has a height a cell")
+						if s == 0:
+							var again := Dresser.dress(plot)
+							check(JSON.stringify(_bare(again).modules) == JSON.stringify(_bare(b).modules),"The same plot gives the same %s" % kind)
+	check(problems.is_empty(),"Every face and roof keeps the tables (%d broken: %s)" % [problems.size(),problems.slice(0,3)])
+	check(no_door.is_empty(),"Every building has a door (%d without: %s)" % [no_door.size(),no_door.slice(0,3)])
+	check(off_plot.is_empty(),"Every piece stands on its plot (%d off)" % off_plot.size())
+	check(unknown.is_empty(),"Every piece is in the kit (%s)" % [unknown.keys()])
+	check(fallbacks*50 <= n,"The solver rarely gives up (%d of %d)" % [fallbacks,n])
+	check(domes == chapels,"Every chapel has its one dome (%d domes, %d chapels)" % [domes,chapels])
+	check(stepped > 0,"Houses on a steep plot step down it")
+	var avg := usec/1000.0/n
+	print("  %d buildings, %.2f ms each on average" % [n,avg])
+	check(avg < BUDGET_MS,"A building is laid out in under %.1f ms on average (%.2f)" % [BUDGET_MS,avg])
+
+## The building with its ids back to the bare pieces (Arch.check reads those).
+func _bare(b: Dictionary) -> Dictionary:
+	var out := b.duplicate(true)
+	for m in out.modules: m.moduleId = String(m.moduleId).get_slice("/",1)
+	return out
+
+func _kit() -> void:
+	for style in Arch.STYLES:
+		for id in Kit.PIECES:
+			var t := Kit.triangles(id,style)
+			check(t > 0 and t <= TRI_BUDGET,"%s %s: %d triangles, within %d" % [style,id,t,TRI_BUDGET])
+	check(Kit.library(3.0).size() == Kit.PIECES.size()*Arch.STYLES.size(),"The library has every piece in every style")
+	var wide: AABB = Kit.mesh("wall_blank","greek_cycladic",3.0).get_aabb()
+	check(is_equal_approx(wide.size.x,3.0),"A piece stretches to the plot's cell (%s)" % wide.size)
+	check(Dresser.dress({"buildingType":"olive_grove"}).is_empty(),"A type with no building gives nothing")
+	var twin := {"modules":[{"moduleId":"wall_door","x":0,"y":0,"level":0,"rotation":0},{"moduleId":"wall_door","x":1,"y":0,"level":0,"rotation":0}]}
+	check(not Arch.check(twin).is_empty(),"The check catches two doors side by side")
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		print("FAIL: ",message)

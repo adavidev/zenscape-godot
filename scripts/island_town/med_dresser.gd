@@ -1,0 +1,37 @@
+extends RefCounted
+## The island town's hook for the city (scripts/city/city_view.gd `dresser`
+## and `modules_lib`): `dress(plot)` lays out the plot's building
+## (scripts/island_town/med_architecture.gd) with each piece named by its
+## style (`greek_cycladic/wall_window`), so one library serves both styles;
+## `library(cell)` gives those pieces' meshes (scripts/island_town/med_kit.gd).
+##
+## The plot's `buildingType` picks the building; one this town has no
+## building for (a farm's field, an olive grove) gives {} and the city keeps
+## its own stand-in. Other types the city may name are read as the nearest
+## one here (TYPE_FOR).
+
+const Arch = preload("res://scripts/island_town/med_architecture.gd")
+const Kit = preload("res://scripts/island_town/med_kit.gd")
+
+const TYPE_FOR := {"house":"house","farmhouse":"farmhouse","workshop":"workshop","harbor_shed":"harbor_shed",
+	"chapel":"chapel","market":"market","shop":"market","tavern":"house","villa":"house","warehouse":"harbor_shed"}
+
+static func dress(plot: Dictionary) -> Dictionary:
+	var kind := str(plot.get("buildingType",""))
+	if not TYPE_FOR.has(kind): return {}
+	var b := Arch.build(plot,TYPE_FOR[kind])
+	for m in b.modules: m.moduleId = b.style+"/"+m.moduleId
+	b.tint = Kit.tint(b.style,int(plot.get("seed",0)))
+	return b
+
+static func library(cell: float = Arch.CELL) -> Dictionary:
+	return Kit.library(cell)
+
+## A module's pose in the world: `corner` is the plot's first cell's middle
+## (its rect's x, y) on y 0. A plinth is stretched down to its height.
+static func pose(building: Dictionary, m: Dictionary, corner: Vector3) -> Transform3D:
+	var cell: float = building.cellSize
+	var p := corner+Vector3(m.x*cell,building.originHeight+m.level*building.storey,m.y*cell)
+	var basis := Basis(Vector3.UP,m.rotation*PI*0.5)
+	if m.has("scaleY"): basis = basis*Basis.from_scale(Vector3(1.0,m.scaleY,1.0))
+	return Transform3D(basis,p)
