@@ -58,7 +58,17 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
   </div>
   <div class="row">
     <label class="chk"><input id="showVeg" type="checkbox" checked> Vegetation</label>
-    <label class="chk"><input id="showPlots" type="checkbox" checked> Placeholder buildings</label>
+    <label class="chk"><input id="showPlots" type="checkbox" checked> Buildings</label>
+  </div>
+  <div class="row">
+    <label for="baked">Baked island</label>
+    <select id="baked">
+      <option value="">Pick one</option>
+      <option value="round:1337">Round (test_island)</option>
+      <option value="long:11">Long (long_island)</option>
+      <option value="twin:7">Twin peaks (twin_peaks)</option>
+      <option value="caldera:1337">Caldera (caldera)</option>
+    </select>
   </div>
   <details>
     <summary>Legend</summary>
@@ -73,12 +83,14 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
       <span><i class="sw" style="background:#bfb5a3"></i>Harbour quay</span>
     </div>
   </details>
-  <p class="sub">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Buildings are placeholder blocks until the WFC pass lands.</p>
+  <p class="sub">Drag to orbit, scroll or pinch to zoom, right-drag to pan. The four baked islands show the real WFC buildings; any other seed shows placeholder blocks.</p>
+  <p class="sub" id="townNote"></p>
 </div>
 <div class="stats" id="stats"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
 /*__ISLANDGEN__*/
 </script>
@@ -198,8 +210,81 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
       bGroup.add(walls, tops);
     }
     vegGroup.visible = document.getElementById('showVeg').checked;
-    bGroup.visible = document.getElementById('showPlots').checked;
-    group.userData = { w, vegGroup, bGroup, vegCount };
+    const showB = document.getElementById('showPlots').checked;
+    bGroup.visible = showB;
+    const townGroup = new THREE.Group(); townGroup.visible = showB; group.add(townGroup);
+    group.userData = { w, vegGroup, bGroup, townGroup, vegCount, town: 0 };
+    const key = w.shape + ':' + seed, file = BAKED[key];
+    document.getElementById('baked').value = file ? key : '';
+    noteEl.textContent = file ? 'Loading the WFC town…' : '';
+    if (file) loadTown(file).then((t) => {
+      if (group.userData.townGroup !== townGroup) return; // rebuilt meanwhile
+      placeTown(t, townGroup); bGroup.visible = false; bGroup.userData.replaced = true;
+      group.userData.town = t.instances.length;
+      noteEl.textContent = `WFC town: ${t.instances.length.toLocaleString()} kit pieces from the engine's dresser.`;
+    }).catch((e) => { noteEl.textContent = 'Could not load the WFC town (' + e.message + '); showing placeholder blocks.'; });
+  }
+
+  // ---- WFC buildings for the baked islands (kit.glb + per-island instances) ----
+  const BAKED = { 'round:1337': 'test_island', 'long:11': 'long_island', 'twin:7': 'twin_peaks', 'caldera:1337': 'caldera' };
+  const noteEl = document.getElementById('townNote');
+  let kitP = null; const townCache = {};
+  function loadKit() {
+    if (kitP) return kitP;
+    // kit.glb ships base64 in a .txt (the page host serves no .glb).
+    kitP = fetch('buildings/kit.glb.txt').then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((b64) => new Promise((res, rej) => {
+      const bin = atob(b64.trim()), buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      new THREE.GLTFLoader().parse(buf.buffer, '', (g) => {
+      const kit = {};
+      g.scene.updateMatrixWorld(true);
+      g.scene.traverse((piece) => {
+        if (!piece.name.includes('__') || kit[piece.name.replace('__', '/')]) return;
+        const inv = new THREE.Matrix4().copy(piece.matrixWorld).invert(), parts = { wall: [], trim: [] };
+        piece.children.forEach((ch) => {
+          const kind = /^wall/.test(ch.name) ? 'wall' : 'trim';
+          ch.traverse((m) => {
+            if (!m.isMesh) return;
+            const geo = m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+            const c = geo.attributes.color;
+            if (c) { // glTF vertex colours are linear; this page renders without sRGB output
+              const a = new Float32Array(c.count * 3);
+              for (let i = 0; i < c.count; i++) { a[i * 3] = Math.pow(c.getX(i), 1 / 2.2); a[i * 3 + 1] = Math.pow(c.getY(i), 1 / 2.2); a[i * 3 + 2] = Math.pow(c.getZ(i), 1 / 2.2); }
+              geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+            }
+            parts[kind].push(geo);
+          });
+        });
+        kit[piece.name.replace('__', '/')] = parts;
+      });
+      res(kit);
+    }, rej);
+    }));
+    return kitP;
+  }
+  function loadTown(name) {
+    if (!townCache[name]) townCache[name] = Promise.all([loadKit(), fetch('buildings/' + name + '.json').then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })])
+      .then(([kit, data]) => ({ kit, instances: data.instances }));
+    return townCache[name];
+  }
+  const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true }), trimMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  function placeTown({ kit, instances }, into) {
+    const byM = {};
+    for (const it of instances) (byM[it.m] = byM[it.m] || []).push(it);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+    for (const [m, list] of Object.entries(byM)) {
+      const parts = kit[m]; if (!parts) continue;
+      for (const kind of ['wall', 'trim']) for (const geo of parts[kind]) {
+        const im = new THREE.InstancedMesh(geo, kind === 'wall' ? wallMat : trimMat, list.length);
+        list.forEach((it, k) => {
+          // Engine frame -> this page: same x/z, y lifted by 40 (the engine's sea is at -40).
+          im.setMatrixAt(k, m4.compose(p.set(it.p[0], it.p[1] + 40, it.p[2]), q.setFromAxisAngle(up, it.r), s.set(1, it.sy || 1, 1)));
+          if (kind === 'wall') im.setColorAt(k, col.set(it.c));
+        });
+        if (kind === 'wall' && im.instanceColor) im.instanceColor.needsUpdate = true;
+        into.add(im);
+      }
+    }
   }
 
   const statsEl = document.getElementById('stats');
@@ -208,7 +293,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
     const { w, vegCount } = group.userData, s = w.stats, info = renderer.info.render;
     const items = [
       ['fps', fps.toFixed(0)], ['gen', s.generationMs + ' ms'], ['grid', `${w.width}×${w.height} @ ${w.cellSize} m`],
-      ['summit', w.peak.toFixed(0) + ' m'], ['shape', w.shape], ['plots', s.plots], ['trees+shrubs', vegCount],
+      ['summit', w.peak.toFixed(0) + ' m'], ['shape', w.shape], ['plots', s.plots], ['trees+shrubs', vegCount], ...(group.userData.town ? [['kit pieces', group.userData.town]] : []),
       ['draw calls', info.calls], ['triangles', (info.triangles / 1000).toFixed(0) + 'k'],
     ];
     statsEl.innerHTML = items.map(([k, v]) => `<span class="stat">${k} <b>${v}</b></span>`).join('');
@@ -225,7 +310,8 @@ details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
   seedEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') build(+seedEl.value || 1); });
   document.getElementById('shape').onchange = () => build(+seedEl.value || 1);
   document.getElementById('showVeg').onchange = (e) => { group.userData.vegGroup.visible = e.target.checked; };
-  document.getElementById('showPlots').onchange = (e) => { group.userData.bGroup.visible = e.target.checked; };
+  document.getElementById('showPlots').onchange = (e) => { const u = group.userData; u.townGroup.visible = e.target.checked; u.bGroup.visible = e.target.checked && !u.bGroup.userData.replaced; };
+  document.getElementById('baked').onchange = (e) => { if (!e.target.value) return; const [sh, sd] = e.target.value.split(':'); document.getElementById('shape').value = sh; seedEl.value = sd; build(+sd); };
   build(+seedEl.value);
   requestAnimationFrame(loop);
 })();
