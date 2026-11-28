@@ -11,7 +11,7 @@ export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'st
 export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
 // Smaller land climbs more gently, or it is all cliff.
-const SHAPE_PEAK = { round: 1, long: 0.55, twin: 0.62, caldera: 0.55 };
+const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55 };
 
 const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
 const V = Object.fromEntries(VEGETATION.map((n, i) => [n, i]));
@@ -80,7 +80,8 @@ export function generateIsland(opts = {}) {
 
   // The island's shape, one of SHAPES (opts.shape, else from the seed):
   //   round    one massif, a sheer cliff cut on one side (Santorini's outer coast)
-  //   long     a narrow ridge island, peaks strung along its spine (Hydra, Kythnos)
+  //   long     a narrow ridge island on a bent spine (crescent, S or dogleg), peaks
+  //            strung along it (Hydra, Amorgos, Kythnos)
   //   twin     two peaks with a saddle between (Nisyros, Salina's twin cones)
   //   caldera  a ring of land round a flooded crater, a breach to the sea and a
   //            little volcanic islet in the middle (Santorini proper)
@@ -96,6 +97,15 @@ export function generateIsland(opts = {}) {
   const twinSplit = 0.14 + rand() * 0.04, twinLean = 0.75 + rand() * 0.25; // second peak's share of the first
   const breach = cliffAngle; // the caldera opens where the round island has its cliff
   const calderaIn = 0.36 + rand() * 0.05; // inner wall radius, share of the outer
+  // The long island's bend, from its own stream so the other shapes keep their bakes.
+  const lr = mulberry32(seed ^ 0x5bd1e995), sgn = () => (lr() < 0.5 ? -1 : 1);
+  const bendKind = (lr() * 3) | 0; // 0 crescent, 1 S, 2 dogleg
+  const longBend = {
+    arc: bendKind === 0 ? sgn() * (0.55 + lr() * 0.35) : sgn() * lr() * 0.2,
+    s: bendKind === 1 ? sgn() * (0.7 + lr() * 0.4) : 0,
+    dog: bendKind === 2 ? sgn() * (0.35 + lr() * 0.2) : 0, dogAt: (lr() - 0.5) * 0.6,
+    taper: (lr() - 0.5) * 0.5,
+  };
 
   // Per shape: d (0 centre .. 1 the coast, past 1 sea) and prof (0..1, the massif's
   // height share there); `cut` the sheer seaward cliff weight.
@@ -103,9 +113,18 @@ export function generateIsland(opts = {}) {
     const along = dx * ax + dy * ay, across = -dx * ay + dy * ax;
     const R = islandR + wobble;
     if (shape === 'long') {
-      const d = Math.hypot(along / (R * 1.08), across / (R * 0.52));
-      const spine = 1 - Math.min(1, Math.abs(across) / (R * 0.52));
-      const along01 = along / (R * 1.08);
+      const along01 = along / (R * 0.98);
+      // The spine bends: a crescent, an S or a dogleg, plus a slow meander, and the
+      // island swells and pinches along its length (no real ridge island is straight).
+      const t = clamp(along01, -1.2, 1.2);
+      const bendC = longBend.arc * (t * t - 0.33) + longBend.s * (t * t * t - 0.6 * t)
+        + longBend.dog * (Math.tanh((t - longBend.dogAt) * 4) - Math.tanh(-longBend.dogAt * 4))
+        + N.fbm(t * 1.6 + ox + 71, oy - 13, 3) * 0.35;
+      const off = bendC * R * 0.8;
+      const w = 0.5 * (1 + longBend.taper * t + N.fbm(t * 2.3 + oy + 7, ox, 3) * 0.45);
+      const acr = across - off;
+      const d = Math.hypot(along / (R * 0.98), acr / (R * w));
+      const spine = 1 - Math.min(1, Math.abs(acr) / (R * w));
       // Peaks strung along the spine.
       const string = 0.65 + 0.35 * Math.cos(along01 * Math.PI * 2.4 + ox);
       return { d, prof: spine * spine * (0.55 + 0.45 * string) * (1 - smooth(0.7, 1.0, Math.abs(along01))) };
