@@ -28,17 +28,18 @@ const H := CELL*0.5
 
 const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall_arch_window","wall_loggia",
 	"wall_balcony","wall_niche","wall_boat_arch","roof_terrace","roof_flat","roof_vault","roof_dome","roof_pergola",
-	"roof_chimney","roof_pitched","parapet","court","court_wall","court_gate","stair","bell_gable","plinth"]
+	"roof_chimney","roof_pitched","parapet","court","court_wall","court_gate","stair","bell_gable","plinth",
+	"garden","court_steps","link_arch"]
 
 ## Colours (sRGB; turned linear as they are written).
 const PALETTE := {
 	"greek_cycladic": {"trim":Color("2a64b0"),"dome":Color("2457a5"),"dome2":Color("2457a5"),"glass":Color("27303b"),
 		"wood":Color("8a6a48"),"pave":Color("8f949a"),"plinth":Color("ffffff"),"plinth_tint":true,"rail":Color("f2f0ea"),"leaf":Color("5e7b3a"),"bell":Color("5a4a33")},
-	"italian_ligurian": {"trim":Color("3f6b4a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
+	"italian_ligurian": {"citrus":true,"trim":Color("3f6b4a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
 		"wood":Color("7a5a3a"),"pave":Color("8c8a86"),"plinth":Color("8e8a80"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 	"hydra_stone": {"trim":Color("2f4a3a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
 		"wood":Color("6e5236"),"pave":Color("a39c90"),"plinth":Color("8c857a"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("b9603a")},
-	"italian_amalfi": {"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
+	"italian_amalfi": {"citrus":true,"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
 		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 }
 ## Building wall colours: Cycladic whites (now and then an accent), Amalfi's
@@ -92,6 +93,9 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"court_gate": _gate(g,p)
 		"stair": _stair(g,p)
 		"bell_gable": _bell(g,p)
+		"garden": _garden(g,p)
+		"court_steps": _court_steps(g,p)
+		"link_arch": _link_arch(g,p)
 		"plinth": g.box(Vector3(-H,-1.0,-H),Vector3(H,0.0,H),p.plinth,p.plinth_tint)
 		_: g.box(Vector3(-H,0,-H),Vector3(H,STOREY,H),Color.MAGENTA,false)
 	if not is_equal_approx(cell,CELL): g.stretch(cell/CELL)
@@ -301,6 +305,89 @@ static func _court(g: _Geo, p: Dictionary) -> void:
 			var x0 := -H+i*tile+0.06
 			var z0 := -H+j*tile+0.06
 			g.box(Vector3(x0,0.04,z0),Vector3(x0+tile-0.12,0.06,z0+tile-0.12),p.pave.lightened(r.randf_range(-0.06,0.08)),false)
+
+## A planted court: a raised bed in a whitewashed kerb, a citrus tree
+## (Amalfi, Liguria) or an olive (Greece, Hydra), pots along a paved strip.
+static func _garden(g: _Geo, p: Dictionary) -> void:
+	g.box(Vector3(-H,-0.15,-H),Vector3(H,0.04,H),Color.WHITE,true)
+	g.box(Vector3(-H+0.1,0.04,H-0.9),Vector3(H-0.1,0.06,H-0.1),p.pave,false)
+	var bed := [Vector3(-1.5,0.04,-1.6),Vector3(1.5,0.45,0.9)]
+	g.box(bed[0],Vector3(bed[1].x,0.45,bed[0].z+0.15),Color.WHITE,true)
+	g.box(Vector3(bed[0].x,0.04,bed[1].z-0.15),bed[1],Color.WHITE,true)
+	g.box(bed[0],Vector3(bed[0].x+0.15,0.45,bed[1].z),Color.WHITE,true)
+	g.box(Vector3(bed[1].x-0.15,0.04,bed[0].z),bed[1],Color.WHITE,true)
+	g.box(bed[0]+Vector3(0.15,0,0.15),Vector3(bed[1].x-0.15,0.38,bed[1].z-0.15),Color("6b4f36"),false)
+	var citrus: bool = p.get("citrus",false)
+	var trunk := Vector3(-0.2,0.38,-0.35)
+	g.box(trunk+Vector3(-0.09,0,-0.09),trunk+Vector3(0.09,1.4,0.09),p.wood,false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 31
+	var leaf: Color = p.leaf.darkened(0.15) if citrus else Color("8a9a6b")
+	for i in range(6):
+		var c := trunk+Vector3(r.randf_range(-0.7,0.7),r.randf_range(1.5,2.3),r.randf_range(-0.7,0.7))
+		var e := Vector3(r.randf_range(0.35,0.6),r.randf_range(0.3,0.45),r.randf_range(0.35,0.6))
+		g.box(c-e,c+e,leaf.lightened(r.randf_range(-0.08,0.1)),false)
+		if citrus:
+			for k in range(2):
+				var f := c+Vector3(r.randf_range(-e.x,e.x),-e.y+0.05,e.z*r.randf_range(-1,1))
+				g.box(f-Vector3.ONE*0.07,f+Vector3.ONE*0.07,Color("f2b630") if i%2 == 0 else Color("f0d23a"),false)
+	# Pots with low shrubs (geraniums, basil).
+	for i in range(3):
+		var x := -1.4+i*1.4
+		var base := Vector3(x,0.06,H-0.5)
+		g.box(base+Vector3(-0.2,0,-0.2),base+Vector3(0.2,0.42,0.2),Color("b5653f"),false)
+		g.box(base+Vector3(-0.24,0.42,-0.24),base+Vector3(0.24,0.7,0.24),p.leaf if i != 1 else Color("c2453e"),false)
+
+## Steps up a storey across the cell, from its front (+Z, low) to its back,
+## low whitewashed walls each side: the walkway climbing the hill.
+static func _court_steps(g: _Geo, _p: Dictionary) -> void:
+	var n := 12
+	var rise := STOREY/n
+	var run := CELL/n
+	for i in range(n):
+		var z1 := H-run*i
+		g.box(Vector3(-H+0.25,-0.15,z1-run-0.01),Vector3(H-0.25,rise*(i+1),z1),Color.WHITE,true)
+	# The side walls: three stepped lengths each side.
+	for sx: float in [-H,H-0.25]:
+		for i in range(3):
+			var z1 := H-CELL*i/3.0
+			g.box(Vector3(sx,-0.15,z1-CELL/3.0),Vector3(sx+0.25,STOREY*(i+1)/3.0+0.6,z1),Color.WHITE,true)
+
+## An arch over the lane beyond the +Z face, carrying a room's worth of wall
+## across to the next house (a Cycladic covered alley): its faces on x =
+## +-0.9, the vault's soffit between, the deck on top.
+static func _link_arch(g: _Geo, _p: Dictionary) -> void:
+	var t := 0.9
+	var z0 := H
+	var z1 := H+CELL
+	var ys := 2.0
+	var rise := 0.9
+	var top := STOREY+0.3
+	var n := 10
+	var curve := PackedVector2Array()   # (z, y), z1 to z0 over the top
+	for i in range(n+1):
+		var a := PI*float(i)/n
+		curve.append(Vector2((z0+z1)*0.5+cos(a)*CELL*0.5,ys+sin(a)*rise))
+	for sx: float in [-t,t]:
+		var face := PackedVector2Array(curve)
+		face.append(Vector2(z0,top))
+		face.append(Vector2(z1,top))
+		var idx := Geometry2D.triangulate_polygon(face)
+		for i in range(0,idx.size(),3):
+			var a := face[idx[i]]
+			var b := face[idx[i+1]]
+			var c := face[idx[i+2]]
+			g.tri(Vector3(sx,a.y,a.x),Vector3(sx,b.y,b.x),Vector3(sx,c.y,c.x),Color.WHITE,true,Vector3(sign(sx),0,0))
+	for i in range(n):
+		var a := curve[i]
+		var b := curve[i+1]
+		var mid := (a+b)*0.5
+		var into := Vector3(0,ys-mid.y,(z0+z1)*0.5-mid.x)
+		g.quad(Vector3(-t,a.y,a.x),Vector3(t,a.y,a.x),Vector3(t,b.y,b.x),Vector3(-t,b.y,b.x),Color.WHITE.darkened(0.06),true,into)
+	g.box(Vector3(-t-0.05,top,z0),Vector3(t+0.05,top+0.12,z1),Color.WHITE,true)
+	# The jambs down the two walls to the lane.
+	g.box(Vector3(-t,0.0,z0),Vector3(t,ys,z0+0.2),Color.WHITE,true)
+	g.box(Vector3(-t,0.0,z1-0.2),Vector3(t,ys,z1),Color.WHITE,true)
 
 static func _gate(g: _Geo, p: Dictionary) -> void:
 	var z0 := H-0.25

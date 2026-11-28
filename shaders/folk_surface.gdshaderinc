@@ -71,6 +71,13 @@ uniform float stone_cap = 0.48;
 #include "res://shaders/craft_grime.gdshaderinc"
 #endif
 varying vec3 gleam_world;
+#ifdef ZS_STUCCO
+uniform float stucco_scale = 1.1;
+uniform float stucco_mottle = 0.06;
+uniform float stucco_bump = 0.03;
+uniform float stucco_near = 40.0;
+uniform float stucco_far = 220.0;
+#endif
 #ifdef ZS_NIGHT_STONE
 // The ruins at night (night light round 2, docs/design/night-light/
 // round2.md; set by scripts/kit_isle/kit_night_lights.gd, 0 elsewhere):
@@ -155,6 +162,25 @@ void fragment() {
 	}
 #ifdef ZS_FOLK_VERTEX_COLOR
 	base *= COLOR.rgb;
+#endif
+#ifdef ZS_STUCCO
+	// Hand-troweled plaster (the island town, shaders/island_town.gdshader):
+	// on what takes the building's colour (vertex alpha), a soft mottle in
+	// the colour and a low bump of trowel strokes, in world space so no two
+	// walls repeat. Fades out with distance, so a far town stays clean.
+	{
+		vec3 sp = gleam_world * stucco_scale;
+		float m = wear_noise(sp) * 0.6 + wear_noise(sp * 2.9 + 3.7) * 0.4;
+		float fade = (1.0 - smoothstep(stucco_near, stucco_far, length(VERTEX))) * clamp(COLOR.a, 0.0, 1.0);
+		base *= 1.0 + (m - 0.5) * stucco_mottle * 2.0 * fade;
+		vec3 q = gleam_world * stucco_scale * 4.0;
+		float e = 0.12;
+		float h0 = wear_noise(q);
+		vec3 grad = vec3(wear_noise(q + vec3(e, 0.0, 0.0)) - h0, wear_noise(q + vec3(0.0, e, 0.0)) - h0, wear_noise(q + vec3(0.0, 0.0, e)) - h0) / e;
+		vec3 g_view = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
+		g_view -= NORMAL * dot(g_view, NORMAL);
+		NORMAL = normalize(NORMAL - g_view * stucco_bump * fade);
+	}
 #endif
 	vec3 face_normal = NORMAL;
 #ifdef ZS_STONE_TILE

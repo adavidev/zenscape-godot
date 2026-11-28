@@ -28,10 +28,20 @@ static func library(cell: float = Arch.CELL) -> Dictionary:
 	return Kit.library(cell)
 
 ## A module's pose in the world: `corner` is the plot's first cell's middle
-## (its rect's x, y) on y 0. A plinth is stretched down to its height.
+## (its rect's x, y) on y 0. The plot turns about that point by its `yaw`
+## (radians about up; 0 keeps x east and y south), so plots laid along a
+## hillside's contours keep their own square grid. A plinth is stretched
+## down to its height.
 static func pose(building: Dictionary, m: Dictionary, corner: Vector3) -> Transform3D:
 	var cell: float = building.cellSize
-	var p := corner+Vector3(m.x*cell,building.originHeight+m.level*building.storey,m.y*cell)
-	var basis := Basis(Vector3.UP,m.rotation*PI*0.5)
+	var turn := Basis(Vector3.UP,float(building.get("yaw",0.0)))
+	var p := corner+turn*Vector3(m.x*cell,0.0,m.y*cell)
+	p.y += building.originHeight+m.level*building.storey
+	var basis := turn*Basis(Vector3.UP,m.rotation*PI*0.5)
 	if m.has("scaleY"): basis = basis*Basis.from_scale(Vector3(1.0,m.scaleY,1.0))
 	return Transform3D(basis,p)
+
+## Where plot cell (x, y) lies in the world (y 0), for a plot whose first
+## cell sits at `corner`, turned by `yaw`: to sample its ground into `heights`.
+static func cell_at(corner: Vector3, yaw: float, cell: float, x: int, y: int) -> Vector3:
+	return corner+Basis(Vector3.UP,yaw)*Vector3(x*cell,0.0,y*cell)

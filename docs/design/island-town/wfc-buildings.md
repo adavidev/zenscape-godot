@@ -18,7 +18,7 @@ player places one.
   dress (parapets, courtyard paving, walls and gate, one outside stair,
   the chapel's bell gable, plinths). `check(building)` re-reads a building
   against the tables.
-- `scripts/island_town/med_kit.gd`: the 23 pieces, built in code as
+- `scripts/island_town/med_kit.gd`: the 26 pieces, built in code as
   flat-faceted vertex-coloured meshes for one cell, in four styles:
   greek_cycladic, italian_amalfi, italian_ligurian (tall painted houses
   under pitched tile roofs, no setbacks) and hydra_stone (grey stone
@@ -46,7 +46,9 @@ player places one.
 
 The plot: `{id, rect {x,y,w,h}, entranceEdge N|E|S|W, roadCell {x,y},
 baseHeight, style, seed, edgeHints {N,E,S,W: road|plot|sea|cliff|open},
-heights (row-major w*h, optional), cellSize (optional, 4 m), buildingType}`.
+heights (row-major w*h, optional), cellSize (optional, 4 m), buildingType,
+yaw (optional, radians about up), links (optional, edges to bridge with an
+arch over the lane, e.g. ["N"])}`.
 Types: house, farmhouse, workshop, harbor_shed, chapel, market (the
 dresser also reads shop, tavern, villa and warehouse as the nearest of
 those). Anything else gives `{}`.
@@ -60,6 +62,19 @@ originHeight, fallback, stats}`.
 Cells: x east, y south. Rotation r turns the piece's +Z front by
 `Basis(UP, r*PI/2)`: 0 faces S, 1 E, 2 N, 3 W. A module at level L stands
 at `originHeight + L*storey`. Plinths are stretched by `scaleY` on y.
+
+## The contour lattice
+
+Plots need not sit on one square grid. A plot can turn by its `yaw`, and
+then its own cells follow its own square grid. Lay plots in bands along
+the hill's contours, each turned so its S side faces out and down the hill:
+`yaw = atan2(out.x, out.z)` for the outward downhill direction `out`.
+Neighbours in a band share party walls (E and W hints `plot`), and the lanes
+run between the bands. Sample `heights` at `Dresser.cell_at(corner, yaw,
+cell, x, y)`, and draw with `Dresser.pose(building, m, corner)`, which
+applies the yaw. The gallery's default round hill
+(`studies/island_town_gallery.tscn`, `--grid` for the old one) lays rings
+of plots this way.
 
 ## The rules (what the passes encode)
 
@@ -79,6 +94,19 @@ at `originHeight + L*storey`. Plinths are stretched by `scaleY` on y.
   downhill sides lean to loggias, arched windows and balconies. A loggia
   never stands beside a window or door, and never on top of one. No two
   doors or window pairs side by side. Balconies only above the ground.
+- Facing out: the downhill side gets wide windows, loggias and terraces.
+  The uphill side, built into the hill, stays mostly blank.
+- Gardens and walkways: a house three cells across may give a side strip
+  to a stepped walkway from lane to lane (court_steps where it climbs a
+  storey). A house three rooms each way may keep an inner garden open to
+  the sky. Corner courts are often planted: citrus in Italy, olive in
+  Greece, pots along the paving.
+- Links: an edge named in `links` gets an arch over the lane from its
+  middle two-storey room (link_arch), carrying a wall across to the
+  neighbour.
+- Stucco: the walls' plaster is a world-space mottle and low trowel
+  bump in the shader (ZS_STUCCO, stucco_* uniforms), faded out with
+  distance.
 - Roofs: Cycladic terraces and flat roofs with pergolas and chimneys.
   Amalfi barrel vaults running either way, never crossing. A chapel gets a
   vault and one dome on the cell furthest from its door, plus a bell gable.

@@ -59,6 +59,7 @@ func _buildings() -> void:
 	var chapels := 0
 	var stepped := 0
 	var lib := Kit.library()
+	var seen := {}
 	for kind in Arch.TYPES:
 		for style in Arch.STYLES:
 			for size in [Vector2i(2,2),Vector2i(3,2),Vector2i(2,3),Vector2i(3,3),Vector2i(4,4)]:
@@ -76,6 +77,7 @@ func _buildings() -> void:
 							if m.x < 0 or m.y < 0 or m.x >= size.x or m.y >= size.y: off_plot.append(m)
 							if not lib.has(m.moduleId): unknown[m.moduleId] = true
 							if m.moduleId.ends_with("/roof_dome"): domes += 1
+							seen[String(m.moduleId).get_slice("/",1)] = true
 							deepest = maxi(deepest,m.level)
 						if kind == "chapel": chapels += 1
 						if slope >= 3.5 and deepest >= 2: stepped += 1
@@ -90,6 +92,25 @@ func _buildings() -> void:
 	check(fallbacks*50 <= n,"The solver rarely gives up (%d of %d)" % [fallbacks,n])
 	check(domes == chapels,"Every chapel has its one dome (%d domes, %d chapels)" % [domes,chapels])
 	check(stepped > 0,"Houses on a steep plot step down it")
+	for id in ["garden","court_steps","court","stair","wall_loggia"]:
+		check(seen.has(id),"Some houses have a %s" % id)
+	# A plot asking for a bridge to its north neighbour gets one, from a
+	# room two storeys up on that edge; turned plots pose about their corner.
+	var linked := 0
+	for k in range(20):
+		var plot := _plot(900+k,3,3,"greek_cycladic",0.0,"house")
+		plot.links = ["N"]
+		plot.yaw = 0.7
+		var b := Dresser.dress(plot)
+		for m in b.modules:
+			if String(m.moduleId).ends_with("/link_arch"):
+				linked += 1
+				check(m.rotation == 2 and m.y == 0,"The bridge stands on the north edge facing north")
+		var first: Dictionary = b.modules[0]
+		var at := Dresser.pose(b,first,Vector3.ZERO).origin
+		var want := Basis(Vector3.UP,0.7)*Vector3(first.x*b.cellSize,0,first.y*b.cellSize)
+		check(is_equal_approx(at.x,want.x) and is_equal_approx(at.z,want.z),"A turned plot's pieces turn with it")
+	check(linked > 0,"Plots that ask for links get bridges (%d of 20)" % linked)
 	var avg := usec/1000.0/n
 	print("  %d buildings, %.2f ms each on average" % [n,avg])
 	check(avg < BUDGET_MS,"A building is laid out in under %.1f ms on average (%.2f)" % [BUDGET_MS,avg])

@@ -29,8 +29,16 @@ extends RefCounted
 ##               dome is set first; a pergola only on a terrace an upper
 ##               storey opens onto.
 ##   5. dress    what follows from the rest: parapets round the terraces,
-##               the courtyard's paving, walls and gate, one outside stair up
-##               to a terrace, the chapel's bell gable, the plinths.
+##               the courtyard's paving or garden, steps where the court
+##               climbs a storey, walls and gate, one outside stair up to a
+##               terrace, arches bridging the lanes named in `plot.links`,
+##               the chapel's bell gable, the plinths.
+##
+## Facing out of the hill: the downhill (or sea) side gets the terraces,
+## the loggias and the wide windows; the uphill side, built into the hill,
+## keeps to blank wall and small openings. A house three cells wide may
+## give up a side strip as a stepped walkway from lane to lane, and one
+## three rooms each way an inner garden open to the sky.
 ##
 ## A building: {plotId, type, style, footprintCells [{x,y}], floors (the
 ## most storeys a column stands), doorCell {x,y}, doorEdge, doorLevel,
@@ -123,6 +131,9 @@ class _Site:
 	var top: PackedInt32Array       # a room column's top level (exclusive); 0 not a room
 	var room: PackedByteArray       # 1 where the cell is a room column
 	var court: PackedByteArray      # 1 where the cell is the courtyard
+	var garden: PackedByteArray     # 1 where the court is planted
+	var walk: PackedByteArray       # 1 where the court is the side walkway
+	var links: Array = []           # the plot's edges (indices) to bridge to a neighbour
 	var downhill := 0               # the direction the ground falls (or the view)
 	var entrance := 0
 	var road := Vector2i.ZERO       # the road cell, plot-local (may lie outside)
@@ -149,6 +160,9 @@ class _Site:
 		var hint_in: Dictionary = p.get("edgeHints",{})
 		for d in range(4): hints[d] = str(hint_in.get(EDGE_NAMES[d],"open"))
 		entrance = maxi(0,EDGE_NAMES.find(str(p.get("entranceEdge","S"))))
+		for e in p.get("links",[]):
+			var k := EDGE_NAMES.find(str(e))
+			if k >= 0 and not k in links: links.append(k)
 		_ground()
 
 	func _ground() -> void:
@@ -187,6 +201,8 @@ class _Site:
 		top.resize(w*h)
 		room.resize(w*h)
 		court.resize(w*h)
+		garden.resize(w*h)
+		walk.resize(w*h)
 
 	func at(x: int, y: int) -> int: return y*w+x
 	func inside(c: Vector2i) -> bool: return c.x >= 0 and c.y >= 0 and c.x < w and c.y < h
@@ -235,7 +251,8 @@ class _Site:
 			"chapel": cap.workers = 1
 		return {"plotId":plot.get("id",""),"type":type,"style":style,"footprintCells":cells,"floors":most,
 			"doorCell":{"x":door[0],"y":door[1]},"doorEdge":EDGE_NAMES[door[3]],"doorLevel":door[2],
-			"capacity":cap,"modules":modules,"foundation":foundation,"cellSize":cell,"storey":STOREY,"originHeight":origin}
+			"capacity":cap,"modules":modules,"foundation":foundation,"cellSize":cell,"storey":STOREY,"originHeight":origin,
+			"yaw":float(plot.get("yaw",0.0)),"downhillEdge":EDGE_NAMES[downhill]}
 
 # --- 2. massing --------------------------------------------------------------
 
@@ -303,10 +320,46 @@ static func _carve(b: _Site) -> void:
 	var r := b.rng
 	var rooms := 0
 	for i in range(b.w*b.h): rooms += b.room[i]
-	if b.type in ["house","farmhouse"] and rooms >= 4 and rooms == b.w*b.h:
+	var homes := b.type in ["house","farmhouse"]
+	var lo := Vector2i(b.w,b.h)
+	var hi := Vector2i(-1,-1)
+	for y in range(b.h):
+		for x in range(b.w):
+			if b.room[b.at(x,y)] == 1:
+				lo = Vector2i(mini(lo.x,x),mini(lo.y,y))
+				hi = Vector2i(maxi(hi.x,x),maxi(hi.y,y))
+	var size := hi-lo+Vector2i.ONE
+	var carved := false
+	# The side walkway: a strip down one side of the house, from the uphill
+	# lane to the downhill one, stepping with the hill (stepped where its
+	# cells differ by a storey; scripts/island_town/med_kit.gd court_steps).
+	var across := 0 if b.downhill%2 == 0 else 1   # 0: the strip runs along y
+	var width := size.x if across == 0 else size.y
+	if homes and rooms == b.w*b.h and width >= 3 and r.randf() < 0.45:
+		var side := (b.downhill+1)%4 if r.randf() < 0.5 else (b.downhill+3)%4
+		for y in range(lo.y,hi.y+1):
+			for x in range(lo.x,hi.x+1):
+				if not b.inside(Vector2i(x,y)+DIRS[side]):
+					var i := b.at(x,y)
+					b.room[i] = 0
+					b.top[i] = 0
+					b.walk[i] = 1
+					rooms -= 1
+		carved = true
+	# The inner garden: a planted court in the middle of a house three
+	# rooms or more each way, open to the sky, the rooms round it.
+	if homes and size.x >= 3 and size.y >= 3 and rooms >= 8 and r.randf() < (0.4 if b.style == "greek_cycladic" else 0.65):
+		var mid := lo+Vector2i(size.x/2,size.y/2)
+		var i := b.at(mid.x,mid.y)
+		if b.room[i] == 1:
+			b.room[i] = 0
+			b.top[i] = 0
+			b.garden[i] = 1
+			rooms -= 1
+			carved = true
+	if homes and not carved and rooms >= 4 and rooms == b.w*b.h:
 		# A corner on the entrance side, away from the road.
 		var d := b.entrance
-		var across := (d+1)%4
 		var corner := Vector2i.ZERO
 		var row := []
 		for y in range(b.h):
@@ -317,11 +370,12 @@ static func _carve(b: _Site) -> void:
 		var cut := [corner]
 		if b.type == "farmhouse" and row.size() > 2: cut.append(row[1])
 		if r.randf() < 0.5 and b.inside(corner-DIRS[d]) and rooms >= 6: cut.append(corner-DIRS[d])
+		var planted := r.randf() < (0.35 if b.style == "greek_cycladic" else 0.6)
 		for c in cut:
 			var i := b.at(c.x,c.y)
 			b.room[i] = 0
 			b.top[i] = 0
-		var _unused := across
+			if planted: b.garden[i] = 1
 	for i in range(b.w*b.h):
 		if b.room[i] == 0: b.court[i] = 1
 
@@ -380,6 +434,16 @@ static func _facade(b: _Site) -> bool:
 				w[Face.ARCH_WINDOW] *= 2.0
 				w[Face.BALCONY] *= 2.0
 			if hint == "road": w[Face.LOGGIA] *= 0.3
+			# Built into the hill and looking out from it: the uphill side
+			# keeps to small openings and blank wall, the view side opens up.
+			if d == (b.downhill+2)%4:
+				w[Face.BLANK] *= 2.5
+				w[Face.WINDOW_PAIR] *= 0.3
+				w[Face.LOGGIA] = 0.0
+				w[Face.BALCONY] *= 0.2
+			elif d == b.downhill:
+				w[Face.WINDOW_PAIR] *= 1.6
+				w[Face.BLANK] *= 0.5
 			if walk:
 				w[Face.BALCONY] = 0.0
 				w[Face.DOOR] = 0.0 if d == b.entrance else 0.2
@@ -522,11 +586,20 @@ static func _dress(b: _Site) -> void:
 		for x in range(b.w):
 			var i := b.at(x,y)
 			if b.court[i] == 0: continue
-			b.add("court",x,y,b.step[i],0)
+			# Steps up to a court cell a storey higher; else paving or a garden.
+			var up := -1
+			for d in range(4):
+				var n := Vector2i(x,y)+DIRS[d]
+				if b.inside(n) and b.court[b.at(n.x,n.y)] == 1 and b.step[b.at(n.x,n.y)] == b.step[i]+1: up = d
+			if up >= 0: b.add("court_steps",x,y,b.step[i],(up+2)%4)
+			elif b.garden[i] == 1: b.add("garden",x,y,b.step[i],b.rng.randi()%4)
+			else: b.add("court",x,y,b.step[i],0)
 			for d in range(4):
 				var c := Vector2i(x,y)
 				if b.inside(c+DIRS[d]): continue
 				var hint: String = b.hints[d]
+				# The walkway's ends stay open to the lanes it joins.
+				if b.walk[i] == 1 and d%2 == b.downhill%2: continue
 				if hint == "plot" and b.type != "farmhouse": continue
 				if d == b.entrance and not gate_done and b.type != "chapel":
 					b.add("court_gate",x,y,b.step[i],d)
@@ -537,6 +610,20 @@ static func _dress(b: _Site) -> void:
 	# terrace a storey up: the Cycladic house's signature.
 	if b.type in ["house","farmhouse"]:
 		_stair(b)
+	# Bridges to the neighbours: an arch over the lane from a room two
+	# storeys tall on that edge (the middle one), carrying a room across.
+	for e in b.links:
+		var best := -1
+		var best_k := INF
+		for y in range(b.h):
+			for x in range(b.w):
+				var i := b.at(x,y)
+				if b.room[i] == 0 or b.top[i]-b.step[i] < 2 or b.inside(Vector2i(x,y)+DIRS[e]): continue
+				var k := absf(x-(b.w-1)*0.5)+absf(y-(b.h-1)*0.5)
+				if k < best_k:
+					best_k = k
+					best = i
+		if best >= 0: b.add("link_arch",best%b.w,best/b.w,b.step[best],e)
 	# The chapel's bell gable over its door.
 	if b.type == "chapel" and b.door[0] >= 0:
 		var i := b.at(b.door[0],b.door[1])
