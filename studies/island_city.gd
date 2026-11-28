@@ -89,6 +89,7 @@ func _build_world(plain: bool) -> void:
 		var sun := DirectionalLight3D.new()
 		sun.rotation_degrees = Vector3(-50, 35, 0)
 		sun.shadow_enabled = true
+		sun.light_energy = 1.25
 		add_child(sun)
 		var env := WorldEnvironment.new()
 		env.environment = Environment.new()
@@ -96,6 +97,9 @@ func _build_world(plain: bool) -> void:
 		env.environment.background_color = Color(0.62, 0.78, 0.92)
 		env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.environment.ambient_light_color = Color(0.75, 0.78, 0.82)
+		env.environment.ambient_light_energy = 0.45
+		env.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		env.environment.tonemap_exposure = 0.7
 		add_child(env)
 		var sea := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
