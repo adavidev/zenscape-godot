@@ -72,6 +72,7 @@ func _ready() -> void:
 	view.name = "City"
 	add_child(view)
 	view.setup(sim)
+	_hook_dresser()
 	_build_camera()
 	_build_hud()
 	if "--town" in args: starter_town()
@@ -117,6 +118,16 @@ func _build_world(plain: bool) -> void:
 		var ground := IslandMesh.new()
 		add_child(ground)
 		ground.build(map)
+
+## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
+## placed buildings get its modules, the rest stay greybox. --greybox skips it.
+const DRESSER := "res://scripts/island_town/med_dresser.gd"
+
+func _hook_dresser() -> void:
+	if "--greybox" in LaunchArgs.user_args() or not ResourceLoader.exists(DRESSER): return
+	var dresser: Script = load(DRESSER)
+	view.modules_lib = dresser.library(map.cell_size)
+	view.dresser = func(plot: Dictionary) -> Dictionary: return dresser.dress(plot)
 
 func _build_camera() -> void:
 	cam = RtsCamera.new()

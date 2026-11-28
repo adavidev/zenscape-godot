@@ -246,10 +246,12 @@ func plot_for(b: Dictionary) -> Dictionary:
 	var top := -INF
 	var lo := INF
 	var steep := 0.0
+	var cells := PackedFloat32Array()
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			var c := Vector2i(x, y)
 			var h: float = map.height_at(c)
+			cells.append(snappedf(h, 0.01))
 			base += h
 			top = maxf(top, h)
 			lo = minf(lo, h)
@@ -264,6 +266,7 @@ func plot_for(b: Dictionary) -> Dictionary:
 		"style": map.style_at(centre),
 		"seed": int(hash([map.seed, b.id, rect.position.x, rect.position.y]) & 0x7fffffff),
 		"edgeHints": hints,
+		"heights": Array(cells),
 		"buildingType": String(Types.kind(b.kind).get("wfc", "")),
 	}
 

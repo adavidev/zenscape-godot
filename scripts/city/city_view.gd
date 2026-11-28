@@ -87,7 +87,9 @@ func rebuild() -> void:
 		var mmi := _module_multi(id)
 		var list: Array = by_module[id]
 		mmi.multimesh.instance_count = list.size()
-		for n in list.size(): mmi.multimesh.set_instance_transform(n, list[n])
+		for n in list.size():
+			mmi.multimesh.set_instance_transform(n, list[n][0])
+			mmi.multimesh.set_instance_custom_data(n, list[n][1])
 
 ## A greybox block over a building's rect: on its highest cell, as tall as
 ## its floors (houses two, halls one and a half), a hair inside the rect.
@@ -115,16 +117,23 @@ func _has_modules(mods: Variant) -> bool:
 
 func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary) -> void:
 	var rect: Rect2i = b.rect
-	var base: float = float(sim.plot_for(b).baseHeight)
+	var origin_h := float(built.get("originHeight", sim.plot_for(b).baseHeight))
+	var storey := float(built.get("storey", level_height))
+	var tint: Color = built.get("tint", Color.WHITE)
+	tint = tint.srgb_to_linear()
+	tint.a = 1.0
 	for m: Dictionary in built.modules:
 		var id := String(m.get("moduleId", ""))
 		if not modules_lib.has(id): continue
 		var c := rect.position + Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
 		var p: Vector3 = map.world_at(c)
-		p.y = base + map.sea_y + float(m.get("level", 0)) * level_height
-		var basis := Basis(Vector3.UP, -PI * 0.5 * int(m.get("rotation", 0)))
+		p.y = origin_h + map.sea_y + float(m.get("level", 0)) * storey
+		# Modules face local +Z; rotation 1 faces east (+x).
+		var basis := Basis(Vector3.UP, PI * 0.5 * int(m.get("rotation", 0)))
+		var sy := float(m.get("scaleY", 1.0))
+		if sy != 1.0: basis = basis * Basis.from_scale(Vector3(1.0, sy, 1.0))
 		if not out.has(id): out[id] = []
-		(out[id] as Array).append(Transform3D(basis, p))
+		(out[id] as Array).append([Transform3D(basis, p), tint])
 
 ## The placement ghost over `rect`, green when it fits, red when not.
 func show_ghost(rect: Rect2i, ok: bool) -> void:
@@ -157,6 +166,7 @@ func _module_multi(id: String) -> MultiMeshInstance3D:
 		mmi.name = "Module_" + id
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
 		mm.mesh = modules_lib[id]
 		mmi.multimesh = mm
 		add_child(mmi)
