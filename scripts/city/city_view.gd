@@ -90,6 +90,7 @@ func rebuild() -> void:
 		for n in list.size():
 			mmi.multimesh.set_instance_transform(n, list[n][0])
 			mmi.multimesh.set_instance_custom_data(n, list[n][1])
+			mmi.multimesh.set_instance_color(n, Color.WHITE)
 
 ## A greybox block over a building's rect: on its highest cell, as tall as
 ## its floors (houses two, halls one and a half), a hair inside the rect.
@@ -167,6 +168,8 @@ func _module_multi(id: String) -> MultiMeshInstance3D:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
+		# Compatibility renders custom data without colours pitch black.
+		mm.use_colors = true
 		mm.mesh = modules_lib[id]
 		mmi.multimesh = mm
 		add_child(mmi)
