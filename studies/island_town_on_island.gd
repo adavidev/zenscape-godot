@@ -6,7 +6,8 @@ extends Node3D
 ## the plot's `yaw` about its middle so the houses run along the contours
 ## and face down the hill. A quick look, not the game: the city builder
 ## (studies/island_city.tscn) is where plots are placed.
-##   --island=PATH (an island.json), --village=N (frame village N),
+##   --island=NAME|PATH (a bake under assets/islands/, test_island by
+##   default, or an island.json), --village=N (frame village N),
 ##   --cam=x,y,z --look=x,y,z, --shot=PATH (save a still and quit).
 
 const Dresser = preload("res://scripts/island_town/med_dresser.gd")
@@ -29,13 +30,16 @@ var sea_y := -40.0
 var town: Node3D
 
 func _ready() -> void:
-	var path := "res://scratch/island.json"
+	var path := "res://assets/islands/test_island/island.json"
 	var village := 0
 	var shot := ""
 	var cam_at = null
 	var look_at_p = null
 	for a in LaunchArgs.user_args():
-		if a.begins_with("--island="): path = a.get_slice("=",1)
+		if a.begins_with("--island="):
+			path = a.get_slice("=",1)
+			# A bake's name under assets/islands/, as the world stamp takes it.
+			if not path.ends_with(".json"): path = "res://assets/islands/%s/island.json" % path
 		if a.begins_with("--village="): village = int(a.get_slice("=",1))
 		if a.begins_with("--shot="): shot = a.get_slice("=",1)
 		if a.begins_with("--cam="): cam_at = _vec(a)
