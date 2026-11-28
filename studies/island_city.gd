@@ -1,0 +1,256 @@
+extends Node3D
+## Island city: a small city builder on the Mediterranean test island.
+##
+##   godot --path . res://studies/island_city.tscn -- [flags]
+##
+## The island is island.json (assets/islands/test_island/, the world lane's
+## bake; contract in /mnt/project-files/contracts/island-contract.md). The sky,
+## sun, sea and day come from the engine's EndlessLook. The ground is the
+## engine's own LandStream when the world profile that stamps the island is
+## in (--world=mediterranean), else a stand-in mesh over the island's heights
+## (scripts/city/island_mesh.gd).
+##
+## Keys: WASD/arrows pan, Q/E turn, wheel or Z/C zoom, middle mouse drags.
+## 1-0 pick a building (1 road, 2 house, 3 farm, 4 fishery, 5 woodcutter,
+## 6 quarry, 7 olive grove, 8 press, 9 market, 0 chapel), R turns it, left
+## click builds (hold to lay road), right click or Esc drops the tool, X then
+## click demolishes. Space pauses, +/- the sim speed, F1 the frame numbers.
+##
+## Flags: --island=res://path/island.json, --plain-look (no EndlessLook: a
+## sun and a flat sea, for headless runs and slow machines), --days=N to step
+## the sim N days before the first frame, --town (a starter town placed on
+## the island's plots, to look at and to measure), --hour=H (EndlessLook's).
+
+const IslandMap = preload("res://scripts/city/island_map.gd")
+const CitySim = preload("res://scripts/city/city_sim.gd")
+const CityView = preload("res://scripts/city/city_view.gd")
+const Types = preload("res://scripts/city/building_types.gd")
+const RtsCamera = preload("res://scripts/city/rts_camera.gd")
+const IslandMesh = preload("res://scripts/city/island_mesh.gd")
+const LaunchArgs = preload("res://scripts/launch_args.gd")
+const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
+
+## Real seconds per sim day at speed 1.
+const DAY_SECONDS := 10.0
+const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
+const HOTKEYS := {
+	KEY_1: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
+	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
+}
+
+var map: RefCounted
+var sim: RefCounted
+var view: Node3D
+var cam: Camera3D
+var look: Node3D
+var land: Node3D
+var tool := ""
+var rotation_q := 0
+var demolishing := false
+var speed_i := 1
+var _hud: Label
+var _tip: Label
+var _numbers: Label
+var _laying := false
+var _last_cell := Vector2i(-1, -1)
+
+func _ready() -> void:
+	var args: PackedStringArray = LaunchArgs.user_args()
+	var path := IslandMap.DEFAULT_PATH
+	var days := 0.0
+	var plain := "--plain-look" in args or DisplayServer.get_name() == "headless"
+	for a: String in args:
+		if a.begins_with("--island="): path = a.get_slice("=", 1)
+		elif a.begins_with("--days="): days = float(a.get_slice("=", 1))
+	map = IslandMap.load_file(path)
+	if map == null:
+		push_error("island city: no island at %s (bake one: node run.mjs <seed> assets/islands/test_island)" % path)
+		return
+	sim = CitySim.new(map)
+	_build_world(plain)
+	view = CityView.new()
+	view.name = "City"
+	add_child(view)
+	view.setup(sim)
+	_build_camera()
+	_build_hud()
+	if "--town" in args: starter_town()
+	if days > 0.0: sim.step(days)
+	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
+
+func _build_world(plain: bool) -> void:
+	var stamped := WorldProfile.wanted_id() == "mediterranean" and "mediterranean" in WorldProfile.ids()
+	if not plain:
+		look = preload("res://scripts/endless/endless_look.gd").new()
+		add_child(look)
+		look.setup(map.seed)
+	else:
+		var sun := DirectionalLight3D.new()
+		sun.rotation_degrees = Vector3(-50, 35, 0)
+		sun.shadow_enabled = true
+		add_child(sun)
+		var env := WorldEnvironment.new()
+		env.environment = Environment.new()
+		env.environment.background_mode = Environment.BG_COLOR
+		env.environment.background_color = Color(0.62, 0.78, 0.92)
+		env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.environment.ambient_light_color = Color(0.75, 0.78, 0.82)
+		add_child(env)
+		var sea := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(6000, 6000)
+		sea.mesh = plane
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.12, 0.52, 0.62)
+		sm.roughness = 0.2
+		sea.material_override = sm
+		sea.position.y = map.sea_y
+		sea.name = "Sea"
+		add_child(sea)
+	if stamped:
+		land = preload("res://scripts/endless/land_stream.gd").new()
+		land.name = "Land"
+		add_child(land)
+		land.setup(map.seed, look.ground if look != null else null)
+		land.prime(Vector3.ZERO)
+	else:
+		var ground := IslandMesh.new()
+		add_child(ground)
+		ground.build(map)
+
+func _build_camera() -> void:
+	cam = RtsCamera.new()
+	cam.name = "Camera"
+	add_child(cam)
+	var r: Rect2 = map.world_rect()
+	cam.bounds = r
+	cam.ground = func(x: float, z: float) -> float: return maxf(map.ground_y(x, z), map.sea_y)
+	var start := Vector3.ZERO
+	if not map.plots.is_empty():
+		var p: Dictionary = map.plots[0]
+		start = map.world_at(Vector2i(int(p.rect.x), int(p.rect.y)))
+	cam.look_at_point(start, 140.0)
+	cam.current = true
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_hud = Label.new()
+	_hud.position = Vector2(12, 10)
+	_hud.add_theme_font_size_override("font_size", 16)
+	_hud.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_hud.add_theme_constant_override("outline_size", 4)
+	layer.add_child(_hud)
+	_tip = Label.new()
+	_tip.anchor_top = 1.0
+	_tip.anchor_bottom = 1.0
+	_tip.position = Vector2(12, -34)
+	_tip.add_theme_font_size_override("font_size", 15)
+	_tip.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_tip.add_theme_constant_override("outline_size", 4)
+	layer.add_child(_tip)
+	_numbers = Label.new()
+	_numbers.anchor_left = 1.0
+	_numbers.anchor_right = 1.0
+	_numbers.position = Vector2(-220, 10)
+	_numbers.visible = false
+	layer.add_child(_numbers)
+
+## A few buildings on the island's own plots, so there is a town to look at.
+func starter_town() -> void:
+	var order := ["house", "house", "farm", "house", "woodcutter", "fishery", "quarry", "house", "olive_grove", "press", "market", "chapel"]
+	sim.goods.wood = 2000.0
+	sim.goods.stone = 2000.0
+	sim.goods.coin = 500.0
+	var i := 0
+	for p: Dictionary in map.plots:
+		for tries in order.size():
+			var k: String = order[(i + tries) % order.size()]
+			if not sim.place(k, Vector2i(int(p.rect.x), int(p.rect.y))).is_empty():
+				i += 1
+				break
+
+func _unhandled_input(e: InputEvent) -> void:
+	if sim == null: return
+	if e is InputEventKey and e.pressed and not e.echo:
+		if HOTKEYS.has(e.physical_keycode):
+			tool = HOTKEYS[e.physical_keycode]
+			demolishing = false
+		elif e.physical_keycode == KEY_R: rotation_q = (rotation_q + 1) % 4
+		elif e.physical_keycode == KEY_X:
+			demolishing = true
+			tool = ""
+		elif e.physical_keycode == KEY_ESCAPE:
+			tool = ""
+			demolishing = false
+		elif e.physical_keycode == KEY_SPACE: speed_i = 0 if speed_i != 0 else 1
+		elif e.physical_keycode == KEY_EQUAL or e.physical_keycode == KEY_KP_ADD: speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
+		elif e.physical_keycode == KEY_MINUS or e.physical_keycode == KEY_KP_SUBTRACT: speed_i = maxi(speed_i - 1, 1)
+		elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
+	if e is InputEventMouseButton:
+		if e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+			tool = ""
+			demolishing = false
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_laying = e.pressed and tool == Types.ROAD
+			if e.pressed: _act(e.position)
+	if e is InputEventMouseMotion and _laying:
+		_act(e.position)
+
+func _act(screen: Vector2) -> void:
+	var c: Variant = _cell_under(screen)
+	if c == null: return
+	if c == _last_cell and _laying: return
+	_last_cell = c
+	if demolishing: sim.demolish(c)
+	elif tool != "": sim.place(tool, _anchor(c), rotation_q)
+
+## The rect's top-left for a building centred on cell `c`.
+func _anchor(c: Vector2i) -> Vector2i:
+	var s := Types.turned_size(tool, rotation_q)
+	return c - Vector2i((s.x - 1) / 2, (s.y - 1) / 2)
+
+func _cell_under(screen: Vector2) -> Variant:
+	var hit: Variant = cam.ground_hit(screen)
+	if hit == null: return null
+	var c: Vector2i = map.cell_at(hit)
+	return c if map.inside(c) else null
+
+func _process(delta: float) -> void:
+	if sim == null: return
+	var speed: float = SPEEDS[speed_i]
+	sim.step(delta * speed / DAY_SECONDS)
+	if look != null: look.step(delta, cam.global_position, -cam.global_basis.z, cam)
+	if land != null: land.step(cam.global_position)
+	_update_ghost()
+	_update_hud()
+
+func _update_ghost() -> void:
+	var vp := get_viewport()
+	if tool == "" or vp == null:
+		view.hide_ghost()
+		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
+		else: _tip.text = "1 road  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish"
+		return
+	var c: Variant = _cell_under(vp.get_mouse_position())
+	if c == null:
+		view.hide_ghost()
+		return
+	var f: Dictionary = sim.fit(tool, _anchor(c), rotation_q)
+	view.show_ghost(f.get("rect", Rect2i()), String(f.why) == "")
+	var cost: Dictionary = Types.kind(tool).cost
+	var parts: Array = []
+	for g: String in cost: parts.append("%d %s" % [int(cost[g]), g])
+	_tip.text = "%s (%s)%s  ·  R turn, right click to stop" % [tool.capitalize(), ", ".join(parts), "" if String(f.why) == "" else "  ·  " + String(f.why)]
+
+func _update_hud() -> void:
+	var g: Dictionary = sim.goods
+	_hud.text = "Day %d   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\nFood %d   Wood %d   Stone %d   Olives %d   Oil %d   Coin %d" % [
+		int(sim.day) + 1, "paused" if speed_i == 0 else "x%d" % int(SPEEDS[speed_i]),
+		sim.people, sim.housing(), sim.jobs(), roundi(sim.happiness * 100.0),
+		int(g.food), int(g.wood), int(g.stone), int(g.olives), int(g.oil), int(g.coin)]
+	if _numbers.visible:
+		_numbers.text = "%d fps  %.1f ms\n%d buildings\ndraw calls %d\nprims %d" % [
+			Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), sim.buildings.size(),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)]

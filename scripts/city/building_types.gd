@@ -1,0 +1,94 @@
+extends RefCounted
+## The island city's building table: what each kind costs, holds, makes and
+## eats. Every number the city sim reads comes from here, so tuning is one file.
+## No scene, renderer or input dependencies.
+##
+## Fields:
+##   size        footprint in island cells [w, h] (3 m cells, island.json)
+##   cost        goods spent when placed
+##   residents   people it houses
+##   jobs        workers it takes
+##   makes       goods a full crew makes per sim day
+##   eats        goods it uses per sim day while working (inputs)
+##   needs       terrain it must stand on (all cells), or "" for any buildable
+##   near        terrain one footprint edge must touch ("sea" for a harbour)
+##   max_slope   steepest cell slope in degrees it accepts
+##   wfc         the building type handed to the WFC pass (contract), or ""
+##   color       greybox colour until the WFC pass dresses it
+
+const ROAD := "road"
+
+const KINDS := {
+	"road": {
+		"size": [1, 1], "cost": {"stone": 1}, "residents": 0, "jobs": 0,
+		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 24.0,
+		"wfc": "", "color": Color(0.72, 0.66, 0.56),
+	},
+	"house": {
+		"size": [2, 2], "cost": {"wood": 8, "stone": 4}, "residents": 5, "jobs": 0,
+		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 22.0,
+		"wfc": "house", "color": Color(0.95, 0.93, 0.88),
+	},
+	"farm": {
+		"size": [3, 3], "cost": {"wood": 10}, "residents": 0, "jobs": 3,
+		"makes": {"food": 18}, "eats": {}, "needs": "", "near": "", "max_slope": 14.0,
+		"wfc": "farmhouse", "color": Color(0.78, 0.70, 0.38),
+	},
+	"olive_grove": {
+		"size": [3, 3], "cost": {"wood": 6}, "residents": 0, "jobs": 2,
+		"makes": {"olives": 12}, "eats": {}, "needs": "", "near": "", "max_slope": 26.0,
+		"wfc": "", "color": Color(0.52, 0.58, 0.36),
+	},
+	"press": {
+		"size": [2, 2], "cost": {"wood": 10, "stone": 10}, "residents": 0, "jobs": 2,
+		"makes": {"oil": 6}, "eats": {"olives": 12}, "needs": "", "near": "", "max_slope": 18.0,
+		"wfc": "workshop", "color": Color(0.82, 0.62, 0.42),
+	},
+	"fishery": {
+		"size": [2, 2], "cost": {"wood": 12}, "residents": 0, "jobs": 3,
+		"makes": {"food": 16}, "eats": {}, "needs": "", "near": "sea", "max_slope": 14.0,
+		"wfc": "harbor_shed", "color": Color(0.46, 0.62, 0.74),
+	},
+	"woodcutter": {
+		"size": [2, 2], "cost": {"stone": 4}, "residents": 0, "jobs": 2,
+		"makes": {"wood": 10}, "eats": {}, "needs": "", "near": "", "max_slope": 24.0,
+		"wfc": "workshop", "color": Color(0.55, 0.40, 0.28),
+	},
+	"quarry": {
+		"size": [2, 2], "cost": {"wood": 8}, "residents": 0, "jobs": 3,
+		"makes": {"stone": 8}, "eats": {}, "needs": "", "near": "", "max_slope": 34.0,
+		"wfc": "", "color": Color(0.66, 0.66, 0.64),
+	},
+	"market": {
+		"size": [3, 2], "cost": {"wood": 14, "stone": 14}, "residents": 0, "jobs": 2,
+		"makes": {"coin": 10}, "eats": {"oil": 2}, "needs": "", "near": "", "max_slope": 10.0,
+		"wfc": "market", "color": Color(0.86, 0.54, 0.40),
+	},
+	"chapel": {
+		"size": [2, 3], "cost": {"stone": 24, "coin": 20}, "residents": 0, "jobs": 1,
+		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 16.0,
+		"wfc": "chapel", "color": Color(0.96, 0.96, 1.0),
+	},
+}
+
+## Food each resident eats a sim day.
+const FOOD_PER_RESIDENT := 1.0
+## Goods the island starts with.
+const START := {"food": 60.0, "wood": 60.0, "stone": 40.0, "olives": 0.0, "oil": 0.0, "coin": 20.0}
+## Settlers on the first day; they need houses or they leave.
+const START_PEOPLE := 10
+
+static func kind(id: String) -> Dictionary:
+	return KINDS.get(id, {})
+
+static func ids() -> Array:
+	return KINDS.keys()
+
+static func size(id: String) -> Vector2i:
+	var s: Array = kind(id).get("size", [1, 1])
+	return Vector2i(int(s[0]), int(s[1]))
+
+## The footprint size once turned by a quarter `rotation` (0-3).
+static func turned_size(id: String, rotation: int) -> Vector2i:
+	var s := size(id)
+	return Vector2i(s.y, s.x) if rotation % 2 == 1 else s

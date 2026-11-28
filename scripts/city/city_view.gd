@@ -1,0 +1,183 @@
+extends Node3D
+## Draws the city sim (city_sim.gd) on the island: one MultiMesh per building
+## kind and one for the player's roads, so a town of hundreds is a handful of
+## draw calls. Rebuilt only when the sim places or removes something.
+##
+## Dressing: `dresser` (Callable(plot: Dictionary) -> Dictionary) is the WFC
+## lane's hook (island-contract.md: WFC -> Core). When it returns a building
+## with `modules`, each module is instanced from `modules_lib`
+## (moduleId -> Mesh) in plot-local cells; anything else stands as a greybox
+## block in the kind's colour.
+
+const Types = preload("res://scripts/city/building_types.gd")
+
+var sim: RefCounted
+var map: RefCounted
+var dresser: Callable
+var modules_lib: Dictionary = {}
+## Floor height of one level, for modules and greybox blocks (m).
+var level_height := 3.2
+
+var _kinds: Dictionary = {}     # kind -> MultiMeshInstance3D
+var _modules: Dictionary = {}   # moduleId -> MultiMeshInstance3D
+var _roads: MultiMeshInstance3D
+var _ghost: MeshInstance3D
+var _ghost_mat: StandardMaterial3D
+var _dressed: Dictionary = {}   # building id -> WFC building
+var _dirty := true
+
+func setup(city: RefCounted) -> void:
+	sim = city
+	map = city.map
+	sim.placed.connect(_on_change)
+	sim.removed.connect(_on_change)
+	_roads = _multi("Roads", _box(Vector3(map.cell_size, 0.12, map.cell_size)), Types.kind("road").color)
+	_ghost = MeshInstance3D.new()
+	_ghost.name = "Ghost"
+	_ghost.mesh = BoxMesh.new()
+	_ghost_mat = StandardMaterial3D.new()
+	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost.material_override = _ghost_mat
+	_ghost.visible = false
+	add_child(_ghost)
+
+func _on_change(b: Dictionary) -> void:
+	if b.is_empty(): return
+	if b.kind != Types.ROAD and int(b.id) > 0:
+		if sim.buildings.has(b.id) and dresser.is_valid():
+			var built: Variant = dresser.call(sim.plot_for(b))
+			if built is Dictionary and not (built as Dictionary).is_empty(): _dressed[b.id] = built
+		else:
+			_dressed.erase(b.id)
+	_dirty = true
+
+func _process(_delta: float) -> void:
+	if _dirty: rebuild()
+
+func rebuild() -> void:
+	_dirty = false
+	# Roads.
+	var cells: Array[Vector2i] = []
+	for i in sim.roads.size():
+		if sim.roads[i] != 0: cells.append(Vector2i(i % map.width, i / map.width))
+	_roads.multimesh.instance_count = cells.size()
+	for n in cells.size():
+		_roads.multimesh.set_instance_transform(n, Transform3D(Basis(), map.world_at(cells[n]) + Vector3.UP * 0.06))
+	# Greybox blocks by kind, modules by id.
+	var by_kind: Dictionary = {}
+	var by_module: Dictionary = {}
+	for b: Dictionary in sim.buildings.values():
+		var built: Dictionary = _dressed.get(b.id, {})
+		if built.has("modules") and _has_modules(built.modules):
+			_place_modules(b, built, by_module)
+		else:
+			if not by_kind.has(b.kind): by_kind[b.kind] = []
+			(by_kind[b.kind] as Array).append(_block(b))
+	for k: String in _kinds.keys():
+		if not by_kind.has(k): (_kinds[k] as MultiMeshInstance3D).multimesh.instance_count = 0
+	for k: String in by_kind:
+		var mmi := _kind_multi(k)
+		var list: Array = by_kind[k]
+		mmi.multimesh.instance_count = list.size()
+		for n in list.size(): mmi.multimesh.set_instance_transform(n, list[n])
+	for id: String in _modules.keys():
+		if not by_module.has(id): (_modules[id] as MultiMeshInstance3D).multimesh.instance_count = 0
+	for id: String in by_module:
+		var mmi := _module_multi(id)
+		var list: Array = by_module[id]
+		mmi.multimesh.instance_count = list.size()
+		for n in list.size(): mmi.multimesh.set_instance_transform(n, list[n])
+
+## A greybox block over a building's rect: on its highest cell, as tall as
+## its floors (houses two, halls one and a half), a hair inside the rect.
+func _block(b: Dictionary) -> Transform3D:
+	var rect: Rect2i = b.rect
+	var top := -INF
+	var low := INF
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var h: float = map.height_at(Vector2i(x, y))
+			top = maxf(top, h)
+			low = minf(low, h)
+	var floors := 2.0 if b.kind == "house" else (0.25 if b.kind in ["farm", "olive_grove"] else 1.5)
+	var size := Vector3(rect.size.x * map.cell_size * 0.9, floors * level_height + (top - low), rect.size.y * map.cell_size * 0.9)
+	var a: Vector3 = map.world_at(rect.position)
+	var centre := a + Vector3((rect.size.x - 1) * map.cell_size * 0.5, 0.0, (rect.size.y - 1) * map.cell_size * 0.5)
+	centre.y = low + map.sea_y + size.y * 0.5
+	return Transform3D(Basis().scaled(size), centre)
+
+func _has_modules(mods: Variant) -> bool:
+	if not mods is Array or (mods as Array).is_empty(): return false
+	for m: Dictionary in mods:
+		if modules_lib.has(String(m.get("moduleId", ""))): return true
+	return false
+
+func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary) -> void:
+	var rect: Rect2i = b.rect
+	var base: float = float(sim.plot_for(b).baseHeight)
+	for m: Dictionary in built.modules:
+		var id := String(m.get("moduleId", ""))
+		if not modules_lib.has(id): continue
+		var c := rect.position + Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
+		var p: Vector3 = map.world_at(c)
+		p.y = base + map.sea_y + float(m.get("level", 0)) * level_height
+		var basis := Basis(Vector3.UP, -PI * 0.5 * int(m.get("rotation", 0)))
+		if not out.has(id): out[id] = []
+		(out[id] as Array).append(Transform3D(basis, p))
+
+## The placement ghost over `rect`, green when it fits, red when not.
+func show_ghost(rect: Rect2i, ok: bool) -> void:
+	if rect.size == Vector2i.ZERO:
+		_ghost.visible = false
+		return
+	var a: Vector3 = map.world_at(rect.position)
+	var top := -INF
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			top = maxf(top, map.height_at(Vector2i(x, y)))
+	var size := Vector3(rect.size.x * map.cell_size, 1.5, rect.size.y * map.cell_size)
+	(_ghost.mesh as BoxMesh).size = size
+	_ghost.global_position = a + Vector3((rect.size.x - 1) * map.cell_size * 0.5, 0.0, (rect.size.y - 1) * map.cell_size * 0.5)
+	_ghost.global_position.y = maxf(top, 0.0) + map.sea_y + 0.75
+	_ghost_mat.albedo_color = Color(0.3, 0.9, 0.4, 0.45) if ok else Color(0.95, 0.25, 0.2, 0.45)
+	_ghost.visible = true
+
+func hide_ghost() -> void:
+	_ghost.visible = false
+
+func _kind_multi(kind: String) -> MultiMeshInstance3D:
+	if not _kinds.has(kind):
+		_kinds[kind] = _multi("Kind_" + kind, _box(Vector3.ONE), Types.kind(kind).get("color", Color.WHITE))
+	return _kinds[kind]
+
+func _module_multi(id: String) -> MultiMeshInstance3D:
+	if not _modules.has(id):
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Module_" + id
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = modules_lib[id]
+		mmi.multimesh = mm
+		add_child(mmi)
+		_modules[id] = mmi
+	return _modules[id]
+
+func _multi(n: String, mesh: Mesh, color: Color) -> MultiMeshInstance3D:
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = n
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mmi.multimesh = mm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.9
+	mmi.material_override = mat
+	add_child(mmi)
+	return mmi
+
+static func _box(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b

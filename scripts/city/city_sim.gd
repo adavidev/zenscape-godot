@@ -1,0 +1,295 @@
+extends RefCounted
+## The island city's simulation: goods, people, buildings and roads on the
+## island grid (island_map.gd), stepped in sim days. Deterministic: the same
+## orders and steps give the same city. No scene, renderer or input
+## dependencies, so it runs headless in tests and at any frame rate.
+##
+## A building stands on a rect of cells. Everything but a road must touch a
+## road (its own or the island's) on one edge, and its door faces that road.
+## People live in houses; workers go to buildings with jobs, food first.
+## Each day: buildings make goods by the share of their crew, eat their
+## inputs, people eat food, and the town grows into spare houses while fed
+## (or shrinks while hungry).
+
+const Types = preload("res://scripts/city/building_types.gd")
+
+signal placed(building: Dictionary)
+signal removed(building: Dictionary)
+
+var map: RefCounted
+var goods: Dictionary = {}
+var people := 0
+var day := 0.0
+## Building id -> {id, kind, rect: Rect2i, rotation, door: Vector2i, edge, crew}
+var buildings: Dictionary = {}
+## Per cell: building id + 1 standing there, 0 empty.
+var occupied := PackedInt32Array()
+## Per cell: 1 where the player laid a road (island roads are map.road).
+var roads := PackedByteArray()
+var happiness := 0.5
+var _next_id := 1
+var _growth := 0.0
+## Order jobs are filled in: food, then raw goods, then the rest.
+const JOB_ORDER := ["farm", "fishery", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
+
+func _init(island: RefCounted) -> void:
+	map = island
+	var n: int = map.width * map.height
+	occupied.resize(n)
+	roads.resize(n)
+	for k: String in Types.START: goods[k] = float(Types.START[k])
+	people = Types.START_PEOPLE
+
+## --- Queries -------------------------------------------------------------
+
+func road_at(c: Vector2i) -> bool:
+	if not map.inside(c): return false
+	return roads[map.index(c)] != 0 or (map.is_road(c) and occupied[map.index(c)] == 0)
+
+func building_at(c: Vector2i) -> Dictionary:
+	if not map.inside(c): return {}
+	var id := occupied[map.index(c)]
+	return buildings.get(id - 1, {}) if id > 0 else {}
+
+func housing() -> int:
+	var n := 0
+	for b: Dictionary in buildings.values(): n += int(Types.kind(b.kind).residents)
+	return n
+
+func jobs() -> int:
+	var n := 0
+	for b: Dictionary in buildings.values(): n += int(Types.kind(b.kind).jobs)
+	return n
+
+func count(kind: String) -> int:
+	var n := 0
+	for b: Dictionary in buildings.values():
+		if b.kind == kind: n += 1
+	return n
+
+func can_afford(kind: String) -> bool:
+	var cost: Dictionary = Types.kind(kind).get("cost", {})
+	for g: String in cost:
+		if float(goods.get(g, 0.0)) < float(cost[g]): return false
+	return true
+
+## Why `kind` can't stand at `at` (the rect's top-left) turned `rotation`
+## quarter turns, or "" when it can. The door edge it would face is in
+## `check(...).edge` via `fit`.
+func why_not(kind: String, at: Vector2i, rotation := 0) -> String:
+	return String(fit(kind, at, rotation).get("why", ""))
+
+## Where `kind` would stand: {rect, edge, door, why}. `why` is "" when it fits.
+func fit(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
+	var t := Types.kind(kind)
+	if t.is_empty(): return {"why": "no such building"}
+	var s := Types.turned_size(kind, rotation)
+	var rect := Rect2i(at, s)
+	var out := {"rect": rect, "edge": "", "door": Vector2i(-1, -1), "why": ""}
+	if not can_afford(kind):
+		out.why = "too dear"
+		return out
+	var max_slope := float(t.max_slope)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			if not map.inside(c):
+				out.why = "off the island"
+				return out
+			if occupied[map.index(c)] != 0 or roads[map.index(c)] != 0 or map.is_road(c):
+				out.why = "taken"
+				return out
+			if not map.buildable(c):
+				out.why = "can't build on " + String(map.terrain_at(c))
+				return out
+			if map.slope_at(c) > max_slope:
+				out.why = "too steep"
+				return out
+	if kind == Types.ROAD: return out
+	var near := String(t.near)
+	if near != "":
+		var found := false
+		for e: String in map.EDGES:
+			for c: Vector2i in map.edge_cells(rect, e):
+				if map.terrain_at(c) == near: found = true
+		if not found:
+			out.why = "needs " + near + " beside it"
+			return out
+	# The door: the first edge (turned with the building) that meets a road.
+	for k in 4:
+		var e: String = map.EDGES[(k + 2 + rotation) % 4]
+		for c: Vector2i in map.edge_cells(rect, e):
+			if road_at(c):
+				out.edge = e
+				out.door = c
+				return out
+	out.why = "needs a road"
+	return out
+
+## --- Orders --------------------------------------------------------------
+
+## Builds `kind` at `at` if it fits and is paid for; returns the building or {}.
+func place(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
+	var f := fit(kind, at, rotation)
+	if f.why != "": return {}
+	var cost: Dictionary = Types.kind(kind).get("cost", {})
+	for g: String in cost: goods[g] = float(goods.get(g, 0.0)) - float(cost[g])
+	var rect: Rect2i = f.rect
+	if kind == Types.ROAD:
+		roads[map.index(rect.position)] = 1
+		var r := {"id": 0, "kind": kind, "rect": rect, "rotation": 0, "door": rect.position, "edge": "", "crew": 0}
+		placed.emit(r)
+		return r
+	var id := _next_id
+	_next_id += 1
+	var b := {"id": id, "kind": kind, "rect": rect, "rotation": rotation, "door": f.door, "edge": f.edge, "crew": 0}
+	buildings[id] = b
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			occupied[map.index(Vector2i(x, y))] = id + 1
+	_assign()
+	placed.emit(b)
+	return b
+
+## Takes down what stands at `c` (a building or a player road); half the cost back.
+func demolish(c: Vector2i) -> bool:
+	if not map.inside(c): return false
+	var i: int = map.index(c)
+	if roads[i] != 0:
+		roads[i] = 0
+		removed.emit({"id": 0, "kind": Types.ROAD, "rect": Rect2i(c, Vector2i.ONE)})
+		return true
+	var b := building_at(c)
+	if b.is_empty(): return false
+	var rect: Rect2i = b.rect
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			occupied[map.index(Vector2i(x, y))] = 0
+	buildings.erase(b.id)
+	var cost: Dictionary = Types.kind(b.kind).get("cost", {})
+	for g: String in cost: goods[g] = float(goods.get(g, 0.0)) + floorf(float(cost[g]) * 0.5)
+	_assign()
+	removed.emit(b)
+	return true
+
+## --- The day ---------------------------------------------------------------
+
+func step(days: float) -> void:
+	if days <= 0.0: return
+	day += days
+	_assign()
+	for kind: String in JOB_ORDER:
+		for b: Dictionary in buildings.values():
+			if b.kind == kind: _work(b, days)
+	# People eat.
+	var want := people * Types.FOOD_PER_RESIDENT * days
+	var food := float(goods.get("food", 0.0))
+	var fed := 1.0 if want <= 0.0 else clampf(food / want, 0.0, 1.0)
+	goods.food = maxf(food - want, 0.0)
+	# Happiness eases toward what the town offers.
+	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)
+	happiness = lerpf(happiness, clampf(target, 0.0, 1.0), clampf(days * 0.5, 0.0, 1.0))
+	# Growth into spare homes while fed and content; hunger drives people off.
+	var room := housing() - people
+	if fed >= 1.0 and room > 0:
+		_growth += days * (0.5 + happiness) * 1.5
+	elif fed < 0.6:
+		_growth -= days * (1.0 - fed) * 2.0
+	elif room < 0:
+		_growth -= days * 1.0
+	while _growth >= 1.0 and housing() > people:
+		people += 1
+		_growth -= 1.0
+	while _growth <= -1.0 and people > 0:
+		people -= 1
+		_growth += 1.0
+	_growth = clampf(_growth, -1.0, 1.0)
+	_assign()
+
+func _work(b: Dictionary, days: float) -> void:
+	var t := Types.kind(b.kind)
+	var jobs_here := int(t.jobs)
+	if jobs_here <= 0 or int(b.crew) <= 0: return
+	var share := float(b.crew) / jobs_here * days
+	# Inputs limit the share.
+	var eats: Dictionary = t.eats
+	for g: String in eats:
+		var need := float(eats[g]) * share
+		if need > 0.0: share = minf(share, float(goods.get(g, 0.0)) / float(eats[g]))
+	if share <= 0.0: return
+	for g: String in eats: goods[g] = float(goods.get(g, 0.0)) - float(eats[g]) * share
+	var makes: Dictionary = t.makes
+	for g: String in makes: goods[g] = float(goods.get(g, 0.0)) + float(makes[g]) * share
+
+## Workers to jobs, in JOB_ORDER, one building at a time, oldest first.
+func _assign() -> void:
+	var free := people
+	var ids := buildings.keys()
+	ids.sort()
+	for b: Dictionary in buildings.values(): b.crew = 0
+	for kind: String in JOB_ORDER:
+		for id: int in ids:
+			var b: Dictionary = buildings[id]
+			if b.kind != kind: continue
+			var take := mini(int(Types.kind(kind).jobs), free)
+			b.crew = take
+			free -= take
+
+## --- The contract ----------------------------------------------------------
+
+## A building as a contract plot for the WFC pass (island-contract.md).
+func plot_for(b: Dictionary) -> Dictionary:
+	var rect: Rect2i = b.rect
+	var hints := {}
+	for e: String in map.EDGES: hints[e] = _edge_hint(rect, e)
+	var base := 0.0
+	var top := -INF
+	var lo := INF
+	var steep := 0.0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var h: float = map.height_at(c)
+			base += h
+			top = maxf(top, h)
+			lo = minf(lo, h)
+			steep = maxf(steep, map.slope_at(c))
+	base /= float(rect.size.x * rect.size.y)
+	var centre := rect.position + rect.size / 2
+	return {
+		"id": int(b.id),
+		"rect": {"x": rect.position.x, "y": rect.position.y, "w": rect.size.x, "h": rect.size.y},
+		"entranceEdge": String(b.edge), "roadCell": {"x": b.door.x, "y": b.door.y},
+		"baseHeight": snappedf(base, 0.01), "heightRange": snappedf(top - lo, 0.01), "maxSlope": snappedf(steep, 0.1),
+		"style": map.style_at(centre),
+		"seed": int(hash([map.seed, b.id, rect.position.x, rect.position.y]) & 0x7fffffff),
+		"edgeHints": hints,
+		"buildingType": String(Types.kind(b.kind).get("wfc", "")),
+	}
+
+func _edge_hint(rect: Rect2i, edge: String) -> String:
+	var tally := {"road": 0, "plot": 0, "sea": 0, "cliff": 0, "open": 0}
+	for c: Vector2i in map.edge_cells(rect, edge):
+		if road_at(c): tally.road += 1
+		elif map.inside(c) and occupied[map.index(c)] != 0: tally.plot += 1
+		elif map.terrain_at(c) == "sea": tally.sea += 1
+		elif map.terrain_at(c) == "cliff" or map.slope_at(c) > 35.0: tally.cliff += 1
+		else: tally.open += 1
+	var best := "open"
+	for k: String in ["road", "plot", "sea", "cliff", "open"]:
+		if tally[k] > tally[best]: best = k
+	return best
+
+## --- Saves -----------------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	var bl: Array = []
+	var ids := buildings.keys()
+	ids.sort()
+	for id: int in ids:
+		var b: Dictionary = buildings[id]
+		bl.append({"kind": b.kind, "x": b.rect.position.x, "y": b.rect.position.y, "rotation": b.rotation})
+	var rl: Array = []
+	for i in roads.size():
+		if roads[i] != 0: rl.append(i)
+	return {"day": day, "people": people, "goods": goods.duplicate(), "happiness": happiness, "buildings": bl, "roads": rl}
