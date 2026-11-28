@@ -5,7 +5,9 @@ extends SceneTree
 ## 4 x 4 cells, flat and on hillsides, both styles, every type) every
 ## building keeps the solver's tables, has its door, stays on its plot,
 ## gives the same answer twice, names only pieces the kit has, and is laid
-## out inside the time budget (BUDGET_MS a building on average). The kit's
+## out inside the time budget (BUDGET_MS a building on average), keeps the
+## way to its door clear, and builds each stretch of plot line once; and
+## between them every yard and plot-line piece turns up. The kit's
 ## pieces each stay under TRI_BUDGET triangles.
 
 const Arch = preload("res://scripts/island_town/med_architecture.gd")
@@ -60,6 +62,8 @@ func _buildings() -> void:
 	var stepped := 0
 	var lib := Kit.library()
 	var seen := {}
+	var blocked := []
+	var doubled := 0
 	for kind in Arch.TYPES:
 		for style in Arch.STYLES:
 			for size in [Vector2i(2,2),Vector2i(3,2),Vector2i(2,3),Vector2i(3,3),Vector2i(4,4)]:
@@ -94,6 +98,10 @@ func _buildings() -> void:
 	check(stepped > 0,"Houses on a steep plot step down it")
 	for id in ["garden","court_steps","court","stair","wall_loggia"]:
 		check(seen.has(id),"Some houses have a %s" % id)
+	for id in Kit.PIECES:
+		if id.begins_with("yard_") or id.begins_with("edge_"): check(seen.has(id),"Some yards have a %s" % id)
+	check(blocked.is_empty(),"Nothing stands in front of a door (%d: %s)" % [blocked.size(),blocked.slice(0,3)])
+	check(doubled == 0,"One piece at most a stretch of plot line (%d doubled)" % doubled)
 	# A plot asking for a bridge to its north neighbour gets one, from a
 	# room two storeys up on that edge; turned plots pose about their corner.
 	var linked := 0

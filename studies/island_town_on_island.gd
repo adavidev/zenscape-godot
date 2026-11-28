@@ -7,7 +7,8 @@ extends Node3D
 ## and face down the hill. A quick look, not the game: the city builder
 ## (studies/island_city.tscn) is where plots are placed.
 ##   --island=NAME|PATH (a bake under assets/islands/, test_island by
-##   default, or an island.json), --village=N (frame village N),
+##   default, or an island.json), --village=N (frame village N; --near=K
+##   brings the camera K of the way in, --lift=K raises it K times),
 ##   --cam=x,y,z --look=x,y,z, --shot=PATH (save a still and quit),
 ##   --export=DIR (write DIR/<shape>.json, the pieces' poses for the web
 ##   preview, and DIR/kit.glb, the pieces, then quit; `_export`).
@@ -35,6 +36,8 @@ var placed := []   # [building, corner] for --export
 func _ready() -> void:
 	var path := "res://assets/islands/test_island/island.json"
 	var village := 0
+	var near := 1.0
+	var lift := 1.0
 	var shot := ""
 	var export_dir := ""
 	var cam_at = null
@@ -45,6 +48,8 @@ func _ready() -> void:
 			# A bake's name under assets/islands/, as the world stamp takes it.
 			if not path.ends_with(".json"): path = "res://assets/islands/%s/island.json" % path
 		if a.begins_with("--village="): village = int(a.get_slice("=",1))
+		if a.begins_with("--near="): near = float(a.get_slice("=",1))
+		if a.begins_with("--lift="): lift = float(a.get_slice("=",1))
 		if a.begins_with("--shot="): shot = a.get_slice("=",1)
 		if a.begins_with("--export="): export_dir = a.get_slice("=",1)
 		if a.begins_with("--cam="): cam_at = _vec(a)
@@ -84,7 +89,7 @@ func _ready() -> void:
 	var fz := focus.z
 	var grad := Vector2(height_at(fx+6,fz)-height_at(fx-6,fz),height_at(fx,fz+6)-height_at(fx,fz-6))
 	var down := -grad.normalized() if grad.length() > 0.01 else Vector2(0,1)
-	var view := focus+Vector3(down.x*95.0,48.0,down.y*95.0)
+	var view := focus+Vector3(down.x*95.0,48.0*lift,down.y*95.0)*near
 	cam.position = cam_at if cam_at != null else (view if village >= 0 else Vector3(380,420,700))
 	cam.look_at(look_at_p if look_at_p != null else (focus+Vector3(0,6,0) if village >= 0 else Vector3(0,0,0)))
 	cam.current = true

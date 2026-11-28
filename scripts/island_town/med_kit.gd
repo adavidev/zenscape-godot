@@ -29,18 +29,21 @@ const H := CELL*0.5
 const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall_arch_window","wall_loggia",
 	"wall_balcony","wall_niche","wall_boat_arch","roof_terrace","roof_flat","roof_vault","roof_dome","roof_pergola",
 	"roof_chimney","roof_pitched","parapet","court","court_wall","court_gate","stair","bell_gable","plinth",
-	"garden","court_steps","link_arch"]
+	"garden","court_steps","link_arch",
+	"yard_well","yard_cistern","yard_oven","yard_laundry","yard_coop","yard_veg","yard_olive","yard_vine",
+	"yard_bench","yard_shed","yard_pots","yard_nets","yard_citrus",
+	"edge_drystone","edge_fence","edge_hedge","edge_rail"]
 
 ## Colours (sRGB; turned linear as they are written).
 const PALETTE := {
 	"greek_cycladic": {"trim":Color("2a64b0"),"dome":Color("2457a5"),"dome2":Color("2457a5"),"glass":Color("27303b"),
-		"wood":Color("8a6a48"),"pave":Color("8f949a"),"plinth":Color("ffffff"),"plinth_tint":true,"rail":Color("f2f0ea"),"leaf":Color("5e7b3a"),"bell":Color("5a4a33")},
+		"wood":Color("8a6a48"),"pave":Color("8f949a"),"plinth":Color("ffffff"),"plinth_tint":true,"rail":Color("f2f0ea"),"leaf":Color("5e7b3a"),"stone":Color("b3aa98"),"bell":Color("5a4a33")},
 	"italian_ligurian": {"citrus":true,"trim":Color("3f6b4a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
-		"wood":Color("7a5a3a"),"pave":Color("8c8a86"),"plinth":Color("8e8a80"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
+		"wood":Color("7a5a3a"),"pave":Color("8c8a86"),"plinth":Color("8e8a80"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("9a9283"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 	"hydra_stone": {"trim":Color("2f4a3a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
-		"wood":Color("6e5236"),"pave":Color("a39c90"),"plinth":Color("8c857a"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("b9603a")},
+		"wood":Color("6e5236"),"pave":Color("a39c90"),"plinth":Color("8c857a"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("8f877b"),"bell":Color("5a4a33"),"tile":Color("b9603a")},
 	"italian_amalfi": {"citrus":true,"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
-		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
+		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("a8987f"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 }
 ## Building wall colours: Cycladic whites (now and then an accent), Amalfi's
 ## pastels.
@@ -96,6 +99,23 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"garden": _garden(g,p)
 		"court_steps": _court_steps(g,p)
 		"link_arch": _link_arch(g,p)
+		"yard_well": _well(g,p)
+		"yard_cistern": _cistern(g,p)
+		"yard_oven": _oven(g,p)
+		"yard_laundry": _laundry(g,p)
+		"yard_coop": _coop(g,p)
+		"yard_veg": _veg(g,p)
+		"yard_olive": _olive(g,p)
+		"yard_vine": _vine(g,p)
+		"yard_bench": _bench(g,p)
+		"yard_shed": _shed(g,p)
+		"yard_pots": _pots(g,p)
+		"yard_nets": _nets(g,p)
+		"yard_citrus": _citrus(g,p)
+		"edge_drystone": _drystone(g,p)
+		"edge_fence": _fence(g,p)
+		"edge_hedge": _hedge(g,p)
+		"edge_rail": _rail(g,p)
 		"plinth": g.box(Vector3(-H,-1.0,-H),Vector3(H,0.0,H),p.plinth,p.plinth_tint)
 		_: g.box(Vector3(-H,0,-H),Vector3(H,STOREY,H),Color.MAGENTA,false)
 	if not is_equal_approx(cell,CELL): g.stretch(cell/CELL)
@@ -434,6 +454,279 @@ static func _bell(g: _Geo, p: Dictionary) -> void:
 	g.box(Vector3(-0.12,0.95,z0+0.05),Vector3(0.12,1.3,z1-0.05),p.bell,false)
 	g.box(Vector3(-0.025,2.12,(z0+z1)*0.5-0.025),Vector3(0.025,2.6,(z0+z1)*0.5+0.025),p.rail,false)
 	g.box(Vector3(-0.14,2.38,(z0+z1)*0.5-0.025),Vector3(0.14,2.43,(z0+z1)*0.5+0.025),p.rail,false)
+
+
+# --- the yard and the plot line ------------------------------------------------
+# A yard piece fills its cell on the court's ground and keeps within 1.6 m of
+# its middle, clear of the plot-line strip; its back (-Z) leans on the house.
+# A plot-line piece runs along the cell's +Z side, as court_wall does.
+
+const EARTH := Color("7a5a3e")
+const CLOTHES := [Color("f4f2ec"),Color("3b6fb6"),Color("d9584a"),Color("f0c24a"),Color("e8e2d4")]
+
+## Earth in a whitewashed kerb, for what is planted on the ground.
+static func _earth(g: _Geo, _p: Dictionary) -> void:
+	g.box(Vector3(-H,-0.15,-H),Vector3(H,0.03,H),Color.WHITE,true)
+	g.box(Vector3(-H+0.25,0.03,-H+0.25),Vector3(H-0.25,0.08,H-0.25),EARTH,false)
+
+static func _pot(g: _Geo, at: Vector3, r: float, hgt: float, bloom: Color) -> void:
+	g.box(at+Vector3(-r,0,-r),at+Vector3(r,hgt,r),Color("b5653f"),false)
+	g.box(at+Vector3(-r*1.2,hgt,-r*1.2),at+Vector3(r*1.2,hgt+r*1.4,r*1.2),bloom,false)
+
+## A round crown of leaf blocks over `trunk`'s top, with fruit when `fruit`.
+static func _crown(g: _Geo, top: Vector3, spread: float, leaf: Color, seed: int, n: int, fruit: Color = Color(0,0,0,0)) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed
+	for i in range(n):
+		var c := top+Vector3(r.randf_range(-spread,spread),r.randf_range(-0.2,0.5),r.randf_range(-spread,spread))
+		var e := Vector3(r.randf_range(0.3,0.5),r.randf_range(0.25,0.4),r.randf_range(0.3,0.5))*(spread/0.7)
+		g.box(c-e,c+e,leaf.lightened(r.randf_range(-0.08,0.1)),false)
+		if fruit.a > 0.0 and i%2 == 0:
+			var f := c+Vector3(e.x*0.6,-e.y+0.04,e.z)
+			g.box(f-Vector3.ONE*0.07,f+Vector3.ONE*0.07,fruit,false)
+
+## A well: a whitewashed kerb round dark water, a wooden frame and bucket.
+static func _well(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	var c := Vector3(0.4,0.06,-0.4)
+	var r := 0.6
+	g.box(c+Vector3(-r,0,-r),c+Vector3(r,0.8,-r+0.18),Color.WHITE,true)
+	g.box(c+Vector3(-r,0,r-0.18),c+Vector3(r,0.8,r),Color.WHITE,true)
+	g.box(c+Vector3(-r,0,-r+0.18),c+Vector3(-r+0.18,0.8,r-0.18),Color.WHITE,true)
+	g.box(c+Vector3(r-0.18,0,-r+0.18),c+Vector3(r,0.8,r-0.18),Color.WHITE,true)
+	g.box(c+Vector3(-r+0.18,0.5,-r+0.18),c+Vector3(r-0.18,0.55,r-0.18),Color("1d3340"),false)
+	for sx in [-r+0.05,r-0.15]:
+		g.box(c+Vector3(sx,0.8,-0.05),c+Vector3(sx+0.1,1.9,0.05),p.wood,false)
+	g.box(c+Vector3(-r,1.8,-0.06),c+Vector3(r,1.9,0.06),p.wood,false)
+	g.box(c+Vector3(-0.12,1.2,-0.12),c+Vector3(0.12,1.45,0.12),Color("6c6f73"),false)
+	g.box(c+Vector3(-0.01,1.45,-0.01),c+Vector3(0.01,1.8,0.01),Color("2b2b2b"),false)
+
+## A rainwater cistern: a long whitewashed block, its lid and a pump spout.
+static func _cistern(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	g.box(Vector3(-1.3,0.06,-1.6),Vector3(1.3,0.75,-0.3),Color.WHITE,true)
+	g.box(Vector3(-1.38,0.75,-1.68),Vector3(1.38,0.83,-0.22),Color.WHITE,true)
+	g.box(Vector3(-0.35,0.83,-1.3),Vector3(0.35,0.9,-0.6),p.trim,false)
+	g.box(Vector3(0.8,0.75,-0.45),Vector3(0.95,1.25,-0.3),Color("4a4d50"),false)
+	g.box(Vector3(0.82,1.1,-0.3),Vector3(0.93,1.18,-0.05),Color("4a4d50"),false)
+	g.box(Vector3(0.7,0.06,-0.25),Vector3(1.05,0.3,0.05),Color.WHITE,true)
+	_pot(g,Vector3(-1.1,0.06,0.2),0.18,0.35,p.leaf)
+
+## A bread oven: a whitewashed dome on a plinth, its dark mouth, firewood.
+static func _oven(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	var c := Vector3(0.0,0.06,-0.7)
+	g.box(c+Vector3(-0.85,0,-0.8),c+Vector3(0.85,0.7,0.8),Color.WHITE,true)
+	var tiers := [[0.72,0.7,1.0],[0.6,1.0,1.2],[0.42,1.2,1.35],[0.22,1.35,1.45]]
+	for t in tiers:
+		g.box(c+Vector3(-t[0],t[1],-t[0]),c+Vector3(t[0],t[2],t[0]),Color.WHITE,true)
+	g.box(c+Vector3(-0.25,0.72,0.66),c+Vector3(0.25,1.05,0.74),Color("241c16"),false)
+	g.box(c+Vector3(0.3,1.2,-0.4),c+Vector3(0.45,1.7,-0.25),Color.WHITE,true)
+	for k in range(3):
+		var y := 0.06+k*0.16
+		g.box(Vector3(1.0,y,-1.5),Vector3(1.55,y+0.15,-0.4),p.wood.darkened(0.1*k),false)
+
+## A washing line between two posts, the wash pegged out on it.
+static func _laundry(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	for sx in [-1.55,1.55]:
+		g.box(Vector3(sx-0.05,0.06,-0.05),Vector3(sx+0.05,1.95,0.05),p.wood,false)
+	g.box(Vector3(-1.55,1.85,-0.01),Vector3(1.55,1.87,0.01),Color("dddddd"),false)
+	var x := -1.3
+	var r := RandomNumberGenerator.new()
+	r.seed = 9
+	for k in range(5):
+		var wdt := r.randf_range(0.35,0.6)
+		var drop := r.randf_range(0.5,0.9)
+		g.box(Vector3(x,1.85-drop,-0.02),Vector3(x+wdt,1.85,0.02),CLOTHES[(k*2+1)%CLOTHES.size()],false)
+		x += wdt+0.08
+	_pot(g,Vector3(1.2,0.06,-1.2),0.2,0.4,Color("c2453e"))
+
+## A hen house: a small whitewashed coop under a tiled lean-to roof, a run
+## fenced in slats, the hens.
+static func _coop(g: _Geo, p: Dictionary) -> void:
+	_earth(g,p)
+	var roof: Color = p.get("tile",p.wood)
+	g.box(Vector3(-1.5,0.08,-1.6),Vector3(-0.2,1.0,-0.6),Color.WHITE,true)
+	g.box(Vector3(-1.6,1.0,-1.7),Vector3(-0.1,1.1,-0.5),roof,false)
+	g.box(Vector3(-1.0,0.08,-0.61),Vector3(-0.7,0.45,-0.58),Color("241c16"),false)
+	g.box(Vector3(-0.9,0.08,-0.58),Vector3(-0.8,0.12,-0.2),p.wood,false)
+	for k in range(5):
+		var x := -1.6+k*0.8
+		g.box(Vector3(x-0.04,0.08,1.0),Vector3(x+0.04,0.8,1.08),p.wood,false)
+	g.box(Vector3(-1.6,0.62,1.0),Vector3(1.6,0.68,1.08),p.wood,false)
+	g.box(Vector3(1.56,0.08,-0.6),Vector3(1.64,0.8,1.08),p.wood,false)
+	g.box(Vector3(1.56,0.62,-0.6),Vector3(1.64,0.68,1.0),p.wood,false)
+	for at in [Vector3(0.2,0.08,0.1),Vector3(0.8,0.08,0.5),Vector3(0.6,0.08,-0.3),Vector3(-0.4,0.08,0.5)]:
+		g.box(at+Vector3(-0.13,0.0,-0.09),at+Vector3(0.13,0.2,0.09),Color("efe9dc"),false)
+		g.box(at+Vector3(0.08,0.2,-0.04),at+Vector3(0.16,0.3,0.04),Color("c23b2e"),false)
+
+## Vegetable rows on worked earth, tomatoes up their canes at the back.
+static func _veg(g: _Geo, p: Dictionary) -> void:
+	_earth(g,p)
+	var r := RandomNumberGenerator.new()
+	r.seed = 21
+	for row in range(4):
+		var z := -0.9+row*0.65
+		g.box(Vector3(-1.5,0.08,z-0.18),Vector3(1.5,0.16,z+0.18),EARTH.darkened(0.12),false)
+		for k in range(3):
+			var x := -1.0+k*1.0+r.randf_range(-0.1,0.1)
+			var s := r.randf_range(0.14,0.22)
+			g.box(Vector3(x-s,0.16,z-s),Vector3(x+s,0.16+s*1.4,z+s),p.leaf.lightened(r.randf_range(0.0,0.2)),false)
+	for k in range(4):
+		var x := -1.3+k*0.85
+		g.box(Vector3(x-0.025,0.08,-1.5),Vector3(x+0.025,1.4,-1.45),p.wood,false)
+		g.box(Vector3(x-0.16,0.5,-1.62),Vector3(x+0.16,1.2,-1.33),p.leaf.darkened(0.15),false)
+		g.box(Vector3(x+0.05,0.7,-1.36),Vector3(x+0.17,0.82,-1.28),Color("d43a2a"),false)
+
+## An old olive in a ring of stones, silver-green.
+static func _olive(g: _Geo, p: Dictionary) -> void:
+	_earth(g,p)
+	var st: Color = p.stone
+	for k in range(8):
+		var a := TAU*k/8.0
+		var c := Vector3(cos(a)*0.9,0.08,sin(a)*0.9)
+		g.box(c-Vector3(0.2,0,0.2),c+Vector3(0.2,0.25,0.2),st.lightened(0.05*(k%3)),false)
+	var bark := Color("6a5a48")
+	g.box(Vector3(-0.2,0.08,-0.15),Vector3(0.15,0.9,0.2),bark,false)
+	g.box(Vector3(-0.05,0.8,-0.05),Vector3(0.35,1.5,0.3),bark,false)
+	g.box(Vector3(-0.35,0.9,-0.25),Vector3(-0.05,1.5,0.05),bark,false)
+	_crown(g,Vector3(0.0,1.9,0.0),1.1,Color("8a9a6b"),13,8)
+
+## A vine on a pergola of posts and beams, grapes hanging, a table and
+## benches beneath.
+static func _vine(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	var hgt := 2.3
+	for sx in [-1.55,1.55]:
+		for sz in [-1.55,1.55]:
+			g.box(Vector3(sx-0.07,0.06,sz-0.07),Vector3(sx+0.07,hgt,sz+0.07),Color.WHITE,true)
+	for sz in [-1.55,1.55]:
+		g.box(Vector3(-1.7,hgt,sz-0.06),Vector3(1.7,hgt+0.12,sz+0.06),p.wood,false)
+	for k in range(3):
+		var x := lerpf(-1.5,1.5,k/2.0)
+		g.box(Vector3(x-0.04,hgt+0.12,-1.7),Vector3(x+0.04,hgt+0.2,1.7),p.wood,false)
+	_crown(g,Vector3(0.0,hgt+0.25,0.0),1.3,p.leaf,57,6,Color("5a2d5c"))
+	g.box(Vector3(-0.6,0.06,-0.4),Vector3(0.6,0.75,0.4),p.wood,false)
+	for sz in [-0.85,0.85]:
+		g.box(Vector3(-0.6,0.06,sz-0.15),Vector3(0.6,0.45,sz+0.15),p.wood.darkened(0.1),false)
+
+## A built-in bench along the back, cushioned, a little table and pots.
+static func _bench(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	g.box(Vector3(-1.6,0.06,-1.6),Vector3(1.0,0.5,-1.1),Color.WHITE,true)
+	g.box(Vector3(-1.6,0.5,-1.6),Vector3(1.0,0.9,-1.48),Color.WHITE,true)
+	g.box(Vector3(-1.5,0.5,-1.47),Vector3(0.9,0.58,-1.12),p.trim,false)
+	g.box(Vector3(-0.5,0.06,-0.7),Vector3(0.2,0.65,-0.2),p.wood,false)
+	g.box(Vector3(-0.15,0.65,-0.5),Vector3(-0.05,0.78,-0.4),Color("f4f2ec"),false)
+	_pot(g,Vector3(1.35,0.06,-1.35),0.22,0.5,Color("c2453e"))
+	_pot(g,Vector3(1.35,0.06,-0.8),0.16,0.35,p.leaf)
+
+## A lean-to shed against the house: whitewashed walls, a tile or plank
+## roof, a plank door, firewood under the eaves.
+static func _shed(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	var roof: Color = p.get("tile",p.wood)
+	g.box(Vector3(-1.5,0.06,-1.6),Vector3(-1.35,1.9,-0.3),Color.WHITE,true)
+	g.box(Vector3(1.35,0.06,-1.6),Vector3(1.5,1.9,-0.3),Color.WHITE,true)
+	g.box(Vector3(-1.35,0.06,-1.6),Vector3(1.35,1.9,-1.45),Color.WHITE,true)
+	g.box(Vector3(-1.35,0.06,-0.45),Vector3(-0.3,1.9,-0.3),Color.WHITE,true)
+	g.box(Vector3(0.6,0.06,-0.45),Vector3(1.35,1.9,-0.3),Color.WHITE,true)
+	g.box(Vector3(-0.3,1.6,-0.45),Vector3(0.6,1.9,-0.3),Color.WHITE,true)
+	g.box(Vector3(-0.3,0.06,-0.42),Vector3(0.6,1.6,-0.36),p.trim.darkened(0.1),false)
+	g.box(Vector3(-1.65,1.9,-1.7),Vector3(1.65,2.0,-0.05),roof,false)
+	for k in range(2):
+		g.box(Vector3(0.75,0.06+k*0.16,-0.25),Vector3(1.45,0.2+k*0.16,0.05),p.wood.darkened(0.1*k),false)
+
+## Pots in the corners and along the walls: geraniums, basil, a bay, the
+## middle and the way through left clear.
+static func _pots(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	var blooms := [Color("c2453e"),p.leaf,Color("d6488f"),p.leaf.lightened(0.15),Color("f2f0ea"),Color("c2453e")]
+	var at := [Vector3(-1.45,0.06,-1.45),Vector3(-1.0,0.06,-1.5),Vector3(1.45,0.06,-1.45),Vector3(1.45,0.06,-0.95),
+		Vector3(-1.45,0.06,1.2),Vector3(1.4,0.06,1.3)]
+	for k in range(at.size()):
+		_pot(g,at[k],0.14+0.05*(k%3),0.3+0.12*(k%2),blooms[k])
+	g.box(Vector3(-1.62,0.06,-0.9),Vector3(-1.3,0.06+1.4,-0.6),Color("b5653f").darkened(0.1),false)
+	g.box(Vector3(-1.7,1.4,-1.0),Vector3(-1.22,2.0,-0.5),p.leaf.darkened(0.2),false)
+
+## Fishing nets on a drying frame, a small upturned boat, crates.
+static func _nets(g: _Geo, p: Dictionary) -> void:
+	_court(g,p)
+	for sx in [-1.5,0.2]:
+		g.box(Vector3(sx-0.05,0.06,-1.5),Vector3(sx+0.05,1.7,-1.4),p.wood,false)
+	g.box(Vector3(-1.55,1.6,-1.5),Vector3(0.25,1.68,-1.4),p.wood,false)
+	g.box(Vector3(-1.45,0.5,-1.47),Vector3(0.15,1.6,-1.43),Color("3f5a4a"),false)
+	g.box(Vector3(-1.2,0.3,-1.48),Vector3(-0.4,0.5,-1.42),Color("b86b3c"),false)
+	# The boat, keel up: a tapering hull in the trim colour.
+	var hull: Color = p.trim
+	g.box(Vector3(-1.0,0.06,-0.2),Vector3(1.0,0.35,0.6),hull,false)
+	g.box(Vector3(-0.8,0.35,-0.1),Vector3(0.8,0.5,0.5),hull.lightened(0.1),false)
+	g.box(Vector3(-1.3,0.06,0.05),Vector3(-1.0,0.3,0.35),hull,false)
+	g.box(Vector3(1.0,0.06,0.05),Vector3(1.3,0.3,0.35),hull,false)
+	g.box(Vector3(-1.0,0.35,0.15),Vector3(1.0,0.42,0.25),Color("f4f2ec"),false)
+	for at in [Vector3(1.0,0.06,-1.4),Vector3(1.0,0.36,-1.3)]:
+		g.box(at,at+Vector3(0.5,0.3,0.4),p.wood.lightened(0.1),false)
+
+## Two lemon trees on the earth, a bench of pots between.
+static func _citrus(g: _Geo, p: Dictionary) -> void:
+	_earth(g,p)
+	for k in range(2):
+		var x := -0.85+k*1.7
+		g.box(Vector3(x-0.08,0.08,-0.48),Vector3(x+0.08,1.1,-0.32),p.wood,false)
+		_crown(g,Vector3(x,1.45,-0.4),0.6,p.leaf.darkened(0.15),40+k,5,Color("f0d23a"))
+	_pot(g,Vector3(0.0,0.08,0.9),0.2,0.4,Color("c2453e"))
+
+## A dry-stone wall: courses of rough stone, no mortar, an uneven top.
+static func _drystone(g: _Geo, p: Dictionary) -> void:
+	var st: Color = p.stone
+	var r := RandomNumberGenerator.new()
+	r.seed = 3
+	var z0 := H-0.4
+	for course in range(2):
+		var x := -H
+		var y0 := -0.1+course*0.5
+		while x < H-0.01:
+			var run_len := minf(r.randf_range(0.55,1.1),H-x)
+			var top := y0+0.5+(r.randf_range(0.0,0.15) if course == 1 else 0.0)
+			var inset := r.randf_range(0.0,0.05)
+			g.box(Vector3(x,y0,z0+inset+course*0.04),Vector3(x+run_len-0.02,top,H-inset),st.lightened(r.randf_range(-0.12,0.1)),false)
+			x += run_len
+
+## A low fence of posts and two rails.
+static func _fence(g: _Geo, p: Dictionary) -> void:
+	var z := H-0.12
+	var wood: Color = p.wood.lightened(0.1)
+	for k in range(5):
+		var x := -H+0.05+k*(CELL-0.1)/4.0
+		g.box(Vector3(x-0.05,-0.1,z-0.05),Vector3(x+0.05,1.1,z+0.05),wood,false)
+	for y in [0.45,0.9]:
+		g.box(Vector3(-H,y,z-0.03),Vector3(H,y+0.08,z+0.03),wood,false)
+
+## A clipped hedge on a stone kerb, bougainvillea through it here and there.
+static func _hedge(g: _Geo, p: Dictionary) -> void:
+	var z0 := H-0.6
+	g.box(Vector3(-H,-0.1,z0),Vector3(H,0.25,H),p.stone,false)
+	var r := RandomNumberGenerator.new()
+	r.seed = 17
+	var x := -H
+	while x < H-0.01:
+		var run_len := minf(r.randf_range(0.7,1.2),H-x)
+		g.box(Vector3(x,0.25,z0+0.05),Vector3(x+run_len,r.randf_range(1.1,1.4),H-0.05),p.leaf.darkened(r.randf_range(0.05,0.25)),false)
+		x += run_len
+	g.box(Vector3(-0.9,0.9,H-0.08),Vector3(-0.3,1.3,H+0.02),Color("c23f86"),false)
+	g.box(Vector3(0.8,1.0,z0-0.02),Vector3(1.3,1.35,z0+0.1),Color("c23f86"),false)
+
+## A low whitewashed wall under an iron (or painted) rail.
+static func _rail(g: _Geo, p: Dictionary) -> void:
+	var z0 := H-0.25
+	g.box(Vector3(-H,-0.1,z0),Vector3(H,0.7,H),Color.WHITE,true)
+	g.box(Vector3(-H,0.7,z0-0.03),Vector3(H,0.76,H+0.03),Color.WHITE,true)
+	var z := (z0+H)*0.5
+	for k in range(9):
+		var x := -H+0.1+k*(CELL-0.2)/8.0
+		g.box(Vector3(x-0.02,0.76,z-0.02),Vector3(x+0.02,1.25,z+0.02),p.rail,false)
+	g.box(Vector3(-H,1.22,z-0.035),Vector3(H,1.28,z+0.035),p.rail,false)
 
 # --- geometry ------------------------------------------------------------------
 

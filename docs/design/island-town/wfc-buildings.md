@@ -86,7 +86,7 @@ of plots this way.
   sea) row, which becomes a roof terrace with a parapet. Amalfi houses
   may rise to three storeys, with the top one set back again.
 - Courtyard: a house or farmhouse filling its plot gives up a corner on
-  the entrance side, away from the road, for a walled court with a gate.
+  the entrance side, away from the road, for a court with a gate.
 - Door: the entrance side's face nearest the road, at the ground (or on
   the hill's level when the house is uphill). The harbour shed's door is
   a boat arch when it faces the sea.
@@ -101,6 +101,26 @@ of plots this way.
   storey). A house three rooms each way may keep an inner garden open to
   the sky. Corner courts are often planted: citrus in Italy, olive in
   Greece, pots along the paving.
+- Front yards: a house three rooms deep keeps its entrance row as a yard
+  4 times in 10 (Liguria 1 in 4, a farmhouse 6 in 10), so most streets
+  get a run of yards behind gates.
+- Yards: every court cell gets a piece by the solver: paving, a well, a
+  cistern, a bread oven, a washing line, a hen house, vegetable rows, an
+  olive, a vine pergola over a table, a built-in bench, a lean-to shed,
+  pots, fishing nets and a boat, lemon trees, or the planted bed. Weights
+  go by building type (a farm's hens and vegetables, a harbour shed's
+  nets, a chapel's olive and cistern) and style (Italian lemons and vines,
+  Cycladic ovens and cisterns, Hydra's wells). A well, cistern, oven, hen
+  house, shed, bench, nets or washing line never stands beside its like.
+  The cell before the door, the gate's, the stair's and the walkway's
+  stay clear (paving or pots). A piece turns its back to the house.
+- Plot lines: each court edge on the plot line gets a whitewashed wall, a
+  dry-stone wall, a fence, a hedge, a railed wall or nothing, by the
+  solver. A run meets only its own kind, its kin (wall and railed wall,
+  hedge and fence or dry stone), an opening or the gate. A plot builds
+  the line it shares with a neighbour on its south and east sides only,
+  so two neighbours never both build it. Sea and cliff sides get railed
+  walls, farms dry stone and fences, roads (for homes) walls and hedges.
 - Links: an edge named in `links` gets an arch over the lane from its
   middle two-storey room (link_arch), carrying a wall across to the
   neighbour.

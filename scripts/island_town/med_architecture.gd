@@ -11,8 +11,8 @@ extends RefCounted
 ##               ground, the downhill ones over a storey the hill hides on its
 ##               uphill side. What a step cannot take, the plinth does.
 ##   2. massing  which cells are rooms and how many storeys each stands: the
-##               type's footprint, a courtyard cut out (on the entrance side
-##               or a corner), the top storey set back from the downhill or
+##               type's footprint, a front yard kept or a courtyard cut out
+##               (on the entrance side or a corner), the top storey set back from the downhill or
 ##               sea side so the storey below gets a roof terrace.
 ##   3. facade   every wall face open to the air gets an opening, by wave
 ##               function collapse (scripts/island_town/town_wfc.gd): blank,
@@ -90,12 +90,45 @@ const ROOF_WEIGHTS := {
 	"hydra_stone": [0.4,0.1,0.0,0.0,0.0,0.2,0.3,3.0,3.0],
 }
 
+## What a courtyard cell holds, by the same solver: bare paving, a well, a
+## cistern, a bread oven, a washing line, a hen house, vegetable rows, an
+## olive, a vine pergola over a table, a built-in bench, a lean-to shed,
+## pots, fishing nets and a boat, lemon trees, or the planted bed.
+enum Yard {PAVE, WELL, CISTERN, OVEN, LAUNDRY, COOP, VEG, OLIVE, VINE, BENCH, SHED, POTS, NETS, CITRUS, GARDEN}
+const YARD_IDS := ["court","yard_well","yard_cistern","yard_oven","yard_laundry","yard_coop","yard_veg","yard_olive",
+	"yard_vine","yard_bench","yard_shed","yard_pots","yard_nets","yard_citrus","garden"]
+## The yard's weights by building type, before the style and a planted
+## court shift them.
+const YARD_WEIGHTS := {
+	#             pave well cist oven laun coop veg  oliv vine bench shed pots nets citr gard
+	"house":      [0.7, 0.3, 0.4, 0.3, 0.9, 0.2, 0.3, 0.4, 0.7, 0.7, 0.2, 1.0, 0.0, 0.3, 0.0],
+	"farmhouse":  [0.3, 0.7, 0.5, 0.8, 0.6, 1.2, 1.4, 1.0, 0.7, 0.2, 0.6, 0.3, 0.0, 0.4, 0.0],
+	"workshop":   [1.4, 0.3, 0.3, 0.3, 0.2, 0.0, 0.0, 0.2, 0.3, 0.3, 1.2, 0.5, 0.0, 0.0, 0.0],
+	"harbor_shed":[1.0, 0.0, 0.2, 0.0, 0.2, 0.0, 0.0, 0.0, 0.1, 0.3, 0.6, 0.3, 1.6, 0.0, 0.0],
+	"chapel":     [2.0, 0.3, 0.6, 0.0, 0.0, 0.0, 0.0, 0.8, 0.3, 0.6, 0.0, 0.6, 0.0, 0.2, 0.0],
+	"market":     [2.0, 0.4, 0.2, 0.2, 0.0, 0.0, 0.0, 0.3, 1.0, 0.8, 0.2, 0.8, 0.0, 0.2, 0.0],
+}
+## What runs along a courtyard's edge on the plot line: nothing, the
+## whitewashed wall, its gate, a dry-stone wall, a wooden fence, a hedge, or
+## a low wall under an iron rail.
+enum Bound {OPEN, WALL, GATE, DRYSTONE, FENCE, HEDGE, RAIL}
+const BOUND_IDS := ["","court_wall","court_gate","edge_drystone","edge_fence","edge_hedge","edge_rail"]
+const BOUND_STYLE := {
+	#                  open wall gate dry  fence hedge rail
+	"greek_cycladic":  [1.0, 2.0, 1.0, 1.2, 0.3, 0.6, 0.5],
+	"italian_amalfi":  [1.0, 1.0, 1.0, 0.6, 0.5, 1.0, 2.0],
+	"italian_ligurian":[1.0, 0.8, 1.0, 0.9, 1.0, 1.0, 1.5],
+	"hydra_stone":     [1.0, 1.0, 1.0, 2.0, 0.4, 0.6, 1.0],
+}
+
 enum Cell {AIR, ROOM, EARTH}
 
 static var _face_lateral: PackedInt32Array
 static var _face_vertical: PackedInt32Array
 static var _roof_east: PackedInt32Array
 static var _roof_south: PackedInt32Array
+static var _yard_next: PackedInt32Array
+static var _bound_next: PackedInt32Array
 
 ## The building `type` on `plot` (the contract's plot: id, rect {x,y,w,h},
 ## entranceEdge, roadCell {x,y} (world cells, as rect), baseHeight, maxSlope,
@@ -142,6 +175,7 @@ class _Site:
 	var face_choice: PackedInt32Array
 	var roof_slots: Array = []      # [x, y, top]
 	var roof_choice: PackedInt32Array
+	var stair_cell := Vector2i(-1,-1)
 	var door := [-1,-1,0,0]         # x, y, level, dir
 	var modules: Array = []
 
@@ -277,6 +311,20 @@ static func _massing(b: _Site) -> void:
 	if spare.y > 0 and b.entrance == 0: lo.y = 0
 	if spare.y > 0 and b.entrance == 2: lo.y = spare.y
 	hi = lo+size
+	# A front yard: a home three rooms deep may keep its entrance row as a
+	# yard (the Cycladic avli, the farm's threshing court) behind its gate.
+	var deep := size.y if b.entrance%2 == 0 else size.x
+	var keep := 0.0
+	match b.type:
+		"house": keep = 0.25 if b.style == "italian_ligurian" else 0.4
+		"farmhouse": keep = 0.6
+	if deep >= 3 and r.randf() < keep:
+		match b.entrance:
+			0: hi.y -= 1
+			1: hi.x -= 1
+			2: lo.y += 1
+			3: lo.x += 1
+		size = hi-lo
 	var storeys := 1
 	match b.type:
 		"house": storeys = 2 if r.randf() < (0.6 if b.style == "greek_cycladic" else 0.85) else 1
@@ -580,36 +628,13 @@ static func _dress(b: _Site) -> void:
 		for d in range(4):
 			var n := Vector2i(r[0],r[1])+DIRS[d]
 			if b.fill(n,r[2]) == Cell.AIR: b.add("parapet",r[0],r[1],r[2],d)
-	# The courtyard: paved, walled on the plot's edge, a gate toward the road.
-	var gate_done := false
-	for y in range(b.h):
-		for x in range(b.w):
-			var i := b.at(x,y)
-			if b.court[i] == 0: continue
-			# Steps up to a court cell a storey higher; else paving or a garden.
-			var up := -1
-			for d in range(4):
-				var n := Vector2i(x,y)+DIRS[d]
-				if b.inside(n) and b.court[b.at(n.x,n.y)] == 1 and b.step[b.at(n.x,n.y)] == b.step[i]+1: up = d
-			if up >= 0: b.add("court_steps",x,y,b.step[i],(up+2)%4)
-			elif b.garden[i] == 1: b.add("garden",x,y,b.step[i],b.rng.randi()%4)
-			else: b.add("court",x,y,b.step[i],0)
-			for d in range(4):
-				var c := Vector2i(x,y)
-				if b.inside(c+DIRS[d]): continue
-				var hint: String = b.hints[d]
-				# The walkway's ends stay open to the lanes it joins.
-				if b.walk[i] == 1 and d%2 == b.downhill%2: continue
-				if hint == "plot" and b.type != "farmhouse": continue
-				if d == b.entrance and not gate_done and b.type != "chapel":
-					b.add("court_gate",x,y,b.step[i],d)
-					gate_done = true
-				elif hint != "road" or b.type in ["farmhouse","house"]:
-					b.add("court_wall",x,y,b.step[i],d)
 	# One outside stair up the wall from the courtyard (or the ground) to a
 	# terrace a storey up: the Cycladic house's signature.
 	if b.type in ["house","farmhouse"]:
 		_stair(b)
+	# The courtyard: what each cell holds, and what runs along the plot line.
+	_yard(b)
+	_bounds(b)
 	# Bridges to the neighbours: an arch over the lane from a room two
 	# storeys tall on that edge (the middle one), carrying a room across.
 	for e in b.links:
@@ -637,6 +662,175 @@ static func _dress(b: _Site) -> void:
 			var rise := floor_y-b.ground[i]
 			if rise > -0.05: b.add("plinth",x,y,b.step[i],0,{"height":rise+PLINTH_SINK,"scaleY":rise+PLINTH_SINK})
 
+## The courtyard's cells: steps where the court climbs a storey, else a yard
+## piece by the solver. The cell before the door, the gate's, the stair's and
+## the walkway's stay clear (paving or pots by the walls); a well, cistern,
+## oven, hen house, shed, bench or nets never stand next to their like. A
+## piece turns its back to the house where it can, so a shed or a bench
+## leans on the wall.
+static func _yard(b: _Site) -> void:
+	var cells: Array[Vector2i] = []
+	var index := {}
+	var clear := {}
+	if b.door[0] >= 0: clear[Vector2i(b.door[0],b.door[1])+DIRS[b.door[3]]] = true
+	clear[b.stair_cell] = true
+	var gate := _gate_slot(b)
+	if gate.x >= 0: clear[Vector2i(gate.x,gate.y)] = true
+	for y in range(b.h):
+		for x in range(b.w):
+			var i := b.at(x,y)
+			if b.court[i] == 0: continue
+			var up := -1
+			for d in range(4):
+				var n := Vector2i(x,y)+DIRS[d]
+				if b.inside(n) and b.court[b.at(n.x,n.y)] == 1 and b.step[b.at(n.x,n.y)] == b.step[i]+1: up = d
+			if up >= 0:
+				b.add("court_steps",x,y,b.step[i],(up+2)%4)
+				continue
+			index[Vector2i(x,y)] = cells.size()
+			cells.append(Vector2i(x,y))
+	if cells.is_empty(): return
+	var base: Array = YARD_WEIGHTS.get(b.type,YARD_WEIGHTS["house"])
+	var domains := PackedInt32Array()
+	var weights := []
+	var edges := []
+	var all := (1 << Yard.size())-1
+	for c in cells:
+		var i := b.at(c.x,c.y)
+		var w := PackedFloat32Array(base)
+		if b.garden[i] == 1:
+			# A planted court: the bed, vegetables, an olive, lemons, a vine.
+			for k in range(Yard.size()): w[k] *= 0.15
+			w[Yard.PAVE] = 0.0
+			w[Yard.GARDEN] = 2.0
+			w[Yard.VEG] += 0.6
+			w[Yard.OLIVE] += 0.6
+			w[Yard.CITRUS] += 0.6
+			w[Yard.VINE] += 0.5
+		match b.style:
+			"italian_amalfi","italian_ligurian":
+				w[Yard.CITRUS] *= 2.5
+				w[Yard.VINE] *= 1.5
+			"greek_cycladic":
+				w[Yard.OVEN] *= 1.6
+				w[Yard.CISTERN] *= 1.5
+				w[Yard.CITRUS] *= 0.4
+			"hydra_stone":
+				w[Yard.WELL] *= 1.5
+				w[Yard.CISTERN] *= 1.8
+				w[Yard.CITRUS] *= 0.5
+		var dom := all
+		if clear.has(c) or b.walk[i] == 1: dom = _mask([Yard.PAVE,Yard.POTS]) if b.garden[i] == 0 else _mask([Yard.GARDEN,Yard.POTS])
+		if c == b.stair_cell: dom = _mask([Yard.PAVE])
+		if b.walk[i] == 1 and b.garden[i] == 0: dom = _mask([Yard.PAVE,Yard.POTS])
+		if dom & (1 << Yard.PAVE) and w[Yard.PAVE] <= 0.0: w[Yard.PAVE] = 0.5
+		if dom & (1 << Yard.GARDEN) and w[Yard.GARDEN] <= 0.0: w[Yard.GARDEN] = 0.5
+		if dom & (1 << Yard.POTS) and w[Yard.POTS] <= 0.0: w[Yard.POTS] = 0.5
+		domains.append(dom)
+		weights.append(w)
+		for d in [0,1]:
+			var n := c+DIRS[d]
+			if index.has(n): edges.append([index[c],index[n],0])
+	var solved := Wfc.solve(Yard.size(),domains,weights,edges,[_yard_next],b.rng.randi())
+	for k in range(cells.size()):
+		var c := cells[k]
+		var i := b.at(c.x,c.y)
+		var pick: int = solved.choice[k] if solved.ok else (Yard.GARDEN if b.garden[i] == 1 else Yard.PAVE)
+		# Back to the house where there is one; else any way round.
+		var rot := b.rng.randi()%4
+		var backs: Array[int] = []
+		for d in range(4):
+			var n := c+DIRS[d]
+			if b.inside(n) and b.room[b.at(n.x,n.y)] == 1: backs.append(d)
+		if not backs.is_empty(): rot = (backs[b.rng.randi()%backs.size()]+2)%4
+		if pick == Yard.PAVE: rot = 0
+		b.add(YARD_IDS[pick],c.x,c.y,b.step[i],rot)
+
+## The courtyard cell and side the gate stands on, toward the entrance:
+## Vector3i(x, y, dir), x -1 for none.
+static func _gate_slot(b: _Site) -> Vector3i:
+	if b.type == "chapel": return Vector3i(-1,-1,-1)
+	for y in range(b.h):
+		for x in range(b.w):
+			var i := b.at(x,y)
+			if b.court[i] == 0: continue
+			var d := b.entrance
+			if b.inside(Vector2i(x,y)+DIRS[d]): continue
+			if b.walk[i] == 1 and d%2 == b.downhill%2: continue
+			if b.hints[d] == "plot" and b.type != "farmhouse": continue
+			return Vector3i(x,y,d)
+	return Vector3i(-1,-1,-1)
+
+## The plot line round the courtyard, by the solver: whitewashed walls, dry
+## stone, fences, hedges and railed walls run on along the line, meeting
+## only their kin (a wall and a railed wall, a hedge and a fence or dry
+## stone) or an opening. A plot keeps the line it shares with a neighbour
+## on its south and east sides only, so two neighbours never both build it;
+## a farmhouse closes all its lines. The road side of anything but a home
+## stays open, and the walkway's ends stay open to the lanes they join.
+static func _bounds(b: _Site) -> void:
+	var slots: Array[Vector3i] = []
+	var index := {}
+	var domains := PackedInt32Array()
+	var weights := []
+	var gate := _gate_slot(b)
+	var homes := b.type in ["house","farmhouse"]
+	var sw: Array = BOUND_STYLE[b.style]
+	for y in range(b.h):
+		for x in range(b.w):
+			var i := b.at(x,y)
+			if b.court[i] == 0: continue
+			for d in range(4):
+				var c := Vector2i(x,y)
+				if b.inside(c+DIRS[d]): continue
+				if b.walk[i] == 1 and d%2 == b.downhill%2: continue
+				var hint: String = b.hints[d]
+				var w := PackedFloat32Array([0,0,0,0,0,0,0])
+				var slot := Vector3i(x,y,d)
+				if slot == gate:
+					w[Bound.GATE] = 1.0
+				elif b.type == "chapel":
+					w[Bound.WALL] = 1.0
+				elif hint == "plot":
+					if d >= 2 and b.type != "farmhouse": continue
+					w = PackedFloat32Array([1.2,0.5,0,0.6,0.8,1.0,0.3])
+					if b.type == "farmhouse": w[Bound.OPEN] = 0.0
+				elif hint == "road":
+					if not homes: continue
+					w = PackedFloat32Array([0,1.0,0,0.6,0.5,0.7,0.8])
+				elif hint == "sea" or hint == "cliff":
+					w = PackedFloat32Array([0,1.0,0,0.4,0,0,2.0])
+				else:
+					w = PackedFloat32Array([0.4,1.0,0,0.8,0.7,0.8,0.6])
+				if b.type == "farmhouse":
+					w[Bound.DRYSTONE] *= 3.0
+					w[Bound.FENCE] *= 1.5
+					w[Bound.WALL] *= 0.5
+				for k in range(Bound.size()):
+					if k != Bound.GATE: w[k] *= sw[k]
+				var dom := 0
+				for k in range(Bound.size()):
+					if w[k] > 0.0: dom |= 1 << k
+				index[slot] = slots.size()
+				slots.append(slot)
+				domains.append(dom)
+				weights.append(w)
+	if slots.is_empty(): return
+	var edges := []
+	for s in slots:
+		var c := Vector2i(s.x,s.y)
+		var along := c+DIRS[(s.z+1)%4]
+		var next := Vector3i(along.x,along.y,s.z)
+		if index.has(next): edges.append([index[s],index[next],0])
+		var corner := Vector3i(s.x,s.y,(s.z+1)%4)
+		if index.has(corner): edges.append([index[s],index[corner],0])
+	var solved := Wfc.solve(Bound.size(),domains,weights,edges,[_bound_next],b.rng.randi())
+	for k in range(slots.size()):
+		var s := slots[k]
+		var pick: int = solved.choice[k] if solved.ok else (Bound.GATE if s == gate else Bound.WALL)
+		if pick == Bound.OPEN: continue
+		b.add(BOUND_IDS[pick],s.x,s.y,b.step[b.at(s.x,s.y)],s.z)
+
 static func _stair(b: _Site) -> void:
 	for y in range(b.h):
 		for x in range(b.w):
@@ -653,6 +847,7 @@ static func _stair(b: _Site) -> void:
 					if s >= 0 and b.roof_choice[s] in [Roof.TERRACE,Roof.PERGOLA,Roof.CHIMNEY]:
 						# Its back against the wall, its front into the court.
 						b.add("stair",x,y,b.step[i],(d+2)%4)
+						b.stair_cell = Vector2i(x,y)
 						return
 
 # --- the tables --------------------------------------------------------------
@@ -697,6 +892,23 @@ static func _tables() -> void:
 			_ban(t,v,Roof.PITCHED_Y)
 		_ban(t,Roof.DOME,Roof.DOME)
 		_ban(t,Roof.CHIMNEY,Roof.CHIMNEY)
+	# The yard: the one-off pieces never side by side, nor a well by a cistern.
+	_yard_next = PackedInt32Array()
+	_yard_next.resize(Yard.size())
+	_yard_next.fill((1 << Yard.size())-1)
+	for k in [Yard.WELL,Yard.CISTERN,Yard.OVEN,Yard.COOP,Yard.SHED,Yard.BENCH,Yard.NETS,Yard.LAUNDRY]:
+		_ban(_yard_next,k,k)
+	_ban(_yard_next,Yard.WELL,Yard.CISTERN)
+	_ban(_yard_next,Yard.CISTERN,Yard.WELL)
+	# The plot line: a run meets its own kind, its kin, an opening or the gate.
+	_bound_next = PackedInt32Array()
+	_bound_next.resize(Bound.size())
+	for k in range(Bound.size()): _bound_next[k] = _mask([k,Bound.OPEN,Bound.GATE])
+	_bound_next[Bound.OPEN] = (1 << Bound.size())-1
+	_bound_next[Bound.GATE] = (1 << Bound.size())-1
+	for pair in [[Bound.WALL,Bound.RAIL],[Bound.HEDGE,Bound.FENCE],[Bound.HEDGE,Bound.DRYSTONE]]:
+		_bound_next[pair[0]] |= 1 << pair[1]
+		_bound_next[pair[1]] |= 1 << pair[0]
 
 static func _ban(t: PackedInt32Array, a: int, b: int) -> void:
 	t[a] &= ~(1 << b)
