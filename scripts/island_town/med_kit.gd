@@ -2,7 +2,8 @@ extends RefCounted
 ## The island town's building pieces (scripts/island_town/med_architecture.gd
 ## lays them out): whitewashed Cycladic cubes with blue doors, shutters and
 ## domes, or Amalfi's pastel houses with green shutters, barrel-vaulted roofs
-## and majolica domes. Built here in code as flat-faceted, vertex-coloured
+## and majolica domes, Liguria's tall painted houses or Hydra's grey stone
+## mansions under pitched tile roofs. Built here in code as flat-faceted, vertex-coloured
 ## meshes (no textures), as the ruin kit's are, and drawn through
 ## shaders/island_town.gdshader, which takes the world's light the way the
 ## folk and the ruins do (shaders/folk_surface.gdshaderinc).
@@ -27,19 +28,27 @@ const H := CELL*0.5
 
 const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall_arch_window","wall_loggia",
 	"wall_balcony","wall_niche","wall_boat_arch","roof_terrace","roof_flat","roof_vault","roof_dome","roof_pergola",
-	"roof_chimney","parapet","court","court_wall","court_gate","stair","bell_gable","plinth"]
+	"roof_chimney","roof_pitched","parapet","court","court_wall","court_gate","stair","bell_gable","plinth"]
 
 ## Colours (sRGB; turned linear as they are written).
 const PALETTE := {
 	"greek_cycladic": {"trim":Color("2a64b0"),"dome":Color("2457a5"),"dome2":Color("2457a5"),"glass":Color("27303b"),
 		"wood":Color("8a6a48"),"pave":Color("8f949a"),"plinth":Color("ffffff"),"plinth_tint":true,"rail":Color("f2f0ea"),"leaf":Color("5e7b3a"),"bell":Color("5a4a33")},
+	"italian_ligurian": {"trim":Color("3f6b4a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
+		"wood":Color("7a5a3a"),"pave":Color("8c8a86"),"plinth":Color("8e8a80"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
+	"hydra_stone": {"trim":Color("2f4a3a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
+		"wood":Color("6e5236"),"pave":Color("a39c90"),"plinth":Color("8c857a"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("b9603a")},
 	"italian_amalfi": {"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
-		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33")},
+		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 }
 ## Building wall colours: Cycladic whites (now and then an accent), Amalfi's
 ## pastels.
 const WHITES := [Color("f6f3ec"),Color("f3efe6"),Color("f8f6f1"),Color("efebe2")]
 const ACCENTS := [Color("efdcb4"),Color("e3ecf0"),Color("f0d9d2")]
+## Liguria's painted fronts (the world brief's palette) and Hydra's grey
+## stone mansions.
+const LIGURIAN := [Color("e3b04b"),Color("e7a3a0"),Color("f1d36b"),Color("a9cdb8"),Color("e9c07a"),Color("d98f72"),Color("f0d8a8")]
+const HYDRA := [Color("d6d0c3"),Color("dcd6c9"),Color("cfc8ba"),Color("e2dccf"),Color("f0ebe1")]
 const PASTELS := [Color("e8c27a"),Color("e6a99a"),Color("f0e2c0"),Color("f2d27c"),Color("e9b48a"),Color("f3ead8"),Color("dcc7a0")]
 
 static var _meshes := {}
@@ -48,6 +57,8 @@ static func tint(style: String, seed: int) -> Color:
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([seed,"tint"])
 	if style == "italian_amalfi": return PASTELS[r.randi()%PASTELS.size()]
+	if style == "italian_ligurian": return LIGURIAN[r.randi()%LIGURIAN.size()]
+	if style == "hydra_stone": return HYDRA[r.randi()%HYDRA.size()]
 	if r.randf() < 0.1: return ACCENTS[r.randi()%ACCENTS.size()]
 	return WHITES[r.randi()%WHITES.size()]
 
@@ -73,6 +84,7 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"roof_vault": _vault(g,p)
 		"roof_dome": _dome(g,p)
 		"roof_pergola": _pergola(g,p)
+		"roof_pitched": _pitched(g,p)
 		"roof_chimney": _chimney(g,p)
 		"parapet": g.box(Vector3(-H,0.1,H-0.24),Vector3(H,0.95,H),Color.WHITE,true)
 		"court": _court(g,p)
@@ -192,6 +204,29 @@ static func _vault(g: _Geo, _p: Dictionary) -> void:
 	for sx in [-H,H]:
 		for i in range(n):
 			g.tri(Vector3(sx,0.12,0),Vector3(sx,prof[i].y,prof[i].x),Vector3(sx,prof[i+1].y,prof[i+1].x),Color.WHITE.darkened(0.04),true,Vector3(sign(sx),0,0))
+
+## A tiled roof, its ridge along x: two slopes overhanging the eaves, the
+## gable ends walled in the building's colour (a run of them reads as one).
+static func _pitched(g: _Geo, p: Dictionary) -> void:
+	var eave := 0.3
+	var ridge := 1.25
+	var drop := eave*ridge/H
+	var tile: Color = p.get("tile",Color("c8643b"))
+	g.box(Vector3(-H,-0.05,-H),Vector3(H,0.08,H),Color.WHITE,true)
+	for side: float in [-1.0,1.0]:
+		var bands := 3
+		for i in range(bands):
+			var t0 := float(i)/bands
+			var t1 := float(i+1)/bands
+			var z0: float = side*lerpf(H+eave,0.0,t0)
+			var z1: float = side*lerpf(H+eave,0.0,t1)
+			var y0 := lerpf(0.08-drop,ridge,t0)
+			var y1 := lerpf(0.08-drop,ridge,t1)
+			var col := tile.darkened(0.05) if i%2 == 0 else tile.lightened(0.04)
+			g.quad(Vector3(-H-0.02,y0,z0),Vector3(H+0.02,y0,z0),Vector3(H+0.02,y1,z1),Vector3(-H-0.02,y1,z1),col,false,Vector3(0,1,side))
+		g.quad(Vector3(-H,0.08-drop,side*(H+eave)),Vector3(H,0.08-drop,side*(H+eave)),Vector3(H,0.08,side*H),Vector3(-H,0.08,side*H),tile.darkened(0.35),false,Vector3(0,-1,0))
+	for sx: float in [-H,H]:
+		g.tri(Vector3(sx,0.08,-H),Vector3(sx,0.08,H),Vector3(sx,ridge,0),Color.WHITE,true,Vector3(sign(sx),0,0))
 
 static func _dome(g: _Geo, p: Dictionary) -> void:
 	g.box(Vector3(-H-0.04,-0.05,-H-0.04),Vector3(H+0.04,0.12,H+0.04),Color.WHITE,true)

@@ -24,7 +24,8 @@ extends RefCounted
 ##               a wall, never on a window.
 ##   4. roof     every column's top gets a roof by the same solver: terrace,
 ##               flat, barrel vault (either way), dome, pergola, chimney.
-##               Vaults run on into each other and never cross; a chapel's
+##               Pitched tile roofs (Liguria, Hydra) too. Vaults and ridges
+##               run on into each other and never cross; a chapel's
 ##               dome is set first; a pergola only on a terrace an upper
 ##               storey opens onto.
 ##   5. dress    what follows from the rest: parapets round the terraces,
@@ -48,7 +49,7 @@ extends RefCounted
 const Wfc = preload("res://scripts/island_town/town_wfc.gd")
 
 const TYPES := ["house","workshop","farmhouse","chapel","harbor_shed","market"]
-const STYLES := ["greek_cycladic","italian_amalfi"]
+const STYLES := ["greek_cycladic","italian_amalfi","italian_ligurian","hydra_stone"]
 ## One storey (m) and the default cell (m), when the plot gives none.
 const STOREY := 3.2
 const CELL := 4.0
@@ -64,17 +65,21 @@ const EDGE_NAMES := ["S","E","N","W"]
 
 enum Face {BLANK, WINDOW, WINDOW_PAIR, DOOR, ARCH_WINDOW, LOGGIA, BALCONY, NICHE, BOAT_ARCH}
 const FACE_IDS := ["wall_blank","wall_window","wall_window_pair","wall_door","wall_arch_window","wall_loggia","wall_balcony","wall_niche","wall_boat_arch"]
-enum Roof {TERRACE, FLAT, VAULT_X, VAULT_Y, DOME, PERGOLA, CHIMNEY}
-const ROOF_IDS := ["roof_terrace","roof_flat","roof_vault","roof_vault","roof_dome","roof_pergola","roof_chimney"]
+enum Roof {TERRACE, FLAT, VAULT_X, VAULT_Y, DOME, PERGOLA, CHIMNEY, PITCHED_X, PITCHED_Y}
+const ROOF_IDS := ["roof_terrace","roof_flat","roof_vault","roof_vault","roof_dome","roof_pergola","roof_chimney","roof_pitched","roof_pitched"]
 
 ## The faces' weights by style, before the side and the storey shift them.
 const FACE_WEIGHTS := {
 	"greek_cycladic": [3.0,2.2,0.6,0.0,0.5,0.25,0.1,0.5,0.0],
 	"italian_amalfi": [1.6,2.0,1.0,0.0,0.8,0.5,1.2,0.2,0.0],
+	"italian_ligurian": [0.8,3.0,1.2,0.0,0.3,0.1,0.8,0.1,0.0],
+	"hydra_stone": [1.4,2.6,0.8,0.0,0.5,0.15,0.4,0.1,0.0],
 }
 const ROOF_WEIGHTS := {
-	"greek_cycladic": [3.0,1.0,0.25,0.25,0.0,0.5,0.4],
-	"italian_amalfi": [1.6,0.4,1.4,1.4,0.0,1.0,0.3],
+	"greek_cycladic": [3.0,1.0,0.25,0.25,0.0,0.5,0.4,0.0,0.0],
+	"italian_amalfi": [1.6,0.4,1.4,1.4,0.0,1.0,0.3,0.15,0.15],
+	"italian_ligurian": [0.5,0.1,0.1,0.1,0.0,0.4,0.2,3.0,3.0],
+	"hydra_stone": [0.4,0.1,0.0,0.0,0.0,0.2,0.3,3.0,3.0],
 }
 
 enum Cell {AIR, ROOM, EARTH}
@@ -261,6 +266,9 @@ static func _massing(b: _Site) -> void:
 		"farmhouse": storeys = 2 if r.randf() < 0.4 else 1
 		"workshop","harbor_shed","chapel","market": storeys = 1
 	if b.type == "house" and b.style == "italian_amalfi" and size.x*size.y >= 4 and r.randf() < 0.35: storeys = 3
+	# Liguria's tall narrow houses; Hydra's two-storey mansions.
+	if b.type == "house" and b.style == "italian_ligurian": storeys = 3 if r.randf() < 0.75 else 4
+	if b.type == "house" and b.style == "hydra_stone": storeys = 2
 	for y in range(lo.y,hi.y):
 		for x in range(lo.x,hi.x):
 			var i := b.at(x,y)
@@ -268,7 +276,8 @@ static func _massing(b: _Site) -> void:
 			b.top[i] = mini(b.step[i]+storeys,MAX_LEVEL)
 	# The setback: the top storey steps back off the downhill (or sea) row,
 	# which keeps a roof terrace, unless that would leave nothing up top.
-	if storeys >= 2:
+	# Liguria and Hydra build straight up: no setback terrace.
+	if storeys >= 2 and b.style in ["greek_cycladic","italian_amalfi"]:
 		var d := b.downhill
 		var row: Array[Vector2i] = []
 		var rest := 0
@@ -282,7 +291,7 @@ static func _massing(b: _Site) -> void:
 				var i := b.at(c.x,c.y)
 				b.top[i] -= 1
 		# Amalfi's third storey is a single loggia room, set back once more.
-		if storeys == 3:
+		if storeys == 3 and b.style == "italian_amalfi":
 			for y in range(lo.y,hi.y):
 				for x in range(lo.x,hi.x):
 					var i := b.at(x,y)
@@ -468,10 +477,14 @@ static func _roofs(b: _Site) -> bool:
 		else: w[Roof.TERRACE] *= 1.5
 		if not overlooked and not lower_side and r[2] <= 1: w[Roof.FLAT] *= 1.5
 		match b.type:
-			"chapel": w = PackedFloat32Array([0,0,1 if long_x else 0,0 if long_x else 1,0,0,0])
-			"workshop","harbor_shed": w = PackedFloat32Array([0.3,0.3,3 if long_x else 0,0 if long_x else 3,0,0,0.2 if b.type == "workshop" else 0.0])
+			"chapel": w = PackedFloat32Array([0,0,1 if long_x else 0,0 if long_x else 1,0,0,0,0,0])
+			"workshop","harbor_shed":
+				var pitched := b.style in ["italian_ligurian","hydra_stone"]
+				var along := 3.0
+				w = PackedFloat32Array([0.3,0.3,0 if pitched or not long_x else along,0 if pitched or long_x else along,0,0,0.2 if b.type == "workshop" else 0.0,
+					along if pitched and long_x else 0.0,along if pitched and not long_x else 0.0])
 			"farmhouse": w[Roof.CHIMNEY] *= 2.0
-		if s == dome_slot: w = PackedFloat32Array([0,0,0,0,1,0,0])
+		if s == dome_slot: w = PackedFloat32Array([0,0,0,0,1,0,0,0,0])
 		domains[s] = (1 << Roof.size())-1
 		weights.append(w)
 	var edges := []
@@ -489,7 +502,7 @@ static func _roofs(b: _Site) -> bool:
 	for s in range(n_slots):
 		var r: Array = b.roof_slots[s]
 		var k := b.roof_choice[s]
-		b.add(ROOF_IDS[k],r[0],r[1],r[2],1 if k == Roof.VAULT_Y else 0)
+		b.add(ROOF_IDS[k],r[0],r[1],r[2],1 if k in [Roof.VAULT_Y,Roof.PITCHED_Y] else 0)
 	return solved.ok
 
 # --- 5. dress ----------------------------------------------------------------
@@ -587,6 +600,14 @@ static func _tables() -> void:
 	for t in [_roof_east,_roof_south]:
 		_ban(t,Roof.VAULT_X,Roof.VAULT_Y)
 		_ban(t,Roof.VAULT_Y,Roof.VAULT_X)
+		# Pitched roofs run on into each other along their ridge, never cross one another or a vault.
+		_ban(t,Roof.PITCHED_X,Roof.PITCHED_Y)
+		_ban(t,Roof.PITCHED_Y,Roof.PITCHED_X)
+		for v in [Roof.VAULT_X,Roof.VAULT_Y]:
+			_ban(t,Roof.PITCHED_X,v)
+			_ban(t,v,Roof.PITCHED_X)
+			_ban(t,Roof.PITCHED_Y,v)
+			_ban(t,v,Roof.PITCHED_Y)
 		_ban(t,Roof.DOME,Roof.DOME)
 		_ban(t,Roof.CHIMNEY,Roof.CHIMNEY)
 
@@ -610,6 +631,7 @@ static func check(building: Dictionary) -> Array:
 		var r := ROOF_IDS.find(m.moduleId)
 		if r >= 0:
 			if r == Roof.VAULT_X and m.rotation == 1: r = Roof.VAULT_Y
+			if r == Roof.PITCHED_X and m.rotation == 1: r = Roof.PITCHED_Y
 			roofs[Vector2i(m.x,m.y)] = [r,m.level]
 	for k: Vector4i in faces:
 		var a: int = faces[k]

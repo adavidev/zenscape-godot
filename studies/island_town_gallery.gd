@@ -1,8 +1,8 @@
 extends Node3D
 ## The island town's buildings on a hillside down to the sea
 ## (scripts/island_town/med_architecture.gd, med_kit.gd, med_town.gd): rows
-## of plots stepping up the slope, Cycladic on the west half and Amalfi on
-## the east, harbour sheds on the shore row and a chapel up top, every
+## of plots stepping up the slope, Cycladic, Hydra, Amalfi and Ligurian
+## from west to east, harbour sheds on the shore row and a chapel up top, every
 ## building laid out by the passes and drawn as one town of MultiMeshes.
 ##   ./run-island-town.command   (flags: --seed=N, --flat, --shot=res://x.png)
 ##
@@ -61,7 +61,7 @@ func _lay_out() -> void:
 			var hs := []
 			for y in range(PLOT):
 				for x in range(PLOT): hs.append(ground(corner.x+x*CELL,corner.z+y*CELL))
-			var style := "greek_cycladic" if col < COLS/2 else "italian_amalfi"
+			var style: String = ["greek_cycladic","hydra_stone","italian_amalfi","italian_ligurian"][col*4/COLS]
 			var kind := "house"
 			if row == 0: kind = "harbor_shed" if r.randf() < 0.6 else "workshop"
 			elif row == ROWS-1 and col%4 == 1: kind = "chapel"

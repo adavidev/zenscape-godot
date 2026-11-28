@@ -18,8 +18,11 @@ player places one.
   dress (parapets, courtyard paving, walls and gate, one outside stair,
   the chapel's bell gable, plinths). `check(building)` re-reads a building
   against the tables.
-- `scripts/island_town/med_kit.gd`: the 22 pieces, built in code as
-  flat-faceted vertex-coloured meshes for one cell, in both styles.
+- `scripts/island_town/med_kit.gd`: the 23 pieces, built in code as
+  flat-faceted vertex-coloured meshes for one cell, in four styles:
+  greek_cycladic, italian_amalfi, italian_ligurian (tall painted houses
+  under pitched tile roofs, no setbacks) and hydra_stone (grey stone
+  two-storey mansions under pitched tile roofs).
   Walls carry vertex alpha 1 and take the building's colour from the
   MultiMesh instance's custom data (`shaders/island_town.gdshader`, the
   `ZS_INSTANCE_TINT` hook in `shaders/folk_surface.gdshaderinc`).
