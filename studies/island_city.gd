@@ -510,12 +510,38 @@ func starter_harbour() -> void:
 			if d < bd:
 				bd = d
 				best = c
-	if best.x < 0: return
+	if best.x < 0:
+		# A cliff coast: no buildable cell meets the sea near town. Take the
+		# nearest buildable clifftop cell within a few cells of the water.
+		best = _clifftop_near(at, 120, 5)
+	if best.x < 0:
+		print("island city: no shore for the harbour works near town")
+		return
 	if _place_near("harbour", best, 24).is_empty() and not _lane_near("harbour", best, 24):
 		print("island city: no room on the shore for the harbour works")
 		return
 	# Fishermen beside it, when the town has none yet.
 	if sim.count("fishery") == 0 and _place_near("fishery", best, 24).is_empty(): _lane_near("fishery", best, 24)
+
+## The nearest buildable cell to `at` (within `radius`) that has sea within
+## `reach` cells, nearest first; (-1, -1) when there is none.
+func _clifftop_near(at: Vector2i, radius: int, reach: int) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for dy in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			var d := float(dx * dx + dy * dy)
+			if d >= bd: continue
+			var c := at + Vector2i(dx, dy)
+			if not map.inside(c) or not map.buildable(c): continue
+			var wet := false
+			for oy in range(-reach, reach + 1):
+				for ox in range(-reach, reach + 1):
+					if not wet and map.terrain_at(c + Vector2i(ox, oy)) == "sea": wet = true
+			if wet:
+				bd = d
+				best = c
+	return best
 
 ## An airship dock on every island that has a village, beside its town.
 func starter_docks() -> void:

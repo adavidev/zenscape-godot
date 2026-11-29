@@ -185,9 +185,16 @@ func fit(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
 	var near := String(t.near)
 	if near != "":
 		var found := false
-		for e: String in map.EDGES:
-			for c: Vector2i in map.edge_cells(rect, e):
-				if map.terrain_at(c) == near: found = true
+		var reach := int(t.get("near_reach", 1))
+		if reach > 1:
+			var around := rect.grow(reach)
+			for y in range(around.position.y, around.end.y):
+				for x in range(around.position.x, around.end.x):
+					if not found and map.terrain_at(Vector2i(x, y)) == near: found = true
+		else:
+			for e: String in map.EDGES:
+				for c: Vector2i in map.edge_cells(rect, e):
+					if map.terrain_at(c) == near: found = true
 		if not found:
 			out.why = "needs " + near + " beside it"
 			return out

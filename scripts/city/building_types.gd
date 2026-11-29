@@ -84,6 +84,9 @@ const KINDS := {
 	"harbour": {
 		"size": [2, 2], "cost": {"wood": 20, "stone": 12}, "residents": 0, "jobs": 6,
 		"makes": {}, "eats": {}, "needs": "", "near": "sea", "max_slope": 20.0,
+		# On a cliff coast the sheds stand back on the clifftop, a few cells
+		# from the water, and the works start at the cliff foot.
+		"near_reach": 6,
 		"wfc": "harbor_shed", "color": Color(0.44, 0.52, 0.60),
 	},
 	# Burns limestone with wood into lime and cement (Portland, from the
