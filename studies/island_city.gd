@@ -210,6 +210,15 @@ func _build_world(plain: bool) -> void:
 		if look.sun != null and not "--city-shadows=flight" in LaunchArgs.user_args():
 			look.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			_fit_shadow = true
+		# The 3D drawn at a share of the window's pixels and scaled up with FSR
+		# (--scale3d=X, 0.25 to 1; 1 is full size): the engine's sea and sky shade
+		# every pixel, and the Air's window is 3420x2146 at Retina.
+		for a: String in LaunchArgs.user_args():
+			if a.begins_with("--scale3d="):
+				var vp := get_viewport()
+				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+				vp.scaling_3d_scale = clampf(a.get_slice("=", 1).to_float(), 0.25, 1.0)
+				print("island city: 3D at %d%% (FSR)" % roundi(vp.scaling_3d_scale * 100.0))
 	else:
 		var sun := DirectionalLight3D.new()
 		sun.rotation_degrees = Vector3(-50, 35, 0)
