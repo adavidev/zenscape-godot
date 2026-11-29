@@ -32,7 +32,7 @@ const PIECES := ["wall_blank","wall_window","wall_window_pair","wall_door","wall
 	"garden","court_steps","link_arch",
 	"yard_well","yard_cistern","yard_oven","yard_laundry","yard_coop","yard_veg","yard_olive","yard_vine",
 	"yard_bench","yard_shed","yard_pots","yard_nets","yard_citrus",
-	"edge_drystone","edge_fence","edge_hedge","edge_rail","edge_brick","wall_vine","line_across"]
+	"edge_drystone","edge_fence","edge_hedge","edge_rail","edge_brick","wall_vine","line_across","bell_tower"]
 
 ## Colours (sRGB; turned linear as they are written).
 const PALETTE := {
@@ -42,6 +42,8 @@ const PALETTE := {
 		"wood":Color("7a5a3a"),"pave":Color("8c8a86"),"plinth":Color("8e8a80"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("9a9283"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 	"hydra_stone": {"trim":Color("2f4a3a"),"dome":Color("c8643b"),"dome2":Color("c8643b"),"glass":Color("27303b"),
 		"wood":Color("6e5236"),"pave":Color("a39c90"),"plinth":Color("8c857a"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("8f877b"),"bell":Color("5a4a33"),"tile":Color("b9603a")},
+	"dalmatian_stone": {"trim":Color("35603f"),"dome":Color("b85a35"),"dome2":Color("b85a35"),"glass":Color("27303b"),
+		"wood":Color("6e5236"),"pave":Color("bdb4a2"),"plinth":Color("b9b0a0"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("c2b8a4"),"bell":Color("5a4a33"),"tile":Color("b85a35")},
 	"italian_amalfi": {"citrus":true,"trim":Color("3e6e4c"),"dome":Color("d9b13b"),"dome2":Color("3f8f6b"),"glass":Color("27303b"),
 		"wood":Color("7a5a3a"),"pave":Color("c98a5e"),"plinth":Color("9b8f7d"),"plinth_tint":false,"rail":Color("2b2b2b"),"leaf":Color("587a36"),"stone":Color("a8987f"),"bell":Color("5a4a33"),"tile":Color("c8643b")},
 }
@@ -52,6 +54,8 @@ const ACCENTS := [Color("efdcb4"),Color("e3ecf0"),Color("f0d9d2")]
 ## Liguria's painted fronts (the world brief's palette) and Hydra's grey
 ## stone mansions.
 const LIGURIAN := [Color("e3b04b"),Color("e7a3a0"),Color("f1d36b"),Color("a9cdb8"),Color("e9c07a"),Color("d98f72"),Color("f0d8a8")]
+## Dalmatia's dressed limestone, cream to grey.
+const DALMATIAN := [Color("e4ddcc"),Color("dcd4c1"),Color("d6cdb8"),Color("ebe5d6"),Color("cfc6b1"),Color("e0d6c0")]
 const HYDRA := [Color("d6d0c3"),Color("dcd6c9"),Color("cfc8ba"),Color("e2dccf"),Color("f0ebe1")]
 const PASTELS := [Color("e8c27a"),Color("e6a99a"),Color("f0e2c0"),Color("f2d27c"),Color("e9b48a"),Color("f3ead8"),Color("dcc7a0")]
 
@@ -63,6 +67,7 @@ static func tint(style: String, seed: int) -> Color:
 	if style == "italian_amalfi": return PASTELS[r.randi()%PASTELS.size()]
 	if style == "italian_ligurian": return LIGURIAN[r.randi()%LIGURIAN.size()]
 	if style == "hydra_stone": return HYDRA[r.randi()%HYDRA.size()]
+	if style == "dalmatian_stone": return DALMATIAN[r.randi()%DALMATIAN.size()]
 	if r.randf() < 0.1: return ACCENTS[r.randi()%ACCENTS.size()]
 	return WHITES[r.randi()%WHITES.size()]
 
@@ -119,6 +124,7 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"edge_brick": _brick(g,p)
 		"wall_vine": _wall_vine(g,p)
 		"line_across": _line_across(g,p)
+		"bell_tower": _tower(g,p)
 		"plinth": g.box(Vector3(-H,-1.0,-H),Vector3(H,0.0,H),p.plinth,p.plinth_tint)
 		_: g.box(Vector3(-H,0,-H),Vector3(H,STOREY,H),Color.MAGENTA,false)
 	if not is_equal_approx(cell,CELL): g.stretch(cell/CELL)
@@ -215,9 +221,9 @@ static func shared_material() -> ShaderMaterial:
 		_shared_material.shader = load("res://shaders/island_town_shared.gdshader")
 	if _palette_size != _palette_rows.size():
 		_palette_size = _palette_rows.size()
-		var img := Image.create(4,maxi(_palette_size,1),false,Image.FORMAT_RGBA8)
+		var img := Image.create(Arch.STYLES.size(),maxi(_palette_size,1),false,Image.FORMAT_RGBA8)
 		for r in range(_palette_size):
-			for k in range(4):
+			for k in range(Arch.STYLES.size()):
 				var c: Color = _palette_rows[r][k]
 				img.set_pixel(k,r,Color(c.r,c.g,c.b,1.0))
 		_shared_material.set_shader_parameter("zs_palette",ImageTexture.create_from_image(img))
@@ -828,6 +834,41 @@ static func _rail(g: _Geo, p: Dictionary) -> void:
 		var x := -H+0.1+k*(CELL-0.2)/8.0
 		g.box(Vector3(x-0.02,0.76,z-0.02),Vector3(x+0.02,1.25,z+0.02),p.rail,false)
 	g.box(Vector3(-H,1.22,z-0.035),Vector3(H,1.28,z+0.035),p.rail,false)
+
+## A campanile of dressed stone (Hvar, Korcula, Trogir): a square shaft
+## three storeys high with string courses, a belfry of arched openings each
+## side, a cornice and a low tiled pyramid. Its front (+Z) faces the
+## church's way.
+static func _tower(g: _Geo, p: Dictionary) -> void:
+	var r := 1.1
+	var shaft := STOREY*3.0
+	g.box(Vector3(-r,-0.2,-r),Vector3(r,shaft,r),Color.WHITE,true)
+	for y in [STOREY,STOREY*2.0]:
+		g.box(Vector3(-r-0.06,y,-r-0.06),Vector3(r+0.06,y+0.14,r+0.06),Color.WHITE.darkened(0.06),true)
+	g.box(Vector3(-r-0.1,shaft,-r-0.1),Vector3(r+0.1,shaft+0.2,r+0.1),Color.WHITE.darkened(0.05),true)
+	var belfry := shaft+0.2
+	var bh := 2.2
+	for sx in [-r,r-0.3]:
+		for sz in [-r,r-0.3]:
+			g.box(Vector3(sx,belfry,sz),Vector3(sx+0.3,belfry+bh,sz+0.3),Color.WHITE,true)
+	g.box(Vector3(-0.08,belfry,-r),Vector3(0.08,belfry+bh,r),Color.WHITE,true)
+	g.box(Vector3(-r,belfry,-0.08),Vector3(r,belfry+bh,0.08),Color.WHITE,true)
+	g.box(Vector3(-r,belfry+bh-0.45,-r),Vector3(r,belfry+bh,r),Color.WHITE,true)
+	g.box(Vector3(-0.25,belfry+0.6,-0.25),Vector3(0.25,belfry+1.3,0.25),p.bell,false)
+	var top := belfry+bh
+	g.box(Vector3(-r-0.15,top,-r-0.15),Vector3(r+0.15,top+0.18,r+0.15),Color.WHITE.darkened(0.05),true)
+	var tile: Color = p.get("tile",p.dome)
+	var apex := Vector3(0,top+1.6,0)
+	var e := r+0.2
+	var y0 := top+0.18
+	var corners := [Vector3(-e,y0,-e),Vector3(e,y0,-e),Vector3(e,y0,e),Vector3(-e,y0,e)]
+	for k in range(4):
+		var a: Vector3 = corners[k]
+		var b2: Vector3 = corners[(k+1)%4]
+		var mid := (a+b2)*0.5
+		g.tri(a,b2,apex,tile,false,Vector3(mid.x,0.5,mid.z))
+	g.box(Vector3(-0.03,apex.y,-0.03),Vector3(0.03,apex.y+0.6,0.03),p.rail,false)
+	g.box(Vector3(-0.2,apex.y+0.38,-0.03),Vector3(0.2,apex.y+0.44,0.03),p.rail,false)
 
 const BRICK := Color("a5523a")
 const MORTAR := Color("d8cfc0")

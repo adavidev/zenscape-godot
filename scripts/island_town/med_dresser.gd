@@ -30,7 +30,7 @@ static func library(cell: float = Arch.CELL) -> Dictionary:
 ## Batched drawing, one MultiMesh a piece for every style: group modules by
 ## `batch_key(moduleId)`, take meshes from `batch_library(cell)`, and give
 ## each instance `custom(tint, moduleId)` as its custom data (the tint,
-## linear, and the style in alpha).
+## linear, and the style in alpha, (index + 1) / 8).
 static func batch_key(module_id: String, cell: float = Arch.CELL) -> String:
 	return Kit.batch_key(module_id,cell)
 
@@ -39,7 +39,7 @@ static func batch_library(cell: float = Arch.CELL) -> Dictionary:
 
 static func custom(tint: Color, module_id: String) -> Color:
 	var c := Color(tint.r,tint.g,tint.b).srgb_to_linear()
-	c.a = (Arch.STYLES.find(module_id.get_slice("/",0))+1)/4.0
+	c.a = (Arch.STYLES.find(module_id.get_slice("/",0))+1)/8.0
 	if c.a <= 0.0: c.a = 1.0
 	return c
 

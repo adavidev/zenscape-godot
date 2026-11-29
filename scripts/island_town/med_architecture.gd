@@ -57,7 +57,7 @@ extends RefCounted
 const Wfc = preload("res://scripts/island_town/town_wfc.gd")
 
 const TYPES := ["house","workshop","farmhouse","chapel","harbor_shed","market"]
-const STYLES := ["greek_cycladic","italian_amalfi","italian_ligurian","hydra_stone"]
+const STYLES := ["greek_cycladic","italian_amalfi","italian_ligurian","hydra_stone","dalmatian_stone"]
 ## One storey (m) and the default cell (m), when the plot gives none.
 const STOREY := 3.2
 const CELL := 4.0
@@ -82,12 +82,16 @@ const FACE_WEIGHTS := {
 	"italian_amalfi": [1.6,2.0,1.0,0.0,0.8,0.5,1.2,0.2,0.0],
 	"italian_ligurian": [0.8,3.0,1.2,0.0,0.3,0.1,0.8,0.1,0.0],
 	"hydra_stone": [1.4,2.6,0.8,0.0,0.5,0.15,0.4,0.1,0.0],
+	# Dalmatia (Hvar, Korcula, Trogir): shuttered windows, Venetian arched
+	# windows and balconies, now and then a loggia.
+	"dalmatian_stone": [1.2,2.6,0.9,0.0,0.9,0.25,0.5,0.1,0.0],
 }
 const ROOF_WEIGHTS := {
 	"greek_cycladic": [3.0,1.0,0.25,0.25,0.0,0.5,0.4,0.0,0.0],
 	"italian_amalfi": [1.6,0.4,1.4,1.4,0.0,1.0,0.3,0.15,0.15],
 	"italian_ligurian": [0.5,0.1,0.1,0.1,0.0,0.4,0.2,3.0,3.0],
 	"hydra_stone": [0.4,0.1,0.0,0.0,0.0,0.2,0.3,3.0,3.0],
+	"dalmatian_stone": [0.3,0.1,0.0,0.0,0.0,0.2,0.3,3.0,3.0],
 }
 
 ## What a courtyard cell holds, by the same solver: bare paving, a well, a
@@ -119,10 +123,11 @@ const BOUND_STYLE := {
 	"italian_amalfi":  [1.0, 1.0, 1.0, 0.6, 0.9, 1.0, 2.0, 1.4],
 	"italian_ligurian":[1.0, 0.8, 1.0, 0.9, 1.3, 1.0, 1.5, 1.4],
 	"hydra_stone":     [1.0, 1.0, 1.0, 2.0, 0.7, 0.6, 1.0, 0.6],
+	"dalmatian_stone": [1.0, 1.0, 1.0, 2.2, 0.4, 0.5, 0.8, 0.2],
 }
 ## Climbing vines on a ground-floor blank wall, by style (Italy's grapes
 ## and wisteria, Greece's bougainvillea); a court wall gets one half as often.
-const VINE_CHANCE := {"greek_cycladic":0.25,"italian_amalfi":0.4,"italian_ligurian":0.35,"hydra_stone":0.25}
+const VINE_CHANCE := {"greek_cycladic":0.25,"italian_amalfi":0.4,"italian_ligurian":0.35,"hydra_stone":0.25,"dalmatian_stone":0.3}
 
 enum Cell {AIR, ROOM, EARTH}
 
@@ -179,6 +184,7 @@ class _Site:
 	var roof_slots: Array = []      # [x, y, top]
 	var roof_choice: PackedInt32Array
 	var stair_cell := Vector2i(-1,-1)
+	var tower_cell := Vector2i(-1,-1)  # a Dalmatian chapel's campanile
 	var stepped := {}                # court cells that are steps
 	var door := [-1,-1,0,0]         # x, y, level, dir
 	var modules: Array = []
@@ -338,6 +344,7 @@ static func _massing(b: _Site) -> void:
 	# Liguria's tall narrow houses; Hydra's two-storey mansions.
 	if b.type == "house" and b.style == "italian_ligurian": storeys = 3 if r.randf() < 0.75 else 4
 	if b.type == "house" and b.style == "hydra_stone": storeys = 2
+	if b.type == "house" and b.style == "dalmatian_stone": storeys = 3 if r.randf() < 0.5 else 2
 	# Storeys the villagers have raised since (city_sim.gd raise_storey).
 	if b.type == "house": storeys = mini(storeys+int(b.plot.get("extraStoreys",0)),MAX_LEVEL-1)
 	for y in range(lo.y,hi.y):
@@ -570,7 +577,9 @@ static func _roofs(b: _Site) -> bool:
 	var base: Array = ROOF_WEIGHTS[b.style]
 	# The chapel's dome: on its cell furthest from the entrance.
 	var dome_slot := -1
-	if b.type == "chapel":
+	# A Dalmatian church has a tiled roof and a campanile, no dome.
+	var dalmatian := b.style == "dalmatian_stone"
+	if b.type == "chapel" and not dalmatian:
 		var far := -INF
 		for s in range(n_slots):
 			var c := Vector2i(b.roof_slots[s][0],b.roof_slots[s][1])
@@ -595,9 +604,11 @@ static func _roofs(b: _Site) -> bool:
 		else: w[Roof.TERRACE] *= 1.5
 		if not overlooked and not lower_side and r[2] <= 1: w[Roof.FLAT] *= 1.5
 		match b.type:
-			"chapel": w = PackedFloat32Array([0,0,1 if long_x else 0,0 if long_x else 1,0,0,0,0,0])
+			"chapel":
+				w = PackedFloat32Array([0,0,1 if long_x else 0,0 if long_x else 1,0,0,0,0,0])
+				if dalmatian: w = PackedFloat32Array([0,0,0,0,0,0,0,1 if long_x else 0,0 if long_x else 1])
 			"workshop","harbor_shed":
-				var pitched := b.style in ["italian_ligurian","hydra_stone"]
+				var pitched := b.style in ["italian_ligurian","hydra_stone","dalmatian_stone"]
 				var along := 3.0
 				w = PackedFloat32Array([0.3,0.3,0 if pitched or not long_x else along,0 if pitched or long_x else along,0,0,0.2 if b.type == "workshop" else 0.0,
 					along if pitched and long_x else 0.0,along if pitched and not long_x else 0.0])
@@ -658,8 +669,11 @@ static func _dress(b: _Site) -> void:
 					best_k = k
 					best = i
 		if best >= 0: b.add("link_arch",best%b.w,best/b.w,b.step[best],e)
-	# The chapel's bell gable over its door.
-	if b.type == "chapel" and b.door[0] >= 0:
+	# The chapel's bell gable over its door; in Dalmatia a campanile
+	# beside it where the court has room.
+	if b.tower_cell.x >= 0:
+		b.add("bell_tower",b.tower_cell.x,b.tower_cell.y,b.step[b.at(b.tower_cell.x,b.tower_cell.y)],b.door[3])
+	elif b.type == "chapel" and b.door[0] >= 0:
 		var i := b.at(b.door[0],b.door[1])
 		b.add("bell_gable",b.door[0],b.door[1],b.top[i],b.door[3])
 	# Plinths: every built cell's floor down into the ground.
@@ -685,6 +699,7 @@ static func _yard(b: _Site) -> void:
 	clear[b.stair_cell] = true
 	var gate := _gate_slot(b)
 	if gate.x >= 0: clear[Vector2i(gate.x,gate.y)] = true
+	_tower_site(b,clear)
 	for y in range(b.h):
 		for x in range(b.w):
 			var i := b.at(x,y)
@@ -729,9 +744,15 @@ static func _yard(b: _Site) -> void:
 				w[Yard.WELL] *= 1.5
 				w[Yard.CISTERN] *= 1.8
 				w[Yard.CITRUS] *= 0.5
+			"dalmatian_stone":
+				w[Yard.WELL] *= 1.2
+				w[Yard.CISTERN] *= 1.8
+				w[Yard.OLIVE] *= 1.5
+				w[Yard.VINE] *= 1.3
+				w[Yard.CITRUS] *= 0.5
 		var dom := all
 		if clear.has(c) or b.walk[i] == 1: dom = _mask([Yard.PAVE,Yard.POTS]) if b.garden[i] == 0 else _mask([Yard.GARDEN,Yard.POTS])
-		if c == b.stair_cell: dom = _mask([Yard.PAVE])
+		if c == b.stair_cell or c == b.tower_cell: dom = _mask([Yard.PAVE])
 		if b.walk[i] == 1 and b.garden[i] == 0: dom = _mask([Yard.PAVE,Yard.POTS])
 		if dom & (1 << Yard.PAVE) and w[Yard.PAVE] <= 0.0: w[Yard.PAVE] = 0.5
 		if dom & (1 << Yard.GARDEN) and w[Yard.GARDEN] <= 0.0: w[Yard.GARDEN] = 0.5
@@ -758,6 +779,27 @@ static func _yard(b: _Site) -> void:
 
 ## The courtyard cell and side the gate stands on, toward the entrance:
 ## Vector3i(x, y, dir), x -1 for none.
+## A Dalmatian chapel's campanile: a court cell beside the church (not the
+## gate's, nor before the door), nearest the door; none where there is none.
+static func _tower_site(b: _Site, clear: Dictionary) -> void:
+	if b.type != "chapel" or b.style != "dalmatian_stone" or b.door[0] < 0: return
+	var door := Vector2i(b.door[0],b.door[1])
+	var best := INF
+	for y in range(b.h):
+		for x in range(b.w):
+			var c := Vector2i(x,y)
+			var i := b.at(x,y)
+			if b.court[i] == 0 or clear.has(c): continue
+			var beside := false
+			for d in range(4):
+				var n := c+DIRS[d]
+				if b.inside(n) and b.room[b.at(n.x,n.y)] == 1: beside = true
+			if not beside: continue
+			var k := Vector2(c-door).length()
+			if k < best:
+				best = k
+				b.tower_cell = c
+
 static func _gate_slot(b: _Site) -> Vector3i:
 	if b.type == "chapel": return Vector3i(-1,-1,-1)
 	for y in range(b.h):

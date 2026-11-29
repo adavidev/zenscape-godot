@@ -140,12 +140,23 @@ of plots this way.
   vault and one dome on the cell furthest from its door, plus a bell gable.
   Workshops and sheds vault along their length.
 
+## Dalmatian style
+
+`dalmatian_stone` (Hvar, Korcula, Trogir, about 1900): dressed limestone
+fronts in creams and greys (Kit.DALMATIAN), green shutters, terracotta
+pitched roofs, Venetian arched windows and balconies with now and then a
+loggia; houses two or three storeys, straight up. Yards lean to cisterns,
+wells, olives and vines; plot lines to dry stone. A chapel takes a
+pitched roof, no dome, and a campanile (bell_tower: a three-storey shaft,
+a belfry of arches, a tiled pyramid) on a court cell beside it, or the
+bell gable where the court has no room.
+
 ## Drawing (batched)
 
 Most pieces are the same shape in every style. `Kit.shared(id, cell)`
 builds such a piece once, its vertex colours turned to rows of one palette
 (a column a style), drawn by shaders/island_town_shared.gdshader with the
-style in the instance's custom alpha ((style + 1) / 4). A piece whose shape
+style in the instance's custom alpha ((style + 1) / 8). A piece whose shape
 or tinted parts differ by style (the garden, vines, plinth and a few more)
 keeps its per-style meshes. To draw: group modules by
 `Dresser.batch_key(moduleId, cell)`, take meshes from
