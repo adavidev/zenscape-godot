@@ -246,7 +246,8 @@ func _build_navy() -> void:
 	add_child(navy)
 	navy.setup(map, look)
 	navy.eye = cam
-	if not navy.spawn_squadron(cam.pivot, 3): print("island city: no open water deep enough for the battleships")
+	if sim.has_meta("harbours"): navy.harbours = sim.get_meta("harbours")
+	print("island city: %d ships in the roads" % navy.spawn_fleet(cam.pivot))
 	ship_helm = ShipHelm.new()
 	ship_helm.name = "ShipHelm"
 	add_child(ship_helm)
@@ -920,7 +921,7 @@ func _update_hud() -> void:
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
 			fleet.docks().size(), fleet.waiting.size(), fleet.riders_flown, fleet.trade_runs, int(fleet.coin_earned)]
 	if navy != null and not navy.ships.is_empty():
-		_hud.text += "\nBattleships %d on patrol   N takes command" % navy.ships.size()
+		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()
