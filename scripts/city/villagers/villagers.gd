@@ -353,7 +353,13 @@ func _begin(i: int) -> void:
 	var day: float = sim.day
 	match a:
 		Defs.GO_HOME: _go(i, _door(home[i]), home[i])
-		Defs.GO_WORK: _go(i, _door(job[i]), job[i])
+		Defs.GO_WORK:
+			# Setting off for work: take a lunch from the store, so hunger on a
+			# long walk or a long shift doesn't send them back home to eat.
+			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
+				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				carry[i] |= Defs.HAS_MEAL
+			_go(i, _door(job[i]), job[i])
 		Defs.GO_FUEL:
 			var fb := _nearest_kind(i, ["press", "market"])
 			_go(i, _door(fb), fb)
@@ -457,6 +463,9 @@ func _tick_action(i: int, a: int, days: float, _day: float) -> void:
 func _finish(i: int) -> void:
 	match act[i]:
 		Defs.EAT_HOME, Defs.EAT_WORK: hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
+		Defs.EAT_PACKED:
+			hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
+			carry[i] &= ~Defs.HAS_MEAL
 		Defs.LIGHT_LAMP:
 			var k := target_ref[i]
 			fuel[i] -= 1
@@ -1036,6 +1045,7 @@ func _assign_jobs() -> void:
 	if idle.is_empty(): return
 	var idle_at: Array[Vector2i] = []
 	for k in idle: idle_at.append(_cell(k))
+	var moved: Array[int] = []
 	var ids: Array = sim.buildings.keys()
 	ids.sort()
 	# Kinds in JOB_ORDER (food first); each place takes the idle adults who
@@ -1054,6 +1064,7 @@ func _assign_jobs() -> void:
 						bd = d
 						pick = k
 				var who := idle[pick]
+				moved.append(who)
 				idle[pick] = idle[idle.size() - 1]
 				idle_at[pick] = idle_at[idle.size() - 1]
 				idle.resize(idle.size() - 1)
@@ -1061,7 +1072,30 @@ func _assign_jobs() -> void:
 				job[who] = id
 				_workers[id] = int(_workers.get(id, 0)) + 1
 				free -= 1
-			if idle.is_empty(): return
+			if idle.is_empty(): break
+		if idle.is_empty(): break
+	_settle_near_work(moved)
+
+## Newly hired villagers who live far from work move, with their household,
+## to the house with room nearest it, when that halves the walk.
+func _settle_near_work(who: Array[int]) -> void:
+	for i in who:
+		if alive[i] == 0 or job[i] == 0 or home[i] == 0: continue
+		var work: Vector2i = sim.buildings[job[i]].door
+		var now := Vector2(sim.buildings[home[i]].door - work).length()
+		if now <= Defs.NEAR_WORK: continue
+		var members := _household(i)
+		var best := 0
+		var bd := now * 0.5
+		for b: Dictionary in sim.buildings.values():
+			var id := int(b.id)
+			if id == home[i] or int(Types.kind(b.kind).residents) <= 0 or room(id) < members.size(): continue
+			var d := Vector2(b.door - work).length()
+			if d < bd and _door(id) >= 0:
+				bd = d
+				best = id
+		if best != 0:
+			for m: int in members: _move_in(m, best)
 
 ## Each building's crew is who is at work there now, scaled so a day shift
 ## (WORK_START..WORK_END) makes a day's goods.

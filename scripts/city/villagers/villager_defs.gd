@@ -58,6 +58,8 @@ const START_AGE_MAX := 40.0
 const CHILD_COOLDOWN := 4.0     ## days between a couple's children
 const MAX_CHILDREN := 3
 const HOMELESS_LEAVE := 2.5     ## days homeless before they leave the island
+## Cells from home to work past which a new hire moves nearer, if a house can take them.
+const NEAR_WORK := 40.0
 ## Days of food in store for each villager before children or settlers come.
 const FOOD_DAYS_SPARE := 4.0
 ## A settler arrives this often (days) while there are spare homes and food.
@@ -120,6 +122,7 @@ const SOCIAL := 1 << 13
 const PARTNERED := 1 << 14
 const ROOM := 1 << 15
 const CHILD := 1 << 16
+const HAS_MEAL := 1 << 17       ## a packed lunch, taken from home on the way to work
 const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL
 
 ## --- Actions ---------------------------------------------------------------
@@ -130,7 +133,7 @@ enum {
 	GO_HOME, GO_WORK, GO_LAMP, GO_SQUARE, GO_FUEL,
 	EAT_HOME, EAT_WORK, SLEEP, SLEEP_ROUGH, RECOVER,
 	WORK, TAKE_FUEL, TAKE_FUEL_HOME, LIGHT_LAMP, CHAT,
-	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD,
+	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD, EAT_PACKED,
 }
 
 const ACTIONS := [
@@ -153,11 +156,12 @@ const ACTIONS := [
 	["find_home", 0, HAS_HOME, 0, 1],
 	["move_house", PARTNERED, ROOM | HAS_HOME, AT_HOME, 3],
 	["have_child", PARTNERED | AT_HOME | ROOM | FED | HEALTHY, CHILD, 0, 1],
+	["eat_packed", HAS_MEAL, FED, HAS_MEAL, 0],
 ]
 
 ## Seconds-free durations (days) of the actions that take time in place.
 const DURATION := {
-	EAT_HOME: 0.025, EAT_WORK: 0.025, RECOVER: 0.12, WORK: 0.12,
+	EAT_HOME: 0.025, EAT_WORK: 0.025, EAT_PACKED: 0.02, RECOVER: 0.12, WORK: 0.5,
 	TAKE_FUEL: 0.01, TAKE_FUEL_HOME: 0.01, LIGHT_LAMP: 0.006, CHAT: 0.05,
 	COURT: 0.01, FIND_HOME: 0.0, MOVE_HOUSE: 0.0, HAVE_CHILD: 0.02,
 }

@@ -205,7 +205,9 @@ func _build_camera() -> void:
 	cam.bounds = r
 	cam.ground = func(x: float, z: float) -> float: return maxf(map.ground_y(x, z), map.sea_y)
 	var start := Vector3.ZERO
-	if not map.plots.is_empty():
+	if town_centre.x >= 0:
+		start = map.world_at(town_centre)
+	elif not map.plots.is_empty():
 		var p: Dictionary = map.plots[0]
 		start = map.world_at(Vector2i(int(p.rect.x), int(p.rect.y)))
 	cam.look_at_point(start, 140.0)
@@ -235,19 +237,60 @@ func _build_hud() -> void:
 	_numbers.visible = false
 	layer.add_child(_numbers)
 
-## A few buildings on the island's own plots, so there is a town to look at.
+## A small, compact starter town: the first farm as near the harbour (else
+## the bake's first village, else its first plot) as one fits, then homes and
+## the rest of the trades round that farm. Compact, because villagers walk to
+## work and home for meals.
+const STARTER := ["farm", "house", "house", "farm", "house", "fishery", "house", "house", "woodcutter", "house", "quarry", "olive_grove", "press", "market", "chapel"]
+var town_centre := Vector2i(-1, -1)
+
 func starter_town() -> void:
-	var order := ["house", "house", "farm", "house", "woodcutter", "fishery", "quarry", "house", "olive_grove", "press", "market", "chapel"]
 	sim.goods.wood = 2000.0
 	sim.goods.stone = 2000.0
 	sim.goods.coin = 500.0
-	var i := 0
-	for p: Dictionary in map.plots:
-		for tries in order.size():
-			var k: String = order[(i + tries) % order.size()]
-			if not sim.place(k, Vector2i(int(p.rect.x), int(p.rect.y))).is_empty():
-				i += 1
-				break
+	sim.goods.food = maxf(float(sim.goods.food), 120.0)
+	town_centre = _starter_centre()
+	var farmed := false
+	# Cells round the centre, nearest first, out to REACH.
+	const REACH := 160
+	var ring: Array[Vector2i] = []
+	for dy in range(-REACH, REACH + 1):
+		for dx in range(-REACH, REACH + 1):
+			if dx * dx + dy * dy <= REACH * REACH: ring.append(Vector2i(dx, dy))
+	ring.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.length_squared() < b.length_squared())
+	for kind: String in STARTER:
+		var done := false
+		for o: Vector2i in ring:
+			var c := town_centre + o
+			if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): continue
+			for r in 4:
+				if not sim.place(kind, c, r).is_empty():
+					done = true
+					break
+			if done: break
+		# The town gathers round its first farm.
+		if done and kind == "farm" and not farmed:
+			farmed = true
+			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
+
+func _last_placed(kind: String) -> Vector2i:
+	var best := -1
+	var at := town_centre
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == kind and int(b.id) > best:
+			best = int(b.id)
+			at = (b.rect as Rect2i).position
+	return at
+
+func _starter_centre() -> Vector2i:
+	var h: Variant = map.harbor
+	if h is Dictionary and (h as Dictionary).has("center"):
+		return Vector2i(int(h.center.x), int(h.center.y))
+	if not map.villages.is_empty():
+		return Vector2i(int(map.villages[0].x), int(map.villages[0].y))
+	if not map.plots.is_empty():
+		return Vector2i(int(map.plots[0].rect.x), int(map.plots[0].rect.y))
+	return Vector2i(map.width / 2, map.height / 2)
 
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
