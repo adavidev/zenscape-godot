@@ -997,8 +997,22 @@ float peak_fade(vec2 p, float scale, float fp) {
 	return (peak_noise(p / scale) - 0.5) * keep;
 }
 
+#ifdef ZS_SEABED_CHEAP
+// The bed deeper than this under the sea's level (m) is painted plain, its
+// full paint skipped: under the sea's own colour it is the sand's SEABED
+// tone anyway, and the whole sea floor to the horizon was shaded in full
+// under the clear water (the island city on the M5 Air: half its frame).
+uniform float seabed_cut = 12.0;
+#endif
 void fragment() {
 	vec3 p = world_position;
+#ifdef ZS_SEABED_CHEAP
+	if (p.y < sea_y - seabed_cut) {
+		ALBEDO = SEABED;
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+	} else {
+#endif
 	// The paint's tones: this spot's regions' in a world of regions, else the material's.
 	vec3 rp_tone_top = carpet_tone_top;
 	vec3 rp_tone_low = carpet_tone_low;
@@ -2265,6 +2279,9 @@ void fragment() {
 		EMISSION = dc;
 		FOG = vec4(0.0);
 	}
+#ifdef ZS_SEABED_CHEAP
+	}
+#endif
 }
 
 // Godot's own lighting as the default does it (a light() replaces it), with

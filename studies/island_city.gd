@@ -211,6 +211,11 @@ func _build_world(plain: bool) -> void:
 		# camera every tree is drawn into all four (about 2.5M extra triangles a
 		# frame on the M5 Air). Two splits, reaching only as far as the view
 		# needs (_fit_shadows), unless --city-shadows=flight.
+		# The sea floor out to the horizon took the ground's full paint under
+		# the clear water: about half the frame on the M5 Air (--perf-strip).
+		# Painted plain deeper than 12 m, unless --seabed=full.
+		if look.ground != null and not "--seabed=full" in LaunchArgs.user_args():
+			_cheap_seabed(look.ground)
 		if look.sun != null and not "--city-shadows=flight" in LaunchArgs.user_args():
 			look.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			_fit_shadow = true
@@ -260,6 +265,20 @@ func _build_world(plain: bool) -> void:
 		var ground := IslandMesh.new()
 		add_child(ground)
 		ground.build(map)
+
+## The ground's shader compiled with ZS_SEABED_CHEAP (shaders/endless_ground.gdshader),
+## its uniforms carried over.
+func _cheap_seabed(ground: ShaderMaterial) -> void:
+	var base := ground.shader
+	var keep := {}
+	for u: Dictionary in base.get_shader_uniform_list():
+		keep[u.name] = ground.get_shader_parameter(u.name)
+	var sh := Shader.new()
+	var at := base.code.find("\n")
+	sh.code = base.code.substr(0, at + 1) + "#define ZS_SEABED_CHEAP\n" + base.code.substr(at + 1)
+	ground.shader = sh
+	for k: String in keep:
+		if keep[k] != null: ground.set_shader_parameter(k, keep[k])
 
 ## Walking villagers (scripts/city/villagers/): they take over the sim's
 ## people, eating and crews, and light the street lamps at dusk.
