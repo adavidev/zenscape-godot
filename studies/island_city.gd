@@ -107,6 +107,7 @@ const HITCH_MS := 50.0
 var _frame_worst := 0.0
 var _hitches: Array[float] = []
 var _pace_log_t := 0.0
+var _hud_t := 0.0
 var ship_helm: Node3D
 var _flash := ""
 var _flash_t := 0.0
@@ -660,7 +661,12 @@ func _process(delta: float) -> void:
 	if cover != null: cover.step(eye)
 	_update_ghost()
 	_pace(delta)
-	_update_hud()
+	# The HUD's counts walk the villagers, fleet and harbours (~6 ms at day 25),
+	# so it is redrawn four times a second, not every frame.
+	_hud_t -= delta
+	if _hud_t <= 0.0:
+		_hud_t = 0.25
+		_update_hud()
 
 ## --tour: close-ups of what the town has, in turn (see the flags above).
 var _tour: Array = []
