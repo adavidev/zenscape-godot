@@ -39,6 +39,10 @@ var villagers: RefCounted = null
 var _next_id := 1
 var _growth := 0.0
 ## Order jobs are filled in: food, then raw goods, then the rest.
+## How far (cells) a building looks for the plants it lives on (`nature`).
+const NATURE_RADIUS := {"woodcutter": 12, "olive_grove": 8, "farm": 8}
+## Wood a felled tree is worth to a woodcutter's count.
+const FELL_WOOD := 3.5
 const JOB_ORDER := ["farm", "fishery", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
@@ -256,7 +260,43 @@ func _work(b: Dictionary, days: float) -> void:
 	if share <= 0.0: return
 	for g: String in eats: goods[g] = float(goods.get(g, 0.0)) - float(eats[g]) * share
 	var makes: Dictionary = t.makes
-	for g: String in makes: goods[g] = float(goods.get(g, 0.0)) + float(makes[g]) * share
+	var k := nature(b)
+	for g: String in makes: goods[g] = float(goods.get(g, 0.0)) + float(makes[g]) * share * k
+	# A woodcutter fells the trees it cuts (one per FELL_WOOD wood); they grow back in time.
+	if b.kind == "woodcutter" and has_meta("flora"):
+		var flora: Object = get_meta("flora")
+		b["fell_acc"] = float(b.get("fell_acc", 0.0)) + float(makes.get("wood", 0.0)) * share * k / FELL_WOOD
+		while float(b.fell_acc) >= 1.0:
+			b.fell_acc = float(b.fell_acc) - 1.0
+			var tree: Vector2i = flora.nearest(b.door, NATURE_RADIUS.woodcutter, flora.WOOD)
+			if tree.x < 0: break
+			flora.fell(tree)
+			b["nature_day"] = -INF
+
+## How the land round a building helps it (1 is the table's own rate), from the
+## island's plants (sim meta "flora", scripts/city/island_flora.gd): a
+## woodcutter cuts only as much as the trees within reach give (none, none at
+## all), an olive grove wants olive trees round it, a farm does better on
+## wheat land. Counted again once a sim day, or after a fell.
+func nature(b: Dictionary) -> float:
+	if not NATURE_RADIUS.has(b.kind) or not has_meta("flora"): return 1.0
+	if day - float(b.get("nature_day", -INF)) < 1.0: return float(b.get("nature", 1.0))
+	var n := nature_count(b.kind, b.door if b.kind == "woodcutter" else (b.rect as Rect2i).get_center())
+	var k := 1.0
+	match b.kind:
+		"woodcutter": k = clampf(float(n) / 40.0, 0.0, 1.5)
+		"olive_grove": k = 0.4 + 0.8 * minf(float(n) / 15.0, 1.0)
+		"farm": k = 1.0 + 0.5 * minf(float(n) / 20.0, 1.0)
+	b["nature"] = k
+	b["nature_day"] = day
+	return k
+
+## The plants that count for `kind` within its reach of `at`.
+func nature_count(kind: String, at: Vector2i) -> int:
+	if not NATURE_RADIUS.has(kind) or not has_meta("flora"): return -1
+	var flora: Object = get_meta("flora")
+	var wanted: Array = flora.WOOD if kind == "woodcutter" else (["olive"] if kind == "olive_grove" else ["wheat"])
+	return flora.count_near(at, NATURE_RADIUS[kind], wanted)
 
 ## Workers to jobs, in JOB_ORDER, one building at a time, oldest first.
 func _assign() -> void:

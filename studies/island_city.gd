@@ -410,7 +410,10 @@ func _update_ghost() -> void:
 	var cost: Dictionary = Types.kind(tool).cost
 	var parts: Array = []
 	for g: String in cost: parts.append("%d %s" % [int(cost[g]), g])
-	_tip.text = "%s (%s)%s  ·  R turn, right click to stop" % [tool.capitalize(), ", ".join(parts), "" if String(f.why) == "" else "  ·  " + String(f.why)]
+	var near := ""
+	var n: int = sim.nature_count(tool, f.door if tool == "woodcutter" and (f.door as Vector2i).x >= 0 else (f.get("rect", Rect2i(c, Vector2i.ONE)) as Rect2i).get_center())
+	if n >= 0: near = "  ·  %d %s in reach" % [n, {"woodcutter": "trees", "olive_grove": "olive trees", "farm": "wheat fields"}[tool]]
+	_tip.text = "%s (%s)%s%s  ·  R turn, right click to stop" % [tool.capitalize(), ", ".join(parts), near, "" if String(f.why) == "" else "  ·  " + String(f.why)]
 
 func _update_hud() -> void:
 	var g: Dictionary = sim.goods
