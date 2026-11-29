@@ -46,9 +46,6 @@ const BERTH_EVERY := 8.0
 const RUN_IN := 330.0
 ## Most ships alongside the quays at once.
 const QUAY_SHIPS := 8
-## Mooring lines: stiffness, damping, slack, most a line holds (all per tonne
-## of ship: she surges on them with a period of about 25 s, well damped).
-const LINE := Vector4(60.0, 300.0, 0.5, 300.0)
 ## Sea reads a physics step for the whole fleet.
 const SAMPLE_BUDGET := 10
 ## The breeze (m/s) when the look gives only its direction.
@@ -727,18 +724,68 @@ func berth_slots(hull: RefCounted) -> Array:
 	if harbours == null: return out
 	for bt: Dictionary in harbours.berths(hull.draught + 2.0):
 		var face: Vector3 = bt.face
-		var centre: Vector3 = (bt.pos as Vector3) + face * (hull.beam * 0.5 + 2.5)
-		centre.y = sea_y
-		var near := false
-		for o: Dictionary in out:
-			if (o.centre as Vector3).distance_to(centre) < hull.length + minf(15.0, hull.length * 0.3 + 3.0): near = true
-		if near: continue
+		var base: Vector3 = (bt.pos as Vector3) + face * (hull.beam * 0.5 + 1.2)
+		base.y = sea_y
+		# She lies along the face, her middle anywhere off this cell's length
+		# of it or half her own length past: a slip in a crowded basin is a
+		# little longer than a boat, not centred on any one quay stone.
 		var t := Vector3(-face.z, 0.0, face.x)
-		for along: Vector3 in [t, -t]:
-			if _fits(centre, along, hull):
-				out.append({"centre": centre, "along": along, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "run": run_in(hull)})
+		var found := false
+		var reach := minf(hull.length * 0.5, 12.0)
+		var shift := 0.0
+		while shift <= reach and not found:
+			for sh: float in ([0.0] if shift == 0.0 else [shift, -shift]):
+				if found: break
+				var centre := base + t * sh
+				for along: Vector3 in [t, -t]:
+					var sl := {"centre": centre, "along": along, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "beam": hull.beam, "run": run_in(hull)}
+					if _clashes(sl, out): continue
+					if _fits(centre, along, hull):
+						out.append(sl)
+						found = true
+						break
+			shift += 1.5
+		if found: continue
+		# Else bows-to, Mediterranean fashion: her stem 2.5 m off the
+		# quay (a plank ashore), square to it, the run-in straight out to sea. The stepped
+		# quays of a crowded harbour have faces a cell or two long, too short
+		# to lie along but wide enough for a beam.
+		var bow: Vector3 = (bt.pos as Vector3) + face * (hull.length * 0.5 + 2.5)
+		bow.y = sea_y
+		for sh: float in [0.0, 1.5, -1.5]:
+			var centre := bow + t * sh
+			var sl := {"centre": centre, "along": -face, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "beam": hull.beam, "run": run_in(hull), "bows": true}
+			if _clashes(sl, out): continue
+			if _fits(centre, -face, hull):
+				out.append(sl)
 				break
 	return out
+
+## Whether slot `a` would put her within 1.5 m of a hull in any of `others`
+## (their berths as rectangles, her length along `along`, her beam across).
+func _clashes(a: Dictionary, others: Array) -> bool:
+	for b: Dictionary in others:
+		if _overlap(a, b, 1.5): return true
+	return false
+
+## The water a slot's run-in crosses, as a slot-shaped rectangle.
+static func _lane(a: Dictionary) -> Dictionary:
+	var run := float(a.get("run", 30.0))
+	return {"centre": (a.centre as Vector3) - (a.along as Vector3) * (float(a.length) * 0.5 + run * 0.5), "along": a.along, "length": run, "beam": a.get("beam", float(a.length) * 0.2)}
+
+static func _overlap(a: Dictionary, b: Dictionary, gap: float) -> bool:
+	var ca := Vector2((a.centre as Vector3).x, (a.centre as Vector3).z)
+	var cb := Vector2((b.centre as Vector3).x, (b.centre as Vector3).z)
+	var ua := Vector2((a.along as Vector3).x, (a.along as Vector3).z).normalized()
+	var ub := Vector2((b.along as Vector3).x, (b.along as Vector3).z).normalized()
+	var ha := Vector2(float(a.length) * 0.5 + gap * 0.5, float(a.get("beam", a.length * 0.2)) * 0.5 + gap * 0.5)
+	var hb := Vector2(float(b.length) * 0.5 + gap * 0.5, float(b.get("beam", b.length * 0.2)) * 0.5 + gap * 0.5)
+	var d := cb - ca
+	for ax: Vector2 in [ua, ua.orthogonal(), ub, ub.orthogonal()]:
+		var ra := ha.x * absf(ax.dot(ua)) + ha.y * absf(ax.dot(ua.orthogonal()))
+		var rb := hb.x * absf(ax.dot(ub)) + hb.y * absf(ax.dot(ub.orthogonal()))
+		if absf(d.dot(ax)) > ra + rb: return false
+	return true
 
 ## The hull fits alongside at `c` heading `along`, and the run-in to it is
 ## clear: probed every 2 m along her and a metre past her sides (a pier is
@@ -747,7 +794,7 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted) -> bool:
 	var n := Vector3(-along.z, 0.0, along.x)
 	var need: float = hull.draught + 1.0
 	var half: float = hull.length * 0.5 + 2.0
-	var w: float = hull.beam * 0.5 + 0.5
+	var w: float = hull.beam * 0.5 + 0.3
 	var f := -half
 	while f <= half:
 		for x: float in [-w, 0.0, w]:
@@ -764,8 +811,13 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted) -> bool:
 	return true
 
 ## How far out along a berth's line a hull lines up for it (m).
+## A boat (under 25 m) is warped and swept in and turns in her length, so
+## her straight run is only 1.6 lengths (12 m at least): a basin crowded with
+## piers has no 30 m of clear water off most of its quays.
 static func run_in(hull: RefCounted) -> float:
-	return clampf(float(hull.length) * 2.5, 30.0, RUN_IN)
+	var L := float(hull.length)
+	if L < 25.0: return maxf(L * 1.6, 12.0)
+	return clampf(L * 2.5, 30.0, RUN_IN)
 
 ## berth_slots for a kind, kept for BERTH_EVERY s (the quays change slowly).
 func _slots_of(s: Dictionary) -> Array:
@@ -789,7 +841,9 @@ func _free_slot(hull: RefCounted, slots: Array = []) -> Dictionary:
 		for s in ships:
 			if String(s.order.get("kind", "")) != "berth": continue
 			var other: Dictionary = s.order.slot
-			if (other.centre as Vector3).distance_to(sl.centre) < (float(other.length) + hull.length) * 0.5 + minf(15.0, (float(other.length) + hull.length) * 0.15 + 3.0): taken = true
+			# Her berth clear of the other's, and neither one's way in
+			# across the other's berth.
+			if _overlap(sl, other, 1.5) or _overlap(_lane(sl), other, 0.5) or _overlap(_lane(other), sl, 0.5): taken = true
 		if taken: continue
 		var d := (sl.centre as Vector3).distance_to(_roads)
 		if d < bd:
@@ -803,9 +857,14 @@ func _check_berths() -> void:
 	for s in ships:
 		var o: Dictionary = s.order
 		if String(o.get("kind", "")) != "berth" or String(o.phase) == "unmoor": continue
-		var still := false
-		for sl: Dictionary in _slots_of(s):
-			if sl.key == o.slot.key: still = true
+		# The harbour grows: a pier planned over her berth, or across the run
+		# in to it, sends her off before it is built (the slot's own key may
+		# well still be listed). Checked by the same probe that chose it.
+		var still := _fits(o.slot.centre, o.slot.along, s.body.hull)
+		if still:
+			still = false
+			for bt: Dictionary in harbours.berths(float(s.body.hull.draught) + 2.0):
+				if "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y] == String(o.slot.key): still = true
 		if not still: _home(s)
 	fill_quays(false)
 
@@ -897,26 +956,23 @@ func _berth_step(s: Dictionary, _dt: float) -> void:
 			var v_want := clampf(left * 0.022, 0.0, 4.0)
 			var v: float = b.speed_ahead()
 			if L < 40.0:
-				_warp(b, c + t * minf(along + 10.0, 3.0), clampf(left * 0.05, 0.5, 1.6))
+				_warp(b, c + t * minf(along + 10.0, 0.0), clampf(left * 0.05, 0.4, 1.6))
 			elif b.grounded > 0.0: _drive(b, -1)              # touched: back off
 			elif v > v_want + 0.6: _drive(b, -1 if v > v_want + 1.5 else 0)
 			elif v < v_want - 0.5: _drive(b, 1)
 			else: _drive(b, 0)
 			if clock - float(o.get("since", clock)) > 900.0: _home(s)
-			if left < maxf(L * 0.4, 12.0) + (6.0 if L < 40.0 else 0.0) and absf(v) < (1.0 if L < 40.0 else 1.6):
+			# Made fast once she is in: a boat right at her berth, a ship
+			# within a fifth of her length (her lines haul her the rest).
+			if left < (2.5 if L < 40.0 else maxf(L * 0.2, 6.0)) and absf(v) < (1.0 if L < 40.0 else 1.6):
 				o.phase = "moored"
 				o.until = clock + float(o.get("stay", 240.0)) if not o.has("until") else maxf(float(o.until), clock + 120.0)
 			elif off > maxf(L * 1.2, 40.0) or along > maxf(L * 0.5, 20.0): o.phase = "approach"
 		"moored":
 			_drive(b, 0)
 			b.rudder_order = 0.0
-			var half: float = L * 0.38
-			_line(b, Vector3(0.0, 1.0, -half), c + t * half)
-			_line(b, Vector3(0.0, 1.0, half), c - t * half)
-			_line(b, Vector3.ZERO, c)                     # breast line
-			if L < 40.0: _warp(b, c, 0.3)                 # a boat is made fast close
-			if off > maxf(L * 0.5, 25.0) or absf(along) > maxf(L * 0.75, 30.0): o.phase = "approach"   # torn away
-			elif clock > float(o.get("until", INF)): o.phase = "unmoor"
+			_hold(b, c, atan2(-t.x, -t.z), _dt)
+			if clock > float(o.get("until", INF)): o.phase = "unmoor"
 		"unmoor":
 			# Back out astern along the line she came in by, then home.
 			var want := atan2(-t.x, -t.z)
@@ -924,6 +980,21 @@ func _berth_step(s: Dictionary, _dt: float) -> void:
 			b.rudder_order = clampf(1.2 * err, -Warship.RUDDER_MAX, Warship.RUDDER_MAX)
 			_drive(b, -1)
 			if along < -L * 1.6 - 10.0: _home(s)
+
+## Made fast alongside: her lines and fenders hold her to the quay, so over
+## the water she only creeps back to her berth and heading (a few cm a
+## second); she still heaves, rolls and pitches on the sea. Spring lines on
+## a sim hull swinging in a swell let her surge ~10 m, and a fender is not
+## modelled, so the hold is on her velocity, not a force.
+func _hold(b: RefCounted, at: Vector3, heading: float, dt: float) -> void:
+	var p: Vector3 = b.pos
+	var want := Vector3((at.x - p.x) * 0.25, 0.0, (at.z - p.z) * 0.25).limit_length(0.6)
+	var k := clampf(dt * 4.0, 0.0, 1.0)
+	var v: Vector3 = b.vel
+	b.vel = Vector3(lerpf(v.x, want.x, k), v.y, lerpf(v.z, want.z, k))
+	var err := wrapf(heading - b.yaw(), -PI, PI)
+	var w: Vector3 = b.ang
+	b.ang = Vector3(w.x, lerpf(w.y, clampf(err * 0.3, -0.08, 0.08), k), w.z)
 
 ## A boat warped in along the quay: hauled toward `to` at `speed` m/s by
 ## lines and sweeps (a pull on her that closes on that velocity).
@@ -947,22 +1018,6 @@ func _drive(b: RefCounted, tel: int) -> void:
 	var fwd: Vector3 = -(b.basis() as Basis).z
 	fwd.y = 0.0
 	b.add_force_at(fwd.normalized() * b.mass * 0.2 * share, b.pos)
-
-## A mooring line from a point on her (body frame) to a bollard ashore:
-## pulls only when taut, along the water, damped by how fast it stretches.
-func _line(b: RefCounted, on: Vector3, bollard: Vector3) -> void:
-	var at: Vector3 = b.to_world(on)
-	# Pulled at the height of her centre of mass, so a line never heels a
-	# light boat over (fairleads are low on the hull anyway).
-	at.y = (b.pos as Vector3).y
-	var d := Vector3(bollard.x - at.x, 0.0, bollard.z - at.z)
-	var len := d.length()
-	if len <= LINE.z or len < 1e-3: return
-	var dir := d / len
-	var t := mass_t(b)
-	var stretch: float = -(b.point_velocity(at) as Vector3).dot(dir)
-	var f := clampf((len - LINE.z) * LINE.x * t - stretch * LINE.y * t, 0.0, LINE.w * t)
-	b.add_force_at(dir * f, at)
 
 ## Ships by what they are doing, for the HUD.
 func count_order(kind: String) -> int:
