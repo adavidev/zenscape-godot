@@ -135,6 +135,9 @@ func _ready() -> void:
 			path = want if want.ends_with(".json") else "res://assets/islands/%s/island.json" % want
 		elif a.begins_with("--days="): days = float(a.get_slice("=", 1))
 		elif a == "--tour": _tour_every = 8.0
+		elif a == "--perf-tour":
+			_tour_every = 7.0
+			_perf_tour = true
 		elif a.begins_with("--tour="): _tour_every = maxf(float(a.get_slice("=", 1)), 3.0)
 		elif a.begins_with("--shots="):
 			_tour_dir = a.get_slice("=", 1)
@@ -707,7 +710,35 @@ var _tour_t := 0.0
 var _tour_every := 0.0
 var _tour_dir := ""
 
+## --perf-tour: the camera over the town, far out, and close over each of the
+## first ships (high and low), logging each stop's frame rate, worst frame,
+## draw calls and primitives, to find what a view costs on the player's machine.
+var _perf_tour := false
+var _perf_ms: Array[float] = []
+func _perf_stops() -> Array:
+	var out: Array = [{"what": "town", "at": cam.pivot, "boom": 260.0, "tilt": cam._tilt},
+		{"what": "far", "at": cam.pivot, "boom": 1500.0, "tilt": 1.1}]
+	if navy != null:
+		for i in mini(navy.ships.size(), 6):
+			var b: RefCounted = navy.ships[i].body
+			out.append({"what": "ship %d %s high" % [i, b.name], "at": b.pos, "boom": 160.0, "tilt": 0.9})
+			out.append({"what": "ship %d %s low" % [i, b.name], "at": b.pos, "boom": 50.0, "tilt": 0.35})
+	out.append({"what": "sea low", "at": cam.pivot + Vector3(0, 0, 600), "boom": 40.0, "tilt": 0.25})
+	return out
+
+func _perf_note(what: String) -> void:
+	if _perf_ms.is_empty(): return
+	var sum := 0.0
+	var worst := 0.0
+	for m in _perf_ms:
+		sum += m
+		worst = maxf(worst, m)
+	print("island city perf: %s: %.0f fps (mean %.1f ms, worst %.0f ms), draw calls %d, prims %d" % [what, 1000.0 / (sum / _perf_ms.size()), sum / _perf_ms.size(), worst,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+
 func _tour_stops() -> Array:
+	if _perf_tour: return _perf_stops()
 	var out: Array = []
 	var seen := {}
 	for st: Dictionary in streets.streets.values():
@@ -749,6 +780,12 @@ func _tour_step(delta: float) -> void:
 		var path := "%s/tour-%02d-%s.png" % [_tour_dir, _tour_i, stop.what]
 		get_viewport().get_texture().get_image().save_png(path)
 		print("island city tour: saved ", path)
+	# The perf tour times the settled part of each stop (its last 4 s).
+	if _perf_tour and _tour_i >= 0:
+		if _tour_t <= 4.0: _perf_ms.append(delta * 1000.0)
+		if _tour_t <= 0.0:
+			_perf_note(String(_tour[_tour_i].what))
+			_perf_ms.clear()
 	if _tour_t > 0.0: return
 	if _tour.is_empty() or _tour_i + 1 >= _tour.size():
 		_tour = _tour_stops()
