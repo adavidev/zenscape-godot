@@ -78,6 +78,11 @@ var _col_w := PackedInt32Array()       # per column: 4 sample indices
 var _col_t := PackedVector2Array()     # per column: bilinear weights
 var _water_n := 0
 var water_every := 1
+## With water_budget > 0, only that many of the sea samples are read again
+## each step, in turn (the sea's height_at is costly in GDScript: ~0.3 ms a
+## call), so the hull's whole grid is fresh every few steps.
+var water_budget := 0
+var _water_k := 0
 var _ground_near := true
 var _ground_n := 0
 var _reach := 60.0              # half the hull's length, for the bed probe
@@ -202,7 +207,13 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var b := basis()
 	var bt := b.transposed()
 	var o := pos - b * com
-	if _water_n % maxi(water_every, 1) == 0 or _wh.is_empty():
+	if water_budget > 0 and _water_n > 0:
+		for n in mini(water_budget, _wsample.size()):
+			var k := _water_k % _wsample.size()
+			_water_k += 1
+			var wp := o + b * _wsample[k]
+			_wh[k] = float(water.call(wp.x, wp.z))
+	elif _water_n % maxi(water_every, 1) == 0 or _wh.is_empty():
 		for k in _wsample.size():
 			var wp := o + b * _wsample[k]
 			_wh[k] = float(water.call(wp.x, wp.z))

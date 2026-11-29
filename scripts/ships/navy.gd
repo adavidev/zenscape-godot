@@ -93,6 +93,7 @@ func add_ship(at: Vector3, heading: float, index: int, order: Dictionary) -> Dic
 	body.name = "HMS " + String(nm[0])
 	body.place(Vector3(at.x, sea_y, at.z), heading)
 	body.ring(2)
+	body.water_budget = 3
 	body.throttle = 0.5
 	body.vel = -body.basis().z * 5.5
 	var model := Model.new()

@@ -22,6 +22,7 @@ var _now := 0.0
 var _since := 0.0
 var _im := ImmediateMesh.new()
 var _frame := 0
+var _head_h := NAN
 
 func _ready() -> void:
 	top_level = true
@@ -50,14 +51,17 @@ func _h(p: Vector2) -> float:
 func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 	_im.clear_surfaces()
 	if _pts.size() < 2: return
-	# Heights are read again every few frames (the swell moves slowly).
-	var fresh := _frame % 4 == 0
+	# Each point's height is read once, when it is laid (the sea's height_at
+	# is ~0.3 ms a call in GDScript; the foam rides LIFT over it), and the
+	# head's every eighth frame.
+	var fresh := false
 	for p: Dictionary in _pts:
-		if fresh or not p.has("hs"):
+		if not p.has("hs"):
 			p.hs = _h(p.stern)
+	if _frame % 8 == 0 or is_nan(_head_h): _head_h = _h(Vector2(stern.x, stern.z))
 	# The churned water behind her.
 	var strip: Array = []
-	var head := [{"stern": Vector2(stern.x, stern.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed, "hs": stern.y * 0.0 + _h(Vector2(stern.x, stern.z))}]
+	var head := [{"stern": Vector2(stern.x, stern.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed, "hs": _head_h}]
 	var run: Array = head + _pts
 	var dist := 0.0
 	for i in run.size():
@@ -79,7 +83,7 @@ func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 		var strip_a: Array = []
 		var d := 0.0
 		var prev := Vector2.INF
-		var arm := [{"bow": Vector2(bow.x, bow.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed}] + _pts
+		var arm := [{"bow": Vector2(bow.x, bow.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed, "ha-1": _head_h, "ha1": _head_h}] + _pts
 		for p: Dictionary in arm:
 			var age := _now - float(p.t)
 			if age > ARM_LIFE: break
