@@ -752,7 +752,9 @@ func _perf_note(what: String) -> void:
 	for m in _perf_ms:
 		sum += m
 		worst = maxf(worst, m)
-	print("island city perf: %s: %.0f fps (mean %.1f ms, worst %.0f ms), draw calls %d, prims %d" % [what, 1000.0 / (sum / _perf_ms.size()), sum / _perf_ms.size(), worst,
+	var vp := get_viewport()
+	print("island city perf: %s: %.0f fps (mean %.1f ms, worst %.0f ms), 3D %dx%d at %d%% mode %d, draw calls %d, prims %d" % [what, 1000.0 / (sum / _perf_ms.size()), sum / _perf_ms.size(), worst,
+		vp.get_visible_rect().size.x, vp.get_visible_rect().size.y, roundi(vp.scaling_3d_scale * 100.0), vp.scaling_3d_mode,
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
 
