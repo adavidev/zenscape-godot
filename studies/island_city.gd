@@ -44,6 +44,7 @@ const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const StreetNet = preload("res://scripts/city/street_net.gd")
 const Villagers = preload("res://scripts/city/villagers/villagers.gd")
+const FieldView = preload("res://scripts/city/villagers/field_view.gd")
 const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
@@ -204,6 +205,10 @@ func _hook_villagers() -> void:
 	vv.name = "Villagers"
 	add_child(vv)
 	vv.setup(villagers)
+	var fv := FieldView.new()
+	fv.name = "Fields"
+	add_child(fv)
+	fv.setup(villagers.fields)
 
 ## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.

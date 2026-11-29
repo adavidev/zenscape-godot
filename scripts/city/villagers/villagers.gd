@@ -30,6 +30,7 @@ extends RefCounted
 const Defs = preload("res://scripts/city/villagers/villager_defs.gd")
 const Goap = preload("res://scripts/city/villagers/goap.gd")
 const WalkGraph = preload("res://scripts/city/villagers/walk_graph.gd")
+const Fields = preload("res://scripts/city/villagers/fields.gd")
 const Types = preload("res://scripts/city/building_types.gd")
 const CitySim = preload("res://scripts/city/city_sim.gd")
 
@@ -76,6 +77,7 @@ var recheck := PackedFloat32Array()
 var blocked := PackedInt32Array()       # goal that just failed
 var blocked_until := PackedFloat32Array()
 var queued := PackedByteArray()
+var task: Array = []                    # the field task held (fields.gd claim), {} none
 
 var count := 0                          # live villagers
 var _free: Array[int] = []
@@ -101,6 +103,11 @@ var deaths := 0
 var settlers := 0
 var leavers := 0
 var thinks := 0
+## Farm fields and fences (fields.gd), also sim meta "fields" for the view.
+var fields: RefCounted
+var _field_work: Dictionary = {}        # farm id -> it has field work now
+var _graph_layout := -1                 # fields.layout_version the graph was built on
+var _field_plan_t := 0.0
 
 ## --- Lamps ---------------------------------------------------------------
 ## Index k: road node, claim (slot + 1), lit; `lamp_ids[k]` is sim.lamps' id
@@ -123,6 +130,10 @@ func _init(city: RefCounted, seed := 0) -> void:
 	planner = Goap.new()
 	graph = WalkGraph.new(city)
 	graph.cache_limit = Defs.FIELD_CACHE
+	fields = Fields.new(city)
+	graph.fields = fields
+	_graph_layout = fields.layout_version
+	sim.set_meta("fields", fields)
 	sim.placed.connect(_on_change)
 	sim.removed.connect(_on_change)
 	if sim.has_signal("lamps_changed"): sim.lamps_changed.connect(_on_lamps_changed)
@@ -223,6 +234,7 @@ func step(days: float) -> void:
 			recheck[i] = day + Defs.RECHECK
 			if _urgent(i, day, night): _queue(i)
 	_think_some(day)
+	_tend_fields(day)
 	_life(days, day)
 	if _jobs_dirty: _assign_jobs()
 	_crews()
@@ -293,6 +305,24 @@ func _walk(i: int, speed: float, night: bool, days: float) -> void:
 		node[i] = next[i]
 		next[i] = -1
 		prog[i] = 0.0
+	if act[i] == Defs.GO_FIELD:
+		_walk_field(i, budget)
+		return
+	# In a field: out through its gate to the roads first.
+	while graph.is_field(node[i]):
+		var nx := _field_exit(node[i])
+		if nx < 0:
+			_fail(i)
+			return
+		next[i] = nx
+		edge[i] = float(WalkGraph.FIELD_STEP)
+		if budget < edge[i]:
+			prog[i] = budget / edge[i]
+			return
+		budget -= edge[i]
+		node[i] = nx
+		next[i] = -1
+		prog[i] = 0.0
 	if node[i] == t:
 		_arrive(i)
 		return
@@ -302,7 +332,7 @@ func _walk(i: int, speed: float, night: bool, days: float) -> void:
 		_fields_left -= 1
 		f = graph.field(t)
 	while budget > 0.0:
-		var r := f[node[i]]
+		var r := f[node[i]] if node[i] < f.size() else WalkGraph.NO_ROUTE
 		if r < 0:
 			if r == WalkGraph.ARRIVED: _arrive(i)
 			else: _fail(i)
@@ -317,6 +347,74 @@ func _walk(i: int, speed: float, night: bool, days: float) -> void:
 		next[i] = -1
 		prog[i] = 0.0
 	if node[i] == t: _arrive(i)
+
+## Out to a field task: by the roads to the road outside the field's gate
+## (one route field for the whole field, shared by its crew), in at the
+## gate, then straight across the open field to the cell, a row and a
+## furrow at a time.
+func _walk_field(i: int, budget: float) -> void:
+	var t: Dictionary = task[i]
+	if t.is_empty():
+		_fail(i)
+		return
+	var fid: int = t.field
+	var gate_in: int = graph.node_at(t.gate)
+	var out: int = graph.gate_out(gate_in) if gate_in >= 0 and graph.is_field(gate_in) else -1
+	if out < 0:
+		_fail(i)
+		return
+	while budget > 0.0:
+		if node[i] == target[i]:
+			_arrive(i)
+			return
+		var nxt := -1
+		var cost: int = WalkGraph.FIELD_STEP
+		if graph.is_field(node[i]):
+			if graph.field_id[node[i] - graph.field_from] == fid:
+				var here: Vector2i = graph.cell_of(node[i])
+				var d: Vector2i = Vector2i(t.cell) - here
+				var s := Vector2i(signi(d.x), 0) if d.x != 0 else Vector2i(0, signi(d.y))
+				nxt = graph.node_at(here + s)
+			else:
+				nxt = _field_exit(node[i])
+		elif node[i] == out:
+			nxt = gate_in
+		else:
+			var f: PackedInt32Array = graph.field(out, false)
+			if f.is_empty():
+				if _fields_left <= 0: return
+				_fields_left -= 1
+				f = graph.field(out)
+			var r := f[node[i]] if node[i] < f.size() else WalkGraph.NO_ROUTE
+			if r >= 0:
+				nxt = r >> WalkGraph.ROUTE_SHIFT
+				cost = r & WalkGraph.ROUTE_COST
+		if nxt < 0:
+			_fail(i)
+			return
+		next[i] = nxt
+		edge[i] = float(cost)
+		if budget < edge[i]:
+			prog[i] = budget / edge[i]
+			return
+		budget -= edge[i]
+		node[i] = nxt
+		next[i] = -1
+		prog[i] = 0.0
+	if node[i] == target[i]: _arrive(i)
+
+## The next node out of the field from field node `n`: across to the gate,
+## then through it to the road. -1 if lost.
+func _field_exit(n: int) -> int:
+	var fid: int = graph.field_id[n - graph.field_from]
+	var f: Dictionary = fields.fields.get(fid, {})
+	if f.is_empty(): return -1
+	var here: Vector2i = graph.cell_of(n)
+	var gate: Vector2i = fields.gate_cell(f)
+	if here == gate: return graph.gate_out(n)
+	var d := gate - here
+	var s := Vector2i(signi(d.x), 0) if d.x != 0 else Vector2i(0, signi(d.y))
+	return graph.node_at(here + s)
 
 func _arrive(i: int) -> void:
 	next[i] = -1
@@ -336,6 +434,7 @@ func _arrive(i: int) -> void:
 		Defs.GO_LAMP: bit = Defs.AT_LAMP
 		Defs.GO_SQUARE: bit = Defs.AT_SQUARE
 		Defs.GO_DOCK: bit = Defs.AT_DOCK
+		Defs.GO_FIELD: bit = Defs.AT_FIELD
 	loc[i] = bit
 	_advance(i)
 
@@ -364,6 +463,31 @@ func _begin(i: int) -> void:
 		Defs.GO_FUEL:
 			var fb := _nearest_kind(i, ["press", "market"])
 			_go(i, _door(fb), fb)
+		Defs.GO_FIELD:
+			var t: Dictionary = fields.claim(job[i], i, _cell(i), day)
+			var n: int = graph.node_at(t.cell) if int(t.kind) != Fields.T_NONE else -1
+			if n < 0:
+				fields.release(i)
+				_fail(i)
+				return
+			task[i] = t
+			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
+				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				carry[i] |= Defs.HAS_MEAL
+			_go(i, n, job[i])
+		Defs.FIELDWORK:
+			var t: Dictionary = task[i]
+			if t.is_empty() or not fields.still_open(t, day) or node[i] != graph.node_at(t.cell) or not Defs.is_workday(day):
+				_fail(i)
+				return
+			if int(t.kind) == Fields.T_FENCE:
+				var cost: Dictionary = fields.fence_cost(t.edge)
+				for g: String in cost:
+					if float(sim.goods.get(g, 0.0)) < float(cost[g]):
+						_fail(i)
+						return
+				for g: String in cost: sim.goods[g] = float(sim.goods[g]) - float(cost[g])
+			act_t[i] = fields.duration(t)
 		Defs.GO_SQUARE: _go(i, _square(i), 0)
 		Defs.GO_LAMP:
 			var k := _claim_lamp(i)
@@ -477,7 +601,7 @@ func _tick_action(i: int, a: int, days: float, _day: float) -> void:
 		Defs.SLEEP_ROUGH: energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * Defs.ROUGH_SHARE * days, 1.0)
 		Defs.RECOVER: health[i] = minf(health[i] + Defs.RECOVER_GAIN * days, 1.0)
 		Defs.CHAT: social[i] = minf(social[i] + Defs.CHAT_GAIN * days, 1.0)
-		Defs.WORK: present[job[i]] = int(present.get(job[i], 0)) + 1
+		Defs.WORK, Defs.FIELDWORK: present[job[i]] = int(present.get(job[i], 0)) + 1
 		Defs.COURT:
 			if partner[i] >= 0: act_t[i] = 0.0
 	act_t[i] -= days
@@ -494,6 +618,11 @@ func _finish(i: int) -> void:
 		Defs.EAT_PACKED:
 			hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
 			carry[i] &= ~Defs.HAS_MEAL
+		Defs.FIELDWORK:
+			fields.complete(task[i], float(sim.day))
+			task[i] = {}
+			# Done here: the next task is somewhere else in the field.
+			loc[i] &= ~Defs.AT_FIELD
 		Defs.LIGHT_LAMP:
 			var k := target_ref[i]
 			fuel[i] -= 1
@@ -518,6 +647,7 @@ func _advance(i: int) -> void:
 	_begin(i)
 
 func _fail(i: int) -> void:
+	_let_go_task(i)
 	if act[i] == Defs.GO_LAMP and target_ref[i] >= 0 and target_ref[i] < lamp_claim.size():
 		if lamp_claim[target_ref[i]] == i + 1: lamp_claim[target_ref[i]] = 0
 	blocked[i] = goal[i]
@@ -620,6 +750,7 @@ func _think_one(i: int, day: float) -> void:
 
 ## Lets go of a running action (claims, waits) before a switch.
 func _drop(i: int) -> void:
+	_let_go_task(i)
 	var a := act[i]
 	if a == Defs.GO_LAMP and target_ref[i] >= 0 and target_ref[i] < lamp_claim.size():
 		if lamp_claim[target_ref[i]] == i + 1: lamp_claim[target_ref[i]] = 0
@@ -675,6 +806,7 @@ func _avail(i: int, day: float) -> int:
 	if not ride_home: off |= (1 << Defs.RIDE_HOME)
 	if not ride_work: off |= (1 << Defs.RIDE_WORK)
 	if not ride_home and not ride_work: off |= (1 << Defs.GO_DOCK)
+	if not adult or job[i] == 0 or not bool(_field_work.get(job[i], false)): off |= (1 << Defs.GO_FIELD) | (1 << Defs.FIELDWORK)
 	return m & ~off
 
 ## Utility of every goal: health first, then food and sleep, home, lamps,
@@ -913,6 +1045,11 @@ func _world_cache() -> void:
 		if b.kind == "press" or b.kind == "market": _fuel_store = true
 		if b.kind == "market" or b.kind == "chapel": _squares.append(int(b.id))
 		if int(Types.kind(b.kind).residents) > 0: _room_max = maxi(_room_max, room(int(b.id)))
+	_field_work.clear()
+	if _graph_layout == fields.layout_version and Defs.is_workday(float(sim.day)):
+		for f: Dictionary in fields.fields.values():
+			var fid := int(f.farm)
+			if not _field_work.has(fid): _field_work[fid] = fields.has_task(fid, float(sim.day))
 	_lamps_free = 0
 	for k in lamp_node.size():
 		if lamp_lit[k] == 0 and lamp_claim[k] == 0: _lamps_free += 1
@@ -1054,6 +1191,7 @@ func _spawn(years: float, house: int, at: int, fam: int) -> int:
 	fuel[i] = 0
 	goal[i] = Defs.G_IDLE
 	plans[i] = PackedInt32Array()
+	task[i] = {}
 	step_i[i] = 0
 	act[i] = -1
 	act_t[i] = 0.0
@@ -1081,6 +1219,7 @@ func _grow(n: int) -> void:
 	goal.resize(n); step_i.resize(n); act.resize(n); target.resize(n); target_ref.resize(n)
 	blocked.resize(n)
 	plans.resize(n)
+	task.resize(n)
 
 func _remove(i: int, why: String) -> void:
 	if alive[i] == 0: return
@@ -1244,6 +1383,8 @@ func _on_change(b: Dictionary) -> void:
 func _rebuild_graph() -> void:
 	_graph_dirty = false
 	_graph_ms = Time.get_ticks_msec()
+	fields.clear_overlaps()
+	_graph_layout = fields.layout_version
 	var at: Array[Vector2i] = []
 	at.resize(alive.size())
 	for i in alive.size():
@@ -1263,3 +1404,31 @@ func _rebuild_graph() -> void:
 		if node[i] < 0 and act[i] >= 0: _drop(i)
 	_refresh_lamps()
 	_at_square.clear()
+
+## --- Fields ------------------------------------------------------------
+
+## Lets go of the field task villager `i` holds.
+func _let_go_task(i: int) -> void:
+	if i < task.size() and not (task[i] as Dictionary).is_empty():
+		fields.release(i)
+		task[i] = {}
+
+## Farms with a crew lay out fields now and then; the walk graph takes
+## their cells in as they come, and is built again when one is cleared.
+func _tend_fields(day: float) -> void:
+	if day < _field_plan_t: return
+	_field_plan_t = day + Defs.FIELD_PLAN_EVERY
+	var changed: bool = fields.clear_overlaps()
+	var farms: Array = []
+	for id: int in sim.buildings:
+		var b: Dictionary = sim.buildings[id]
+		if b.kind == "farm" and int(_workers.get(id, 0)) > 0: farms.append(id)
+	farms.sort()
+	if changed:
+		_graph_dirty = true     # a field went: build the graph again without it
+		return
+	if fields.plan(farms, func(c: Vector2i) -> bool: return graph.road_node_at(c) >= 0):
+		# New fields join the graph as they are, no rebuild.
+		for f: Dictionary in fields.fields.values():
+			if graph.node_at(fields.gate_cell(f)) < 0: graph.add_field(f)
+		if not _graph_dirty: _graph_layout = fields.layout_version
