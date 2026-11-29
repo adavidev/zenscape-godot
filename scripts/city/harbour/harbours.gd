@@ -173,6 +173,14 @@ func berths(min_depth := 6.0) -> Array:
 				out.append({"cell": c, "pos": p + dir * map.cell_size * 0.5, "face": dir, "depth": depth, "tier": tier_at(c), "kind": k, "harbour": int(h.id)})
 	return out
 
+## Whether works stand (or are planned) at world `x`, `z`: a ship's course
+## must keep off them (planned ones too, so it doesn't berth across a pier
+## still to come).
+func blocks(x: float, z: float) -> bool:
+	var c: Vector2i = map.cell_at(Vector3(x, 0, z))
+	var o := option_at(c)
+	return o >= 0 and Plan.is_work(o)
+
 ## The deck or crest's height over the sea (m) for a kind and tier.
 static func deck_height(kind: int, t: int) -> float:
 	match kind:

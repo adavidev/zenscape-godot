@@ -357,14 +357,14 @@ static func _rubble(g: Geo, at: Vector3, w: float, d: float, seed: int, t: int) 
 	g.box(at + Vector3(-w, -2.0, -d), at + Vector3(w, 0.2, d), RUBBLE[3].darkened(0.1))
 	g.box(at + Vector3(-w * 0.65, 0.2, -d), at + Vector3(w * 0.65, 1.0, d), RUBBLE[2].darkened(0.1))
 	# Boulders over it, bigger near the crest's faces.
-	var count := int(8 + 10 * d / 1.5)
+	var count := int(16 + 18 * d / 1.5)
 	for k in count:
 		var side := -1.0 if k % 2 == 0 else 1.0
 		var u := rng.randf()
 		var x := side * lerpf(0.1, w * 1.15, sqrt(u))
 		var y := lerpf(1.3, -1.6, u) + rng.randf_range(-0.2, 0.2)
 		var z := rng.randf_range(-d, d)
-		var s := rng.randf_range(0.35, 0.7)
+		var s := rng.randf_range(0.22, 0.5) * (1.3 if u > 0.6 else 1.0)
 		var b := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
 		g.obox(at + Vector3(x, y, z), Vector3(s, s * rng.randf_range(0.6, 0.9), s * rng.randf_range(0.7, 1.1)), b, RUBBLE[rng.randi() % RUBBLE.size()])
 	if t == 2:
@@ -568,7 +568,7 @@ static func _lugger(g: Geo, _h: float) -> void:
 	g.box(Vector3(-w * 0.8, -0.35, -l), Vector3(w * 0.8, 0.0, l * 0.8), TAR)
 	g.box(Vector3(-w, 0.0, -l * 0.9), Vector3(w, 0.55, l * 0.75), TAR)
 	g.obox(Vector3(0, 0.25, l * 0.82), Vector3(w * 0.55, 0.32, 0.5), Basis(Vector3.UP, PI * 0.25), TAR)
-	g.box(Vector3(-w + 0.08, 0.55, -l * 0.9), Vector3(w - 0.08, 0.62, l * 0.75), Color("c8b27a"))
+	g.box(Vector3(-w + 0.08, 0.55, -l * 0.9), Vector3(w - 0.08, 0.62, l * 0.75), PLANK.darkened(0.25))
 	g.box(Vector3(-w * 0.9, 0.35, -l * 0.85), Vector3(w * 0.9, 0.45, l * 0.7), PLANK)
 	g.box(Vector3(-w - 0.02, 0.45, -l * 0.9), Vector3(w + 0.02, 0.55, l * 0.75), Color("355e7a"))
 	g.column(Vector3(0, 0.5, l * 0.25), 5.2, 0.09, TIMBER, 0.06)
