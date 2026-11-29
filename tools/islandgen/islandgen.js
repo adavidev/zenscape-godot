@@ -543,12 +543,33 @@ export function generateIsland(opts = {}) {
     // cove out to CHANNEL_DEPTH water, its sides falling gently.
     const quay = bfsFrom((i) => terrain[i] === T.harbor);
     const cell = cellSize;
+    // Off the natural shore (not a quay's wall) the dredged bed slopes down
+    // from the waterline, so no bank stands as a sheer pale face.
+    const shore = bfsFrom((i) => height[i] > 0 && terrain[i] !== T.harbor);
     for (let i = 0; i < n; i++) {
       if (height[i] > 0) continue;
       const m = quay[i] * cell;
       if (m > 75) continue;
-      const want = -BERTH_DEPTH * (1 - smooth(30, 75, m));
+      let want = -BERTH_DEPTH * (1 - smooth(30, 75, m));
+      if (shore[i] < quay[i]) want = Math.max(want, -(0.6 + shore[i] * cell * 0.3));
       if (height[i] > want) height[i] = want;
+    }
+    // No rock left standing in the dredged water: islets of a few cells (the
+    // reefs and stacks) within 75 m of the quays go under.
+    {
+      const seen = new Uint8Array(n), stack = [];
+      for (let i0 = 0; i0 < n; i0++) {
+        if (seen[i0] || height[i0] <= 0 || quay[i0] * cell > 75) continue;
+        const comp = []; stack.push(i0); seen[i0] = 1;
+        while (stack.length && comp.length <= 60) {
+          const i = stack.pop(); comp.push(i);
+          const x = i % W, y = (i / W) | 0;
+          for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1])
+            if (j >= 0 && !seen[j] && height[j] > 0) { seen[j] = 1; stack.push(j); }
+        }
+        stack.length = 0;
+        if (comp.length <= 60) for (const i of comp) height[i] = -BERTH_DEPTH * (1 - smooth(30, 75, quay[i] * cell));
+      }
     }
     // The channel: from the cove's middle straight out along the cove's
     // bearing until the natural sea is deep enough.
