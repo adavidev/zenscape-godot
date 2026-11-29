@@ -11,6 +11,28 @@ if [[ ! -x "$GODOT_BIN" ]]; then
   exit 1
 fi
 
+# --archipelago[=SEED]: bake a fresh group of islands (random seed unless one is
+# given) into assets/islands/archipelago/ with tools/islandgen, and play on it.
+args=()
+for a in "$@"; do
+  if [[ "$a" == --archipelago || "$a" == --archipelago=* ]]; then
+    seed="${a#--archipelago}"; seed="${seed#=}"
+    [[ -z "$seed" ]] && seed=$(( RANDOM * 32768 + RANDOM ))
+    NODE_BIN="${NODE_BIN:-$(command -v node || ls /opt/homebrew/bin/node /usr/local/bin/node 2>/dev/null | head -1)}"
+    if [[ -z "$NODE_BIN" ]]; then
+      print -r -- "--archipelago needs Node.js (brew install node) to bake the islands."
+      if [[ -t 0 ]]; then read -r "launch_reply?Press Return to close this window."; fi
+      exit 1
+    fi
+    print -r -- "Baking an archipelago, seed $seed"
+    "$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" archipelago > /dev/null || exit 1
+    args+=("--island=archipelago")
+  else
+    args+=("$a")
+  fi
+done
+set -- "${args[@]}"
+
 print -r -- "Opening the island city. Launch log: $LAUNCH_LOG"
 "$GODOT_BIN" --path "$PROJECT_DIR" --rendering-method forward_plus --windowed --resolution 1440x900 res://studies/island_city.tscn -- --no-title "$@" 2>&1 | tee "$LAUNCH_LOG"
 launch_status=${pipestatus[1]}

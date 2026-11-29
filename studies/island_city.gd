@@ -20,7 +20,7 @@ extends Node3D
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
-## test_island, long_island, twin_peaks, caldera; or a path to an island.json), --plain-look (no EndlessLook: a
+## test_island, long_island, twin_peaks, caldera, or archipelago as the launcher bakes it with --archipelago[=SEED]; or a path to an island.json), --plain-look (no EndlessLook: a
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --town (a starter town placed on
 ## the island's plots, to look at and to measure), --hour=H (EndlessLook's).

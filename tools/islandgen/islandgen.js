@@ -10,8 +10,10 @@ export const TERRAIN = ['sea', 'beach', 'cliff', 'terrace', 'buildable', 'rock',
 export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear'];
 export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
+// Shapes only asked for by name (never picked from the seed, so old bakes keep theirs).
+export const NAMED_SHAPES = ['archipelago'];
 // Smaller land climbs more gently, or it is all cliff.
-const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55 };
+const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8 };
 
 const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
 const V = Object.fromEntries(VEGETATION.map((n, i) => [n, i]));
@@ -85,7 +87,7 @@ export function generateIsland(opts = {}) {
   //   twin     two peaks with a saddle between (Nisyros, Salina's twin cones)
   //   caldera  a ring of land round a flooded crater, a breach to the sea and a
   //            little volcanic islet in the middle (Santorini proper)
-  const shape = SHAPES.includes(opts.shape) ? opts.shape : SHAPES[(rand() * SHAPES.length) | 0];
+  const shape = SHAPES.includes(opts.shape) || NAMED_SHAPES.includes(opts.shape) ? opts.shape : SHAPES[(rand() * SHAPES.length) | 0];
   const cliffAngle = rand() * Math.PI * 2;
   const cdx = Math.cos(cliffAngle), cdy = Math.sin(cliffAngle);
   const coveAngle = cliffAngle + Math.PI + (rand() - 0.5) * 0.8;
@@ -106,6 +108,23 @@ export function generateIsland(opts = {}) {
     dog: bendKind === 2 ? sgn() * (0.35 + lr() * 0.2) : 0, dogAt: (lr() - 0.5) * 0.6,
     taper: (lr() - 0.5) * 0.5,
   };
+
+  // The archipelago (Aeolians, Cyclades): a main island near the middle and a
+  // scatter of smaller ones round it, channels between, from its own stream.
+  const isles = [];
+  if (shape === 'archipelago') {
+    const ar = mulberry32(seed ^ 0x2c1b3c6d);
+    isles.push({ x: (ar() - 0.5) * 0.12, y: (ar() - 0.5) * 0.12, r: 0.22 + ar() * 0.06 });
+    const want = 4 + ((ar() * 4) | 0);
+    for (let tries = 0; isles.length < want + 1 && tries < 400; tries++) {
+      const r = 0.06 + ar() * 0.1, a = ar() * Math.PI * 2, at = 0.2 + ar() * 0.24;
+      const c = { x: Math.cos(a) * at, y: Math.sin(a) * at, r };
+      if (Math.abs(c.x) + r > 0.47 || Math.abs(c.y) + r > 0.47) continue;
+      // Leave a channel (sea at least ~a tenth of the smaller radius) between isles.
+      if (isles.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < (o.r + r) * 1.12)) continue;
+      isles.push(c);
+    }
+  }
 
   // Per shape: d (0 centre .. 1 the coast, past 1 sea) and prof (0..1, the massif's
   // height share there); `cut` the sheer seaward cliff weight.
@@ -147,6 +166,17 @@ export function generateIsland(opts = {}) {
       let prof = rw > rim ? 1 - smooth(rim, 1.0, r) : smooth(calderaIn - 0.02, rim, rw);
       prof *= 1 - smooth(0.6, 0.25, off) * 0.98; // the breach
       return { d: r, prof, inner: rw < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, rw) : 0, off };
+    }
+    if (shape === 'archipelago') {
+      // Each isle a round massif; the nearest one (by its own radius) wins.
+      const k = R / islandR;
+      let d = Infinity, prof = 0;
+      for (const c of isles) {
+        const di = Math.hypot(dx - c.x, dy - c.y) / (c.r * k);
+        if (di < d) d = di;
+        prof = Math.max(prof, (1 - smooth(0.0, 1.0, di) * 0.75) * Math.sqrt(c.r / isles[0].r));
+      }
+      return { d, prof };
     }
     const d = Math.hypot(dx, dy) / R;
     return { d, prof: 1 - smooth(0.0, 1.0, d) * 0.6 };
