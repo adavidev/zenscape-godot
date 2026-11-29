@@ -86,7 +86,7 @@ static func mesh(id: String, style: String, cell: float = CELL) -> ArrayMesh:
 		"wall_arch_window": _wall(g,p,[{"x":0.0,"w":0.9,"y0":0.95,"ys":1.85,"rise":0.45,"depth":0.3,"back":p.glass,"sill":true}])
 		"wall_loggia": _wall(g,p,[{"x":0.0,"w":2.6,"y0":0.0,"ys":1.95,"rise":0.75,"depth":1.4,"back":null}])
 		"wall_balcony": _wall(g,p,[{"x":0.0,"w":1.0,"y0":0.05,"ys":2.2,"rise":0.0,"depth":0.25,"back":p.glass,"shutters":true,"balcony":true}])
-		"wall_niche": _wall(g,p,[{"x":0.0,"w":0.6,"y0":1.15,"ys":1.75,"rise":0.3,"depth":0.18,"back":null}])
+		"wall_niche": _wall(g,p,[{"x":0.0,"w":0.6,"y0":1.15,"ys":1.75,"rise":0.3,"depth":0.18,"back":null,"glow":false}])
 		"wall_boat_arch": _wall(g,p,[{"x":0.0,"w":2.8,"y0":0.0,"ys":1.5,"rise":1.0,"depth":0.3,"back":p.trim}])
 		"roof_terrace": _slab(g,p,true)
 		"roof_flat": _slab(g,p,false)
@@ -276,7 +276,11 @@ static func _wall(g: _Geo, p: Dictionary, holes: Array) -> void:
 		var depth: float = hole.depth
 		var inner: Color = wall.darkened(0.12) if back == null else back
 		g.reveal(outline,z,z-depth,wall.darkened(0.06),true)
+		# The pane (or the dark room behind): it glows when the room is lit
+		# (UV.x 1, shaders/folk_surface.gdshaderinc ZS_WINDOW_GLOW). Not doors.
+		g.glow = hole.get("glow",not hole.get("step",false) and back != p.trim)
 		g.poly_z(outline,z-depth,inner if back != null else wall.darkened(0.2),back == null)
+		g.glow = false
 		if hole.get("sill",false): g.box(Vector3(hx0-0.08,hole.y0-0.07,z-0.05),Vector3(hx1+0.08,hole.y0,z+0.07),wall,true)
 		if hole.get("shutters",false):
 			g.box(Vector3(hx0-hole.w*0.5-0.02,hole.y0,z),Vector3(hx0-0.02,hole.ys,z+0.05),p.trim,false)
@@ -930,11 +934,14 @@ static func _line_across(g: _Geo, _p: Dictionary) -> void:
 # --- geometry ------------------------------------------------------------------
 
 ## Flat-faceted triangles with their colour (linear, alpha 1 where the
-## building's tint applies), wound for Godot's front faces.
+## building's tint applies), wound for Godot's front faces. UV.x is 1 on a
+## window's pane (made while `glow` is set), which lights up at night.
 class _Geo:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var c := PackedColorArray()
+	var uv := PackedVector2Array()
+	var glow := false
 
 	func tri(a: Vector3, b: Vector3, d: Vector3, col: Color, tinted: bool, out: Vector3) -> void:
 		var normal := (b-a).cross(d-a)
@@ -948,10 +955,12 @@ class _Geo:
 		var lin := col.srgb_to_linear()
 		lin.a = 1.0 if tinted else 0.0
 		var nn := -normal.normalized()
+		var mark := Vector2(1.0 if glow else 0.0,0.0)
 		for q in [a,b,d]:
 			v.append(q)
 			n.append(nn)
 			c.append(lin)
+			uv.append(mark)
 
 	func quad(a: Vector3, b: Vector3, d: Vector3, e: Vector3, col: Color, tinted: bool, out: Vector3) -> void:
 		tri(a,b,d,col,tinted,out)
@@ -1009,6 +1018,7 @@ class _Geo:
 		arrays[Mesh.ARRAY_VERTEX] = v
 		arrays[Mesh.ARRAY_NORMAL] = n
 		arrays[Mesh.ARRAY_COLOR] = c
+		arrays[Mesh.ARRAY_TEX_UV] = uv
 		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 		return m
