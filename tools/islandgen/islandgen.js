@@ -342,7 +342,7 @@ export function generateIsland(opts = {}) {
     // The coast's kind along its length (0 a gentle shore of low ground and
     // beaches, 1 a cliff): broad stretches of each, the round island's
     // seaward side cliffier.
-    const cliffy = lastCliffy = smooth(0.08, 0.42, N.fbm(u * 2.6 + ox - 61, v * 2.6 + oy + 87, 3) + (shape === 'round' ? side * 0.25 : 0));
+    const cliffy = lastCliffy = smooth(-0.1, 0.12, N.fbm(u * 2.6 + ox - 61, v * 2.6 + oy + 87, 3) + (shape === 'round' ? side * 0.25 : 0));
     // Low plains: broad stretches where the relief lies down (more of them
     // away from the massif's heart).
     const plain = smooth(-0.05, 0.3, N.fbm(u * 1.8 + ox + 113, v * 1.8 + oy - 41, 3)) * (1 - 0.5 * f.prof);
@@ -371,14 +371,14 @@ export function generateIsland(opts = {}) {
     // a shore step (a metre off a beach, several under a cliff), and the sea
     // floor falling away, slowly off a gentle shore (turquoise shallows),
     // fast under a cliff; the two met over a band as narrow as the coast is steep.
-    const landY = h * (f.amp ?? 1) * peak * SHAPE_PEAK[shape] * LAND_SCALE + 0.9 + 7 * cliffy * cliffy;
+    const landY = h * (f.amp ?? 1) * peak * SHAPE_PEAK[shape] * LAND_SCALE + 0.9 + 16 * cliffy * cliffy * (0.4 + 0.6 * (f.amp ?? 1));
     const seaY = Math.max(-40, -1.2 - Math.max(0, d - 1) * (40 + 140 * cliffy));
-    const band = 0.03 - 0.024 * cliffy;
+    const band = 0.03 - 0.026 * cliffy;
     let y = landY + (seaY - landY) * smooth(1 - band, 1 + band, d);
     // Rocks off the cliffs: a few stacks and reefs in the shallows.
     if (d > 1.01 && d < 1.3) {
       const rk = N.ridged(u * 30 + ox + 7, v * 30 + oy - 3, 1);
-      if (rk > 0.93 && cliffy > 0.3) y = Math.max(y, (rk - 0.93) * 160 * cliffy * smooth(1.3, 1.1, d) - 1.5);
+      if (rk > 0.965 && cliffy > 0.5 && N.fbm(u * 6 + ox, v * 6 + oy, 2) > 0.1) y = Math.max(y, (rk - 0.965) * 300 * cliffy * smooth(1.2, 1.05, d) - 1.5);
     }
     return y;
   };
