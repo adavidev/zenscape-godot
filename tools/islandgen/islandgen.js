@@ -11,11 +11,16 @@ export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'st
 export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
 // Shapes only asked for by name (never picked from the seed, so old bakes keep theirs).
-export const NAMED_SHAPES = ['archipelago'];
+export const NAMED_SHAPES = ['archipelago', 'adriatic'];
 // The archipelago's layouts (opts.layout; by the seed when not given).
 export const ARCHIPELAGO_LAYOUTS = ['satellites', 'chain', 'arc', 'ring', 'scatter', 'twins'];
+// The Adriatic's (shape 'adriatic', the Dalmatian coast about 1900): long karst
+// islands lying parallel to the coast in rows (Brac, Hvar, Korcula, Vis),
+// a scatter of low bare limestone islets in strings (the Kornati), or two big
+// islands across a channel with islets in it (Brac and Hvar, the Hvar channel).
+export const ADRIATIC_LAYOUTS = ['dalmatian', 'kornati', 'channels'];
 // Smaller land climbs more gently, or it is all cliff.
-const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8 };
+const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8, adriatic: 0.62 };
 
 const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
 const V = Object.fromEntries(VEGETATION.map((n, i) => [n, i]));
@@ -124,10 +129,12 @@ export function generateIsland(opts = {}) {
   // radius), a channel of sea left between any two; the biggest first.
   const isles = [];
   let layout = null;
-  if (shape === 'archipelago') {
+  const isAdriatic = shape === 'adriatic';
+  if (shape === 'archipelago' || isAdriatic) {
     const ar = mulberry32(seed ^ 0x2c1b3c6d);
     const lay = mulberry32(seed ^ 0x7f4a7c15);
-    layout = ARCHIPELAGO_LAYOUTS.includes(opts.layout) ? opts.layout : ARCHIPELAGO_LAYOUTS[(lay() * ARCHIPELAGO_LAYOUTS.length) | 0];
+    const pool = isAdriatic ? ADRIATIC_LAYOUTS : ARCHIPELAGO_LAYOUTS;
+    layout = pool.includes(opts.layout) ? opts.layout : pool[(lay() * pool.length) | 0];
     // An isle's radius toward a direction (an isle may be long: `e` times r
     // along its own angle `ang`, r across).
     const radTo = (c, th) => {
@@ -136,7 +143,7 @@ export function generateIsland(opts = {}) {
     };
     // The land shows to about 0.6 of an isle's r (the shelf and beach past it),
     // so the new layouts pack by that; the satellites keep their old spacing.
-    const gapK = layout === 'satellites' ? 1.12 : (layout === 'chain' || layout === 'arc' ? 0.92 : 0.8);
+    const gapK = layout === 'satellites' ? 1.12 : (layout === 'chain' || layout === 'arc' || isAdriatic ? 0.92 : 0.8);
     const fits = (c) => {
       const ex = Math.max(radTo(c, 0), radTo(c, Math.PI)), ey = Math.max(radTo(c, Math.PI / 2), radTo(c, -Math.PI / 2));
       const edge = layout === 'satellites' ? 0.47 : 0.47 + 0.3 * Math.min(ex, ey);
@@ -206,6 +213,47 @@ export function generateIsland(opts = {}) {
         if (fits(c)) isles.push(c);
       }
     }
+    // The Adriatic: everything lies along the coast's line (NW-SE on the real
+    // one; here a0), long and narrow.
+    const along = (t, c) => [ux * t - uy * c, uy * t + ux * c];
+    if (layout === 'dalmatian') {
+      // Rows of long islands, the outer ones staggered, a few islets between.
+      const rows = 3 + ((lay() * 2) | 0);
+      for (let k = 0; k < rows; k++) {
+        const c = -0.32 + (k / (rows - 1)) * 0.64 + (lay() - 0.5) * 0.04;
+        const pieces = lay() < 0.55 ? 1 : 2;
+        for (let q = 0; q < pieces; q++) {
+          const len = (pieces === 1 ? 0.62 : 0.3) * (0.8 + lay() * 0.3);
+          const t = pieces === 1 ? (lay() - 0.5) * 0.2 : (q === 0 ? -0.22 : 0.22) + (lay() - 0.5) * 0.06;
+          const r = 0.055 + lay() * 0.025;
+          place(...along(t, c), r, Math.max(1.2, len / 2 / r), a0 + (lay() - 0.5) * 0.12);
+        }
+      }
+      for (let tries = 0, extra = 3 + ((lay() * 4) | 0); extra > 0 && tries < 200; tries++) {
+        const r = 0.03 + lay() * 0.025, [x, y] = along((lay() - 0.5) * 0.8, (lay() - 0.5) * 0.8);
+        if (fits({ x, y, r, e: 1.6, ang: a0 })) { isles.push({ x, y, r, e: 1.6, ang: a0 }); extra--; }
+      }
+    } else if (layout === 'kornati') {
+      // Strings of low islets, each lying along the string.
+      const strings = 4 + ((lay() * 3) | 0);
+      for (let k = 0; k < strings; k++) {
+        const c = -0.36 + (k / (strings - 1)) * 0.72, n = 3 + ((lay() * 4) | 0), off = (lay() - 0.5) * 0.2;
+        for (let q = 0; q < n; q++) {
+          const t = off + (q / Math.max(1, n - 1) - 0.5) * 0.7 + (lay() - 0.5) * 0.05;
+          const r = 0.035 + lay() * 0.03;
+          place(...along(t, c + (lay() - 0.5) * 0.05), r, 1.3 + lay() * 1.2, a0 + (lay() - 0.5) * 0.25);
+        }
+      }
+    } else if (layout === 'channels') {
+      // Two big long islands across a channel, islets in it and off the ends.
+      const gap = 0.17 + lay() * 0.04;
+      place(...along((lay() - 0.5) * 0.1, -gap), 0.1 + lay() * 0.02, 2.4 + lay() * 0.6, a0 + (lay() - 0.5) * 0.1);
+      place(...along((lay() - 0.5) * 0.1, gap), 0.09 + lay() * 0.02, 2.4 + lay() * 0.6, a0 + (lay() - 0.5) * 0.1);
+      for (let tries = 0, extra = 3 + ((lay() * 4) | 0); extra > 0 && tries < 300; tries++) {
+        const r = 0.03 + lay() * 0.03, [x, y] = along((lay() - 0.5) * 0.85, (lay() - 0.5) * 0.85);
+        if (fits({ x, y, r, e: 1.5, ang: a0 })) { isles.push({ x, y, r, e: 1.5, ang: a0 }); extra--; }
+      }
+    }
     isles.sort((p, q) => q.r * Math.sqrt(q.e ?? 1) - p.r * Math.sqrt(p.e ?? 1));
   }
 
@@ -250,7 +298,7 @@ export function generateIsland(opts = {}) {
       prof *= 1 - smooth(0.6, 0.25, off) * 0.98; // the breach
       return { d: r, prof, inner: rw < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, rw) : 0, off };
     }
-    if (shape === 'archipelago') {
+    if (shape === 'archipelago' || isAdriatic) {
       // Each isle a round massif; the nearest one (by its own radius) wins.
       const k = R / islandR;
       let d = Infinity, prof = 0;
@@ -398,7 +446,10 @@ export function generateIsland(opts = {}) {
     const dx = x / (W - 1) - 0.5, dy = y / (H - 1) - 0.5;
     const side = (dx * cdx + dy * cdy) / 0.5 + N.fbm(x * 0.02 + 7, y * 0.02 + 7, 2) * 0.25;
     const i = y * W + x;
-    if (side > 0.2) style[i] = S.greek_cycladic;
+    // The Dalmatian towns: grey limestone, terracotta roofs (Hvar, Korcula,
+    // Trogir), with patches of the Venetian towns' coloured fronts (Rovinj).
+    if (isAdriatic) style[i] = N.fbm(x * 0.03 + 91, y * 0.03 - 17, 2) > 0.18 ? S.italian_ligurian : S.hydra_stone;
+    else if (side > 0.2) style[i] = S.greek_cycladic;
     else if (side < -0.25) style[i] = S.italian_amalfi;
     else style[i] = flankSign(x, y) > 0 ? S.italian_ligurian : S.hydra_stone;
   }
@@ -447,7 +498,7 @@ export function generateIsland(opts = {}) {
   // Roads / mule paths: A* from the harbour to "village seeds" on buildable land.
   const road = new Uint8Array(n);
   const harborCells = []; for (let i = 0; i < n; i++) if (terrain[i] === T.harbor) harborCells.push(i);
-  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? Math.round(6 * G * 0.8), style, must: [S.greek_cycladic, S.italian_amalfi] });
+  const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? Math.round(6 * G * 0.8), style, must: isAdriatic ? [] : [S.greek_cycladic, S.italian_amalfi] });
   const root = harborCells.length ? harborCells[(harborCells.length / 2) | 0] : seeds[0];
   const nodes = [root, ...seeds];
   // Connect each seed to the nearest already-connected node (minimum spanning style).
@@ -500,7 +551,22 @@ export function generateIsland(opts = {}) {
     const field = N.fbm(x * 0.03 * vs + 77, y * 0.03 * vs + 31, 3);    // wheat
     const hNorm = height[i] / Math.max(1, maxH);
     let v = V.none;
-    if (t === T.terrace) {
+    if (isAdriatic) {
+      // Karst: olive groves and vineyards in the walled fields and on the
+      // terraces, Aleppo pine woods on the hills, maquis over the rest, wheat
+      // only in a few walled fields; the Kornati's islets near bare stone.
+      const bare = layout === 'kornati';
+      if (t === T.terrace) v = field > 0.1 ? V.vineyard : r < 0.8 ? V.olive : V.none;
+      else if (t === T.buildable) {
+        if (bare) v = r < 0.12 ? V.maquis : r < 0.14 ? V.olive : V.none;
+        else if (wood > 0.05 && hNorm > 0.2) v = r < 0.6 ? V.stone_pine : r < 0.8 ? V.maquis : V.none;
+        else if (grove > 0.02) v = r < 0.6 ? V.olive : r < 0.63 ? V.cypress : V.none;
+        else if (field > 0.15 && slope[i] < 12 && villageDist[i] > 8 * W / 256) v = r < 0.5 ? V.vineyard : V.wheat;
+        else v = r < 0.35 + 0.3 * Math.max(0, scrub) ? V.maquis : r < 0.4 ? V.olive : V.none;
+      } else if (t === T.rock) v = bare ? (r < 0.05 ? V.maquis : V.none) : wood > 0.05 && slope[i] < 38 ? (r < 0.45 ? V.stone_pine : r < 0.75 ? V.maquis : V.none) : r < 0.35 ? V.maquis : V.none;
+      else if (t === T.cliff) v = r < 0.05 ? V.maquis : V.none;
+      else if (t === T.beach) v = r < 0.06 && seaDist[i] > 2 ? V.stone_pine : V.none;
+    } else if (t === T.terrace) {
       if (style[i] === S.italian_ligurian || style[i] === S.italian_amalfi) v = terraceLevel[i] % 3 === 0 ? V.olive : (field > 0.05 ? V.vineyard : V.olive);
       else v = field > 0.12 ? V.wheat : grove > -0.1 ? V.olive : V.vineyard;
       if (v === V.olive && r > 0.75) v = V.none; // gaps in the rows
