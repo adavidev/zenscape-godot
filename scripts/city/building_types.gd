@@ -70,10 +70,12 @@ const KINDS := {
 		"wfc": "chapel", "color": Color(0.96, 0.96, 1.0),
 	},
 	# Builds airships (scripts/city/airships/airships.gd: a hull is 40 wood and
-	# 8 coin) and crews them; villagers ride them between islands.
+	# 8 coin) and crews them; villagers ride them between islands. A mast on
+	# a timber deck, so it takes hillsides (at 12 degrees, steep archipelago
+	# islands had nowhere to put one).
 	"airship_dock": {
 		"size": [3, 3], "cost": {"wood": 30, "stone": 12}, "residents": 0, "jobs": 2,
-		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 12.0,
+		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 26.0,
 		"wfc": "", "color": Color(0.62, 0.48, 0.34),
 	},
 }
