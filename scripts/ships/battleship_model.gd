@@ -386,42 +386,46 @@ func _union(img: Image, r: Rect2i) -> void:
 func _smoke() -> void:
 	var top_y := _deck_at(0.0) + 21.4
 	for f: float in [10.0, -4.0]:
-		var p := CPUParticles3D.new()
-		p.name = "Smoke"
-		p.amount = 70
-		p.lifetime = 14.0
-		p.local_coords = false
-		p.position = Vector3(0.0, top_y, -f)
-		p.direction = Vector3(0.0, 1.0, 0.0)
-		p.spread = 12.0
-		p.gravity = Vector3(1.2, 0.6, 0.4)
-		p.initial_velocity_min = 4.0
-		p.initial_velocity_max = 6.0
-		p.damping_min = 0.4
-		p.damping_max = 0.8
-		p.scale_amount_min = 3.0
-		p.scale_amount_max = 4.5
-		var curve := Curve.new()
-		curve.add_point(Vector2(0.0, 0.6))
-		curve.add_point(Vector2(1.0, 3.5))
-		p.scale_amount_curve = curve
-		var ramp := Gradient.new()
-		ramp.set_color(0, Color(0.12, 0.11, 0.1, 0.75))
-		ramp.set_color(1, Color(0.55, 0.55, 0.55, 0.0))
-		p.color_ramp = ramp
-		var q := QuadMesh.new()
-		q.size = Vector2(2.0, 2.0)
-		var m := StandardMaterial3D.new()
-		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.vertex_color_use_as_albedo = true
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_texture = _puff_texture()
-		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		q.material = m
-		p.mesh = q
-		add_child(p)
-		smoke.append(p)
+		_smoke_at(Vector3(0.0, top_y, -f), 1.0)
+
+## A funnel's smoke emitter at `at` (body frame), `size` its puffs' scale.
+func _smoke_at(at: Vector3, size: float) -> void:
+	var p := CPUParticles3D.new()
+	p.name = "Smoke"
+	p.amount = int(70 * clampf(size, 0.4, 1.0))
+	p.lifetime = 14.0 * clampf(size, 0.5, 1.0)
+	p.local_coords = false
+	p.position = at
+	p.direction = Vector3(0.0, 1.0, 0.0)
+	p.spread = 12.0
+	p.gravity = Vector3(1.2, 0.6, 0.4)
+	p.initial_velocity_min = 4.0
+	p.initial_velocity_max = 6.0
+	p.damping_min = 0.4
+	p.damping_max = 0.8
+	p.scale_amount_min = 3.0 * size
+	p.scale_amount_max = 4.5 * size
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 0.6))
+	curve.add_point(Vector2(1.0, 3.5))
+	p.scale_amount_curve = curve
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.12, 0.11, 0.1, 0.75))
+	ramp.set_color(1, Color(0.55, 0.55, 0.55, 0.0))
+	p.color_ramp = ramp
+	var q := QuadMesh.new()
+	q.size = Vector2(2.0, 2.0)
+	var m := StandardMaterial3D.new()
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture = _puff_texture()
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	q.material = m
+	p.mesh = q
+	add_child(p)
+	smoke.append(p)
 
 var _puff: ImageTexture
 func _puff_texture() -> ImageTexture:

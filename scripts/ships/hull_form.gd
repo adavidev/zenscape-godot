@@ -32,9 +32,18 @@ var ram_depth := 4.0
 var counter := 4.0
 var tumblehome := 0.07
 var keel_rise := 0.5
+## A clipper or raked stem: how far the stem leans forward at the deck (m).
+var bow_rake := 0.0
+
+## A hull from a table of the vars above (ship_types.gd's `hull`).
+static func make(params: Dictionary) -> RefCounted:
+	var h = load("res://scripts/ships/hull_form.gd").new()
+	for k: String in params: h.set(k, params[k])
+	return h
 
 func half_length_fwd(y: float) -> float:
-	return length * 0.5 + ram * exp(-pow((y + ram_depth) / 2.0, 2.0)) * (1.0 if y < 0.5 else 0.0)
+	var rake := bow_rake * pow(clampf(y / maxf(freeboard + sheer_fwd, 0.1), 0.0, 1.0), 1.5)
+	return length * 0.5 + ram * exp(-pow((y + ram_depth) / 2.0, 2.0)) * (1.0 if y < 0.5 else 0.0) + rake
 
 func half_length_aft(y: float) -> float:
 	return length * 0.5 + counter * clampf((y + 1.0) / 3.0, 0.0, 1.0)
@@ -88,7 +97,7 @@ func columns(dx := 2.75, df := 6.0, dy := 0.25) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var nx := int(ceil(beam / dx))
 	var f0 := -length * 0.5 - counter
-	var f1 := length * 0.5 + ram
+	var f1 := length * 0.5 + ram + bow_rake
 	var nf := int(ceil((f1 - f0) / df))
 	for j in nf:
 		var f := f0 + (j + 0.5) * (f1 - f0) / nf

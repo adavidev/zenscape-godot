@@ -9,8 +9,10 @@ extends RefCounted
 ##              spread across the beam and along the length give the righting
 ##              moment in roll and pitch on their own, so stability, list and
 ##              trim come out of the shape and the centre of gravity.
-##   waves      the sea is sampled at a coarse grid over the hull (WATER_NX by
-##              WATER_NF) and spread to the columns, so the swell lifts the bow
+##   waves      the sea is read at three points (bow, stern, the beam), each
+##              kept with its rate of rise so it runs on between reads, and
+##              fitted to a plane the columns are cut by (the swell is far
+##              longer than a hull's beam), so the swell lifts the bow
 ##              before the stern and rolls her as it passes.
 ##   drag       on each wet column, in the hull's frame: quadratic plus linear
 ##              in heave (bilge keels and radiation damping), quadratic in sway
@@ -30,8 +32,6 @@ extends RefCounted
 
 const RHO := 1025.0
 const G := 9.81
-const WATER_NX := 3
-const WATER_NF := 9
 
 var mass := 1.0
 ## Principal moments of inertia in the body frame (pitch about x, yaw about y,
@@ -72,20 +72,22 @@ var grounded := 0.0            # share of columns on the bed last step
 
 ## Last step's numbers, for the HUD and tests.
 var wet_volume := 0.0
-var _wsample := PackedVector3Array()   # body-frame sample points
-var _wh := PackedFloat32Array()        # their water heights
-var _col_w := PackedInt32Array()       # per column: 4 sample indices
-var _col_t := PackedVector2Array()     # per column: bilinear weights
-var _water_n := 0
-var water_every := 1
-## With water_budget > 0, only that many of the sea samples are read again
-## each step, in turn (the sea's height_at is costly in GDScript: ~0.3 ms a
-## call), so the hull's whole grid is fresh every few steps.
-var water_budget := 0
-var _water_k := 0
+## The sea's samples: body-frame points, and per sample its height, rate of
+## rise (m/s), world x/z and the clock when last read. `auto_sample` reads all
+## of them every step (tests); a navy turns it off and reads a few of the
+## whole fleet's each frame (`refresh`), since the sea's height_at costs
+## ~0.3 ms a call in GDScript.
+var _sp := PackedVector3Array()
+var _sv := PackedFloat32Array()
+var _sr := PackedFloat32Array()
+var _sxz := PackedVector2Array()
+var _st := PackedFloat32Array()
+var auto_sample := true
+var clock := 0.0
 var _ground_near := true
 var _ground_n := 0
-var _reach := 60.0              # half the hull's length, for the bed probe
+var _reach := 60.0
+var _probe_depth := 25.0              # half the hull's length, for the bed probe
 var _ext_f := Vector3.ZERO
 var _ext_t := Vector3.ZERO
 
@@ -93,7 +95,10 @@ var _ext_t := Vector3.ZERO
 ## waterline, the centre of gravity `kg` m over the waterline (negative under),
 ## and radii of gyration as shares of beam (roll) and length (pitch, yaw).
 func from_hull(hull: RefCounted, kg := 0.4, roll_k := 0.38, pitch_k := 0.26) -> void:
-	var cols: Array[Dictionary] = hull.columns()
+	# Few columns: each costs a little GDScript every step, and a fleet steps
+	# dozens of hulls. Big hulls get more across and along than boats.
+	var big: bool = hull.length > 45.0
+	var cols: Array[Dictionary] = hull.columns(hull.beam / (6.0 if big else 4.0), (hull.length + hull.ram + hull.counter + hull.bow_rake) / (16.0 if big else 10.0), maxf(hull.draught / 32.0, 0.04))
 	col_base.clear(); col_len.clear(); col_area.clear(); col_side.clear(); flood.clear()
 	var across := {}
 	for c: Dictionary in cols:
@@ -117,27 +122,68 @@ func from_hull(hull: RefCounted, kg := 0.4, roll_k := 0.38, pitch_k := 0.26) -> 
 	var bk: float = hull.beam * roll_k
 	var lk: float = hull.length * pitch_k
 	inertia = Vector3(mass * lk * lk * 1.4, mass * lk * lk, mass * bk * bk * 1.2)
+	# Resistance ahead by wetted surface (a 0.0046 coefficient: the
+	# battleship's 8000 N/(m/s)^2), and a slow creep to rest by mass.
+	surge_quad = 0.5 * RHO * 0.0046 * hull.length * (hull.beam + 2.0 * hull.draught) * 0.75
+	surge_lin = mass * 0.0015
+	_probe_depth = hull.draught * 3.0 + 5.0
 	_reach = hull.length * 0.5
-	_water_grid(hull.beam, hull.length + hull.ram + hull.counter, (hull.counter - hull.ram) * 0.5)
+	_water_points(hull.length + hull.ram + hull.counter, (hull.counter - hull.ram) * 0.5, hull.beam)
 	_ground_near = true
 
-func _water_grid(width: float, along: float, mid_z: float) -> void:
-	_wsample.clear()
-	for j in WATER_NF:
-		for i in WATER_NX:
-			var x := (float(i) / (WATER_NX - 1) - 0.5) * width
-			var z := mid_z + (float(j) / (WATER_NF - 1) - 0.5) * along
-			_wsample.append(Vector3(x, 0.0, z))
-	_wh.resize(_wsample.size())
-	_col_w.clear()
-	_col_t.clear()
+func _water_points(along: float, mid_z: float, width: float) -> void:
+	# Bow, stern, amidships and out on the beam: a curve along her (the swell
+	# can be shorter than a big hull) and a slope across.
+	_sp = PackedVector3Array([Vector3(0.0, 0.0, mid_z - along * 0.42), Vector3(0.0, 0.0, mid_z + along * 0.42), Vector3(0.0, 0.0, mid_z), Vector3(width * 0.45, 0.0, mid_z)])
+	_sv.resize(4); _sr.resize(4); _sxz.resize(4); _st.resize(4)
+	_sv.fill(0.0); _sr.fill(0.0)
+	_st.fill(-1.0)
+	_cw.clear()
+	var z0 := _sp[0].z
+	var z1 := _sp[1].z
+	var zm := _sp[2].z
 	for b: Vector3 in col_base:
-		var u := clampf((b.x / width + 0.5) * (WATER_NX - 1), 0.0, WATER_NX - 1.001)
-		var v := clampf(((b.z - mid_z) / along + 0.5) * (WATER_NF - 1), 0.0, WATER_NF - 1.001)
-		var i := int(u)
-		var j := int(v)
-		_col_w.append_array([j * WATER_NX + i, j * WATER_NX + i + 1, (j + 1) * WATER_NX + i, (j + 1) * WATER_NX + i + 1])
-		_col_t.append(Vector2(u - i, v - j))
+		var z := b.z
+		_cw.append(Vector4((z - zm) * (z - z1) / ((z0 - zm) * (z0 - z1)), (z - z0) * (z - zm) / ((z1 - z0) * (z1 - zm)),
+			(z - z0) * (z - z1) / ((zm - z0) * (zm - z1)), b.x / _sp[3].x))
+
+func sample_count() -> int:
+	return _sp.size()
+
+## Reads the sea again at sample k (its height and how fast it is rising).
+func refresh(k: int, water: Callable) -> void:
+	var wp := transform() * _sp[k]
+	var h := float(water.call(wp.x, wp.z))
+	if _st[k] >= 0.0 and clock - _st[k] > 1e-3:
+		_sr[k] = clampf((h - _sv[k]) / (clock - _st[k]), -3.0, 3.0)
+	_sv[k] = h
+	_sxz[k] = Vector2(wp.x, wp.z)
+	_st[k] = clock
+
+## How long ago sample k was read (s); INF if never.
+func sample_age(k: int) -> float:
+	return INF if _st[k] < 0.0 else clock - _st[k]
+
+## The sea's height at body-frame (x, z) as her samples have it now.
+func surface_body(x: float, z: float) -> float:
+	var z0 := _sp[0].z
+	var z1 := _sp[1].z
+	var zm := _sp[2].z
+	var l0 := (z - zm) * (z - z1) / ((z0 - zm) * (z0 - z1))
+	var l1 := (z - z0) * (z - zm) / ((z1 - z0) * (z1 - zm))
+	var lm := (z - z0) * (z - z1) / ((zm - z0) * (zm - z1))
+	return _h[0] * l0 + _h[1] * l1 + _h[2] * lm + (_h[3] - _h[2]) / _sp[3].x * x
+
+## The sea's height under world (x, z) as her samples have it (no sea read).
+func surface_at(x: float, z: float) -> float:
+	var p := transform().affine_inverse() * Vector3(x, 0.0, z)
+	return surface_body(p.x, p.z)
+
+var _h := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+## Per column, its weights on the four samples (bow, stern, mid; beam slope).
+var _cw := PackedVector4Array()
+func _fit_plane() -> void:
+	for k in 4: _h[k] = _sv[k] + _sr[k] * clampf(clock - _st[k], 0.0, 2.0)
 
 func basis() -> Basis:
 	return Basis(rot)
@@ -207,17 +253,10 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var b := basis()
 	var bt := b.transposed()
 	var o := pos - b * com
-	if water_budget > 0 and _water_n > 0:
-		for n in mini(water_budget, _wsample.size()):
-			var k := _water_k % _wsample.size()
-			_water_k += 1
-			var wp := o + b * _wsample[k]
-			_wh[k] = float(water.call(wp.x, wp.z))
-	elif _water_n % maxi(water_every, 1) == 0 or _wh.is_empty():
-		for k in _wsample.size():
-			var wp := o + b * _wsample[k]
-			_wh[k] = float(water.call(wp.x, wp.z))
-	_water_n += 1
+	clock += dt
+	for k in 4:
+		if auto_sample or _st[k] < 0.0: refresh(k, water)
+	_fit_plane()
 	var force := Vector3(0.0, -mass * G, 0.0) + _ext_f
 	var torque := _ext_t
 	_ext_f = Vector3.ZERO
@@ -231,9 +270,7 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 		var bot := o + b * col_base[c]
 		var ln := col_len[c]
 		var top := bot + up * ln
-		var t := _col_t[c]
-		var k := c * 4
-		var h := lerpf(lerpf(_wh[_col_w[k]], _wh[_col_w[k + 1]], t.x), lerpf(_wh[_col_w[k + 2]], _wh[_col_w[k + 3]], t.x), t.y)
+		var h := _h[0] * _cw[c].x + _h[1] * _cw[c].y + _h[2] * _cw[c].z + (_h[3] - _h[2]) * _cw[c].w
 		var frac := 0.0
 		var cen := bot
 		if top.y >= bot.y:
@@ -283,7 +320,7 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 			for zf: float in [-0.5, -0.25, 0.0, 0.25, 0.5]:
 				var p := o + b * Vector3(0.0, 0.0, zf * 2.0 * _reach)
 				deep = minf(deep, p.y - float(ground.call(p.x, p.z)))
-			_ground_near = deep < 25.0
+			_ground_near = deep < _probe_depth
 	torque -= yaw_lin * up * ang.dot(up)
 	# Semi-implicit Euler; heave carries the water that moves with her.
 	var acc := force / mass
