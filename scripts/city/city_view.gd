@@ -45,6 +45,16 @@ const FOOTING := Color(0.5, 0.46, 0.4)
 ## (yards, fences, lines, vines) that waits till it is finished.
 const ROOF_PIECES := ["roof_", "parapet", "bell_gable", "line_across"]
 const DRESSING := ["yard_", "edge_", "line_across", "wall_vine", "court", "garden"]
+## Wall pieces with a window or an open room behind (their panes glow when
+## lit, shaders/folk_surface.gdshaderinc ZS_WINDOW_GLOW).
+const WINDOWED := ["wall_window", "wall_window_pair", "wall_arch_window", "wall_balcony", "wall_loggia"]
+## Lit rooms (building_lights.gd): building id -> Vector2(share, level), and
+## each building's windows as [moduleId key, instance, custom data, hash].
+var lights: Dictionary = {}
+var _windows: Dictionary = {}
+## The glow's share showing (the night's dark), on the kit's materials.
+var _glow := -1.0
+var _glow_pieces := -1
 
 func setup(city: RefCounted) -> void:
 	sim = city
@@ -101,6 +111,7 @@ func rebuild() -> void:
 	var footings: Array = []
 	var poles: Array = []
 	var planks: Array = []
+	_windows.clear()
 	for b: Dictionary in sim.buildings.values():
 		var stage := int(b.get("stage", Types.FINISHED))
 		var first := not bool(b.get("done", true))
@@ -145,6 +156,43 @@ func rebuild() -> void:
 			mmi.multimesh.set_instance_transform(n, list[n][0])
 			mmi.multimesh.set_instance_custom_data(n, list[n][1])
 			mmi.multimesh.set_instance_color(n, Color.WHITE)
+			if list[n].size() > 2:
+				var bid: int = list[n][2]
+				if not _windows.has(bid): _windows[bid] = []
+				(_windows[bid] as Array).append([id, n, list[n][1], list[n][3]])
+	for bid: int in _windows: _light(bid)
+
+## Lights `ids`' windows as `lights` has them (building_lights.gd).
+func apply_lights(ids: Array) -> void:
+	if _dirty: return  # the rebuild lights them all
+	for bid: int in ids: _light(bid)
+
+func _light(bid: int) -> void:
+	var w: Array = _windows.get(bid, [])
+	if w.is_empty(): return
+	var l: Vector2 = lights.get(bid, Vector2.ZERO)
+	for slot: Array in w:
+		var mmi: MultiMeshInstance3D = _modules.get(slot[0])
+		if mmi == null or int(slot[1]) >= mmi.multimesh.instance_count: continue
+		var c: Color = slot[2]
+		if l.y > 0.0 and float(slot[3]) < l.x:
+			# alpha * 8 = (style + 1) + 0.2 * level (folk_surface ZS_WINDOW_GLOW).
+			c.a = minf(c.a + 0.025 * l.y, 1.0)
+		mmi.multimesh.set_instance_custom_data(int(slot[1]), c)
+
+## How much of the windows' glow shows (0 by day, 1 in the dark).
+func set_glow(k: float) -> void:
+	# New pieces (a fresh rebuild) may bring a material not yet told.
+	if absf(k - _glow) < 0.005 and _modules.size() == _glow_pieces: return
+	_glow = k
+	_glow_pieces = _modules.size()
+	var mats: Array = []
+	for mmi: MultiMeshInstance3D in _modules.values():
+		var mesh := mmi.multimesh.mesh
+		if mesh == null or mesh.get_surface_count() == 0: continue
+		var m := mesh.surface_get_material(0)
+		if m is ShaderMaterial and not m in mats: mats.append(m)
+	for m: ShaderMaterial in mats: m.set_shader_parameter("window_glow", k)
 
 ## A greybox block over a building's rect: on its highest cell, as tall as
 ## its floors (houses two, halls one and a half), a hair inside the rect.
@@ -200,7 +248,12 @@ func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary, stage := 
 		var sy := float(m.get("scaleY", 1.0))
 		if sy != 1.0: basis = basis * Basis.from_scale(Vector3(1.0, sy, 1.0))
 		if not out.has(id): out[id] = []
-		(out[id] as Array).append([Transform3D(basis, p), data])
+		var wpiece := mid.get_slice("/", 1)
+		if wpiece in WINDOWED:
+			var hsh := float(hash([int(b.id), c.x, c.y, int(m.get("level", 0)), int(m.get("rotation", 0))]) & 0xffff) / 65535.0
+			(out[id] as Array).append([Transform3D(basis, p), data, int(b.id), hsh])
+		else:
+			(out[id] as Array).append([Transform3D(basis, p), data])
 		top = maxf(top, p.y + storey)
 	return top if top > -INF else origin_h + map.sea_y + storey
 

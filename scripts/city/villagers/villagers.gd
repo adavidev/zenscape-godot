@@ -33,6 +33,7 @@ const WalkGraph = preload("res://scripts/city/villagers/walk_graph.gd")
 const Fields = preload("res://scripts/city/villagers/fields.gd")
 const Types = preload("res://scripts/city/building_types.gd")
 const CitySim = preload("res://scripts/city/city_sim.gd")
+const Hours = preload("res://scripts/city/building_hours.gd")
 
 signal born(i: int)
 signal died(i: int, why: String)
@@ -552,7 +553,7 @@ func _begin(i: int) -> void:
 				var gain := Defs.SLEEP_GAIN * (Defs.ROUGH_SHARE if a == Defs.SLEEP_ROUGH else 1.0)
 				act_t[i] = maxf((1.0 - energy[i]) / gain, 0.02)
 		Defs.WORK:
-			act_t[i] = minf(act_t[i], Defs.WORK_END - Defs.hour(day))
+			act_t[i] = minf(act_t[i], _shift(i).y - Defs.hour(day))
 			if act_t[i] <= 0.0 or job[i] == 0:
 				_fail(i)
 				return
@@ -758,7 +759,7 @@ func _urgent(i: int, day: float, night: bool) -> bool:
 	if home[i] == 0 and _room_max > 0: return true
 	if adult and _lamps_free > 0 and Defs.is_dusk(day) and lamplighter(i): return true
 	if g == Defs.G_WORK: return false
-	return adult and job[i] != 0 and Defs.is_workday(day)
+	return adult and job[i] != 0 and _on_shift(i, day)
 
 ## Picks the best goal it can plan for; keeps a running plan for the same goal.
 func _think_one(i: int, day: float) -> void:
@@ -899,7 +900,7 @@ func _score_of(i: int, g: int, day: float) -> float:
 			return 62.0 + (0.25 - energy[i]) * 40.0 if energy[i] < 0.25 else 0.0
 		Defs.G_HOME: return 52.0 if home[i] == 0 else 0.0
 		Defs.G_LAMP: return 50.0 if adult and lamplighter(i) and Defs.is_dusk(day) and _lamps_free > 0 else 0.0
-		Defs.G_WORK: return 40.0 if adult and job[i] != 0 and Defs.is_workday(day) else 0.0
+		Defs.G_WORK: return 40.0 if adult and job[i] != 0 and _on_shift(i, day) else 0.0
 		Defs.G_CHILD:
 			if adult and _food_rich and partner[i] >= 0 and child_cd[i] <= 0.0 and kids[i] < Defs.MAX_CHILDREN and h >= Defs.WORK_END and not night:
 				return 34.0
@@ -912,6 +913,17 @@ func _score_of(i: int, g: int, day: float) -> float:
 			return 12.0 if h >= Defs.WORK_END else 0.0
 		Defs.G_IDLE: return 1.0
 	return 0.0
+
+## The hours `i` works (building_hours.gd: the fishery early, the market late).
+func _shift(i: int) -> Vector2:
+	var b: Dictionary = sim.buildings.get(job[i], {})
+	if b.is_empty(): return Vector2(Defs.WORK_START, Defs.WORK_END)
+	return Hours.shift(String(sim.job_kind(b)))
+
+func _on_shift(i: int, day: float) -> bool:
+	var s := _shift(i)
+	var h := Defs.hour(day)
+	return h >= s.x and h < s.y
 
 ## --- Places ----------------------------------------------------------------
 

@@ -36,7 +36,8 @@ extends Node3D
 ## field, a dock and an airship in turn, every SECONDS, 8 by default), --shots=DIR
 ## (with --tour: each stop is saved as DIR/tour-NN-what.png, to prove a build),
 ## --no-villagers (the sim's counted people instead of walking villagers,
-## scripts/city/villagers/).
+## scripts/city/villagers/), --no-lights (no lit windows, building_lights.gd),
+## --sky=town (the sky keeps the town's clock: a whole day and night a town day).
 
 const IslandMap = preload("res://scripts/city/island_map.gd")
 const CitySim = preload("res://scripts/city/city_sim.gd")
@@ -64,6 +65,8 @@ const Seaplanes = preload("res://scripts/city/seaplanes/seaplanes.gd")
 const SeaplaneView = preload("res://scripts/city/seaplanes/seaplane_view.gd")
 const Transit = preload("res://scripts/city/transit.gd")
 const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
+const BuildingLights = preload("res://scripts/city/building_lights.gd")
+const Hours = preload("res://scripts/city/building_hours.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -82,6 +85,10 @@ var street_view: Node3D
 ## The street being drawn: its clicked points (world).
 var drawing := PackedVector3Array()
 var view: Node3D
+## Lit rooms (scripts/city/building_lights.gd), null with --no-lights.
+var lights: RefCounted
+## --sky=town: the sky keeps the town's clock (a sky day a town day).
+var _sky_town := false
 var cam: Camera3D
 var look: Node3D
 var land: Node3D
@@ -209,6 +216,10 @@ func _ready() -> void:
 	if "--no-harbour-view" in args: hv.visible = false   # debug: hide the harbour pieces, keep the land
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
+	if not "--no-lights" in args:
+		lights = BuildingLights.new(sim)
+		view.lights = lights.lights
+	_sky_town = "--sky=town" in args and look != null and look.get("cycle") != null
 	_build_camera()
 	fly = FlyMode.new()
 	fly.name = "Fly"
@@ -886,6 +897,7 @@ func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
+	_light_step()
 	_tour_step(delta)
 	_cam_at_step()
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
@@ -1412,15 +1424,43 @@ func _pace(delta: float) -> void:
 		print("island city: frames %d fps, worst %.0f ms, %d hitches over %d ms in the last minute" % [Engine.get_frames_per_second(), _frame_worst, _hitches.size(), int(HITCH_MS)])
 		_frame_worst = 0.0
 
+## The town's lit rooms: which (the town's clock and who is in, building_
+## lights.gd), and how much shows (the sky's dark, as the balloons' lanterns
+## take it; with no sky, the town's own lamp hours).
+func _light_step() -> void:
+	if _sky_town:
+		var h := fposmod(float(sim.day), 1.0)
+		look.cycle.running = false
+		look.cycle.set_phase(h)
+		look.celestial.set_phase(h)
+	if lights == null: return
+	if lights.update(): view.apply_lights(lights.changed)
+	var dark := 0.0
+	if look != null and look.get("celestial") != null:
+		dark = smoothstep(0.62, 0.04, float(look.celestial.daylight))
+	else:
+		dark = 1.0 if Hours.lamp_hours(float(sim.day)) else 0.0
+	view.set_glow(dark)
+
+## The town's hour as a clock face (the day starts at midnight).
+func _clock_text() -> String:
+	var m := int(fposmod(float(sim.day), 1.0) * 24.0 * 60.0)
+	return "%02d:%02d" % [m / 60, m % 60]
+
 func _update_hud() -> void:
 	var g: Dictionary = sim.goods
-	_hud.text = "Day %d   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\nFood %d   Wood %d   Stone %d   Olives %d   Oil %d   Coin %d" % [
-		int(sim.day) + 1, "paused" if speed_i == 0 else "x%d" % int(SPEEDS[speed_i]),
+	_hud.text = "Day %d  %s   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\nFood %d   Wood %d   Stone %d   Olives %d   Oil %d   Coin %d" % [
+		int(sim.day) + 1, _clock_text(), "paused" if speed_i == 0 else "x%d" % int(SPEEDS[speed_i]),
 		sim.people, sim.housing(), sim.jobs(), roundi(sim.happiness * 100.0),
 		int(g.food), int(g.wood), int(g.stone), int(g.olives), int(g.oil), int(g.coin)]
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
+	if lights != null:
+		var shut: Array = []
+		for k: String in ["market", "chapel", "fishery"]:
+			if sim.count(k) > 0: shut.append("%s %s" % [k.capitalize(), "open" if Hours.is_open(k, float(sim.day)) else "shut"])
+		_hud.text += "\nLit rooms %d   %s" % [lights.lit_count(), "   ".join(shut)]
 	if villagers != null and villagers.council != null:
 		var c: RefCounted = villagers.council
 		var going: Array = []

@@ -11,4 +11,6 @@ render_mode diffuse_lambert, specular_schlick_ggx;
 #define ZS_INSTANCE_TINT
 // Troweled plaster: mottle and bump on the walls (stucco_* uniforms).
 #define ZS_STUCCO
+// Lit windows at night (scripts/city/building_lights.gd).
+#define ZS_WINDOW_GLOW
 #include "res://shaders/folk_surface.gdshaderinc"
