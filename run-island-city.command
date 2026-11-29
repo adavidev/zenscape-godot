@@ -25,7 +25,9 @@ for a in "$@"; do
       exit 1
     fi
     print -r -- "Baking an archipelago, seed $seed"
-    "$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" archipelago > /dev/null || exit 1
+    bake_out=$("$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" archipelago) || exit 1
+    layout=$(print -r -- "$bake_out" | /usr/bin/sed -n 's/.*"layout": *"\([a-z]*\)".*/\1/p' | head -1)
+    print -r -- "Archipelago seed $seed, layout ${layout:-unknown}"
     args+=("--island=archipelago")
   else
     args+=("$a")
