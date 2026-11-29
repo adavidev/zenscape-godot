@@ -58,6 +58,8 @@ const START_AGE_MAX := 40.0
 const CHILD_COOLDOWN := 4.0     ## days between a couple's children
 const MAX_CHILDREN := 3
 const HOMELESS_LEAVE := 2.5     ## days homeless before they leave the island
+## Cells from home to work past which a new hire moves nearer, if a house can take them.
+const NEAR_WORK := 40.0
 ## Days of food in store for each villager before children or settlers come.
 const FOOD_DAYS_SPARE := 4.0
 ## A settler arrives this often (days) while there are spare homes and food.
@@ -125,6 +127,7 @@ const CHILD := 1 << 16
 ## island is reached by riding an airship there (ride_home, ride_work).
 const AT_DOCK := 1 << 17
 const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK
+const HAS_MEAL := 1 << 18       ## a packed lunch, taken from home on the way to work
 
 ## --- Actions ---------------------------------------------------------------
 ## Each: name, pre (bits that must hold), add, del, cost. Their index is the
@@ -135,7 +138,7 @@ enum {
 	EAT_HOME, EAT_WORK, SLEEP, SLEEP_ROUGH, RECOVER,
 	WORK, TAKE_FUEL, TAKE_FUEL_HOME, LIGHT_LAMP, CHAT,
 	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD,
-	GO_DOCK, RIDE_HOME, RIDE_WORK,
+	GO_DOCK, RIDE_HOME, RIDE_WORK, EAT_PACKED,
 }
 
 ## The walking actions (GO_*): they move along the roads to a target node.
@@ -167,11 +170,12 @@ const ACTIONS := [
 	["go_dock", 0, AT_DOCK, LOCATION, 2],
 	["ride_home", AT_DOCK, HAS_HOME, 0, 5],
 	["ride_work", AT_DOCK, HAS_JOB, 0, 5],
+	["eat_packed", HAS_MEAL, FED, HAS_MEAL, 0],
 ]
 
 ## Seconds-free durations (days) of the actions that take time in place.
 const DURATION := {
-	EAT_HOME: 0.025, EAT_WORK: 0.025, RECOVER: 0.12, WORK: 0.12,
+	EAT_HOME: 0.025, EAT_WORK: 0.025, EAT_PACKED: 0.02, RECOVER: 0.12, WORK: 0.5,
 	TAKE_FUEL: 0.01, TAKE_FUEL_HOME: 0.01, LIGHT_LAMP: 0.006, CHAT: 0.05,
 	COURT: 0.01, FIND_HOME: 0.0, MOVE_HOUSE: 0.0, HAVE_CHILD: 0.02,
 	RIDE_HOME: 0.0, RIDE_WORK: 0.0,

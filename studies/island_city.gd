@@ -229,10 +229,12 @@ func _build_camera() -> void:
 	cam.bounds = r
 	cam.ground = func(x: float, z: float) -> float: return maxf(map.ground_y(x, z), map.sea_y)
 	var start := Vector3.ZERO
-	if not map.plots.is_empty():
+	if town_centre.x >= 0:
+		start = map.world_at(town_centre)
+	elif not map.plots.is_empty():
 		var p: Dictionary = map.plots[0]
 		start = map.world_at(Vector2i(int(p.rect.x), int(p.rect.y)))
-	cam.look_at_point(start, 140.0)
+	cam.look_at_point(start, 260.0)
 	cam.current = true
 
 func _build_hud() -> void:
@@ -259,20 +261,120 @@ func _build_hud() -> void:
 	_numbers.visible = false
 	layer.add_child(_numbers)
 
-## A few buildings on the island's own plots, so there is a town to look at.
+## A small, compact starter town: the first farm as near the harbour (else
+## the bake's first village, else its first plot) as one fits, then homes and
+## the rest of the trades round that farm. Compact, because villagers walk to
+## work and home for meals.
+const STARTER := ["farm", "house", "house", "farm", "house", "fishery", "house", "house", "woodcutter", "house", "quarry", "olive_grove", "press", "market", "chapel"]
+var town_centre := Vector2i(-1, -1)
+
 func starter_town() -> void:
-	var order := ["house", "house", "farm", "house", "woodcutter", "fishery", "quarry", "house", "olive_grove", "press", "market", "chapel"]
 	sim.goods.wood = 2000.0
 	sim.goods.stone = 2000.0
 	sim.goods.coin = 500.0
-	var i := 0
-	for p: Dictionary in map.plots:
-		for tries in order.size():
-			var k: String = order[(i + tries) % order.size()]
-			if not sim.place(k, Vector2i(int(p.rect.x), int(p.rect.y))).is_empty():
-				i += 1
-				break
+	sim.goods.food = maxf(float(sim.goods.food), 120.0)
+	town_centre = _starter_centre()
+	var farmed := false
+	# Cells round the centre, nearest first, out to REACH.
+	const REACH := 160
+	var ring: Array[Vector2i] = []
+	for dy in range(-REACH, REACH + 1):
+		for dx in range(-REACH, REACH + 1):
+			if dx * dx + dy * dy <= REACH * REACH: ring.append(Vector2i(dx, dy))
+	ring.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.length_squared() < b.length_squared())
+	for kind: String in STARTER:
+		var done := false
+		for o: Vector2i in ring:
+			var c := town_centre + o
+			if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): continue
+			for r in 4:
+				if not sim.place(kind, c, r).is_empty():
+					done = true
+					break
+			if done: break
+		# The town gathers round its first farm.
+		if done and kind == "farm" and not farmed:
+			farmed = true
+			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
+	_ensure_food(ring)
 	starter_docks()
+
+## A town with no farm or fishery starves, and on steep islands neither may
+## fit beside a road. Then the nearest spot that only lacks a road gets a short
+## street from the nearest road to its edge, and the farm (else a fishery)
+## goes there.
+func _ensure_food(ring: Array[Vector2i]) -> void:
+	if sim.count("farm") + sim.count("fishery") > 0: return
+	for kind: String in ["farm", "fishery"]:
+		for i in mini(ring.size(), 30000):
+			var c: Vector2i = town_centre + ring[i]
+			if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): continue
+			for r in 4:
+				var f: Dictionary = sim.fit(kind, c, r)
+				if String(f.why) != "needs a road": continue
+				var rect: Rect2i = f.rect
+				var mid := rect.get_center()
+				for e: Vector2i in [Vector2i(mid.x, rect.end.y), Vector2i(mid.x, rect.position.y - 1), Vector2i(rect.end.x, mid.y), Vector2i(rect.position.x - 1, mid.y)]:
+					var from := _nearest_road(e, 80)
+					if from.x < 0 or rect.has_point(from): continue
+					var plan: Dictionary = streets.plan(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+					if String(plan.why) != "": continue
+					var crosses := false
+					for k: Vector2i in plan.cells:
+						if rect.has_point(k): crosses = true
+					if crosses: continue
+					streets.add(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+					if not sim.place(kind, c, r).is_empty():
+						print("island city: the starter town's %s got its own lane (%d m)" % [kind, roundi(float(plan.length))])
+						return
+
+## The nearest road cell within `radius` of `c`, or (-1, -1).
+func _nearest_road(c: Vector2i, radius: int) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for y in range(c.y - radius, c.y + radius + 1):
+		for x in range(c.x - radius, c.x + radius + 1):
+			var k := Vector2i(x, y)
+			if not map.inside(k) or not sim.road_at(k): continue
+			var d := float((k - c).length_squared())
+			if d < bd:
+				bd = d
+				best = k
+	return best
+
+func _last_placed(kind: String) -> Vector2i:
+	var best := -1
+	var at := town_centre
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == kind and int(b.id) > best:
+			best = int(b.id)
+			at = (b.rect as Rect2i).position
+	return at
+
+func _starter_centre() -> Vector2i:
+	# The harbour or the village with the most land to build and farm on round it
+	# (an archipelago's harbour can sit on a sheer islet).
+	var spots: Array[Vector2i] = []
+	var h: Variant = map.harbor
+	if h is Dictionary and (h as Dictionary).has("center"):
+		spots.append(Vector2i(int(h.center.x), int(h.center.y)))
+	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	var best := Vector2i(-1, -1)
+	var most := -1
+	for c: Vector2i in spots:
+		var n := 0
+		for y in range(c.y - 40, c.y + 41, 2):
+			for x in range(c.x - 40, c.x + 41, 2):
+				var k := Vector2i(x, y)
+				if map.inside(k) and map.terrain_at(k) in ["buildable", "terrace"]: n += 1
+		# The harbour wins a tie, for its quay.
+		if n > most:
+			most = n
+			best = c
+	if best.x >= 0: return best
+	if not map.plots.is_empty():
+		return Vector2i(int(map.plots[0].rect.x), int(map.plots[0].rect.y))
+	return Vector2i(map.width / 2, map.height / 2)
 
 ## An airship dock on every island that has a village, beside its town.
 func starter_docks() -> void:
