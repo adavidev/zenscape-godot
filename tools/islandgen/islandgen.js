@@ -559,17 +559,32 @@ export function generateIsland(opts = {}) {
     {
       const seen = new Uint8Array(n), stack = [];
       for (let i0 = 0; i0 < n; i0++) {
-        if (seen[i0] || height[i0] <= 0 || quay[i0] * cell > 75) continue;
+        if (seen[i0] || height[i0] <= 0 || quay[i0] * cell > 100) continue;
         const comp = []; stack.push(i0); seen[i0] = 1;
-        while (stack.length && comp.length <= 60) {
+        while (stack.length && comp.length <= 200) {
           const i = stack.pop(); comp.push(i);
           const x = i % W, y = (i / W) | 0;
           for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1])
             if (j >= 0 && !seen[j] && height[j] > 0) { seen[j] = 1; stack.push(j); }
         }
         stack.length = 0;
-        if (comp.length <= 60) for (const i of comp) height[i] = -BERTH_DEPTH * (1 - smooth(30, 75, quay[i] * cell));
+        if (comp.length <= 200) for (const i of comp) height[i] = -BERTH_DEPTH * (1 - smooth(30, 75, quay[i] * cell));
       }
+    }
+    // No thin fingers of land left between dredged cells (in the land's mesh
+    // a cell with deep water on three sides, or on two opposite sides, draws
+    // as a pale spike, and a row of them as a spit): within 60 m of the quays
+    // they go under, pass after pass until none is left.
+    for (let pass = 0; pass < 16; pass++) {
+      const sink = [];
+      for (let i = W; i < n - W; i++) {
+        if (height[i] <= 0 || quay[i] * cell > 60) continue;
+        const x = i % W; if (x === 0 || x === W - 1) continue;
+        const l = height[i - 1] < -1, r = height[i + 1] < -1, u = height[i - W] < -1, d = height[i + W] < -1;
+        if (l + r + u + d >= 3 || (l && r) || (u && d)) sink.push(i);
+      }
+      if (!sink.length) break;
+      for (const i of sink) { height[i] = -BERTH_DEPTH * 0.75; terrain[i] = T.sea; }
     }
     // The channel: from the cove's middle straight out along the cove's
     // bearing until the natural sea is deep enough.
