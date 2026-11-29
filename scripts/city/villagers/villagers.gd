@@ -517,7 +517,7 @@ func _begin(i: int) -> void:
 		Defs.GO_HARBOUR:
 			var hb := _harbours()
 			var t: Dictionary = hb.claim(job[i], i, _cell(i)) if hb != null else {}
-			var n: int = graph.nearest(t.landing, 16) if not t.is_empty() else -1
+			var n: int = _harbour_node(t) if not t.is_empty() else -1
 			if n < 0:
 				if hb != null: hb.release(i)
 				_fail(i)
@@ -682,7 +682,7 @@ func _finish(i: int) -> void:
 			# The next piece off the same stretch of shore: on with it, no walk.
 			if hb != null and Defs.is_workday(float(sim.day)):
 				var t: Dictionary = hb.claim(job[i], i, _cell(i))
-				if not t.is_empty() and graph.nearest(t.landing, 16) == node[i]:
+				if not t.is_empty() and _harbour_node(t) == node[i]:
 					t["harbour_task"] = true
 					task[i] = t
 					loc[i] |= Defs.AT_HARBOUR
@@ -1503,6 +1503,14 @@ func _let_go_task(i: int) -> void:
 			if hb != null: hb.release(i)
 		else: fields.release(i)
 		task[i] = {}
+
+## The walk node a harbour task is worked from: the road nearest its
+## landing, or for a stretch of shore no road comes near, the nearest within
+## reach of it.
+func _harbour_node(t: Dictionary) -> int:
+	var n: int = graph.nearest(t.landing, 16)
+	if n < 0: n = graph.nearest(t.landing, 48)
+	return n
 
 ## The harbours (scripts/city/harbour/harbours.gd), when the city has them.
 func _harbours() -> RefCounted:

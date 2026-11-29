@@ -4,7 +4,7 @@ extends RefCounted
 ## roofs are: plain data, safe on a worker, the same problem and seed always
 ## give the same plan.
 ##
-## Every sea cell in reach of the harbour is a slot. Its options are the
+## Every sea cell in the harbour's frame is a slot. Its options are the
 ## pieces of an 1890s harbour, each turned to face its way: open water, a
 ## quay (filled ground walled against the sea), a timber jetty (straight, a
 ## tee or its end), a slipway, and a breakwater mole (straight, a corner or
@@ -19,13 +19,13 @@ extends RefCounted
 ## so a jetty always ends in a pier head or on the shore, a mole in its head
 ## or on the land, and a slipway always comes down off the shore.
 ##
-## Weights come from the sea bed (quays and slipways in the shallows,
-## jetties out to the depth a steamer draws, breakwaters on to 30 m) and
-## from a sketch of where the breakwater should run: an arc round the
-## harbour at the round's reach, from the shore on one side to the shore on
-## the other, with its mouth where the water is deepest. The solver keeps
-## the pieces consistent; what it leaves unconnected to the land (a jetty
-## run that never reaches the shore) goes back to water after.
+## The layout comes first, square to the coast the way the period built
+## them (`_layout`): a quay along the shore, straight piers out from it every
+## few cells, some with a tee at the head, a slipway or two, and a
+## breakwater in two arms, up each flank and along the front, with a mouth
+## between their heads (or, off a headland, standing free in front). The
+## solver settles every piece against its neighbours and what was built
+## before; what it leaves unconnected to the land goes back to water after.
 ##
 ## Directions and rotations share their index, as in med_architecture.gd:
 ## 0 S (+y), 1 E (+x), 2 N (-y), 3 W (-x).
@@ -48,8 +48,6 @@ enum Kind { WATER, LANDK, QUAYK, JETTY, SLIP, MOLE, HEAD }
 
 ## The deepest water (m) each kind is built in.
 const DEEPEST := {Kind.QUAYK: 5.0, Kind.JETTY: 11.0, Kind.SLIP: 3.0, Kind.MOLE: 30.0, Kind.HEAD: 30.0}
-## Cells from the shore a quay may reach out (reclaimed ground).
-const QUAY_REACH := 2
 
 static var _sockets: Array = []
 static var _relations: Array = []
@@ -134,49 +132,52 @@ static func _meets(a: int, b: int) -> bool:
 
 ## --- The problem ------------------------------------------------------------
 
-## Plans the works round `anchor` (a shore cell) out to `reach` cells.
+## Half the harbour's width along the shore (cells) each round's quays and
+## piers reach, and how far out the piers run.
+const SPAN := [7, 11, 16, 21]
+const PIER_LEN := [4, 6, 8, 9]
+## Piers stand every PIER_STEP cells (3 m) along the quay: slips of 15 m or
+## more between tee heads, 21 m between plain ones, for boats to lie in.
+const PIER_STEP := 8
+## The breakwater's two arms come off the shore this far either side of the
+## anchor, and close the basin this far out past the furthest shore.
+const FLANK := 17
+const BASIN := [11, 9, 7]
+## The mouth: between these offsets along the shore (on the far arm's side).
+const MOUTH := [7, 11]
+
+## Plans the works round `anchor` (a shore cell) for round `stage` (0-3).
 ## `depth` gives a cell's water depth in m (<= 0 on land) and `fixed` a
 ## cell's piece already settled (built or planned before: -1 none), both
-## callables over Vector2i. Returns {ok, cells: {Vector2i: option}, arc,
-## mouth, tries, slots}.
-static func plan(anchor: Vector2i, reach: int, depth: Callable, fixed: Callable, seed: int, size: Vector2i) -> Dictionary:
+## callables over Vector2i. Returns {ok, cells: {Vector2i: option}, layout,
+## tries, slots}.
+##
+## The harbour is laid out the way the period built them, square to the
+## coast: a quay along the shore, straight piers out from it every few
+## cells, and a breakwater in two arms, one up each flank and along the
+## front, with a mouth between their heads. The layout is sketched first
+## (the same for every round, so each round only adds to the last); the
+## collapse then settles every piece against its neighbours and the sea bed,
+## and the round keeps what its stage reaches: round 0 the middle quay and
+## its piers, round 1 the wider quay and the near arm up its flank, round 2
+## the near arm along the front, round 3 the far arm and the quays beyond.
+static func plan(anchor: Vector2i, stage: int, depth: Callable, fixed: Callable, seed: int, size: Vector2i) -> Dictionary:
 	if _sockets.is_empty(): _build_tables()
-	var r2 := reach * reach
-	# Slots: every sea cell in reach, and the land cells touching them.
+	stage = clampi(stage, 0, SPAN.size() - 1)
+	var lay := _layout(anchor, depth, size)
+	if lay.is_empty(): return {"ok": false, "cells": {}, "layout": {}, "tries": 0, "slots": 0}
+	var sketch: Dictionary = lay.sketch
+	var stage_of: Dictionary = lay.stage
+	var frame: Array = lay.frame
 	var index := {}
 	var cells: Array[Vector2i] = []
-	for dy in range(-reach - 1, reach + 2):
-		for dx in range(-reach - 1, reach + 2):
-			var c := anchor + Vector2i(dx, dy)
-			if c.x < 1 or c.y < 1 or c.x >= size.x - 1 or c.y >= size.y - 1: continue
-			if dx * dx + dy * dy > r2: continue
-			index[c] = cells.size()
-			cells.append(c)
+	for c: Vector2i in frame:
+		index[c] = cells.size()
+		cells.append(c)
 	var n := cells.size()
 	var deep := PackedFloat32Array()
 	deep.resize(n)
 	for k in n: deep[k] = float(depth.call(cells[k]))
-	# Shore distance (cells through the sea from land), for quays and slipways.
-	var shore := PackedInt32Array()
-	shore.resize(n)
-	shore.fill(9999)
-	var queue: Array[int] = []
-	for k in n:
-		if deep[k] <= 0.0:
-			shore[k] = 0
-			queue.append(k)
-	var head := 0
-	while head < queue.size():
-		var k := queue[head]
-		head += 1
-		for d in DIRS:
-			var j: int = index.get(cells[k] + d, -1)
-			if j < 0 or shore[j] <= shore[k] + 1: continue
-			shore[j] = shore[k] + 1
-			queue.append(j)
-	var arc := _arc(anchor, reach, cells, index, deep, fixed)
-	# Only the free sea cells are slots; land, the works settled before and
-	# the cells past the reach bound them through their sockets.
 	var slot := PackedInt32Array()
 	slot.resize(n)
 	slot.fill(-1)
@@ -200,19 +201,21 @@ static func plan(anchor: Vector2i, reach: int, depth: Callable, fixed: Callable,
 		var c := cells[k]
 		var w := PackedFloat32Array()
 		w.resize(COUNT)
-		# Out from the shore: the way the shore distance grows fastest.
-		var sd := func(d: int) -> int: return shore[index[c + DIRS[d]]] if index.has(c + DIRS[d]) else shore[k] + 1
-		var gx: int = absi(int(sd.call(1)) - int(sd.call(3)))
-		var gy: int = absi(int(sd.call(0)) - int(sd.call(2)))
-		var off := c - anchor
-		var out_ns: bool = gy > gx or (gy == gx and absi(off.y) >= absi(off.x))
-		_weigh(w, c, anchor, reach, deep[k], shore[k], arc.get(c, -1), out_ns)
-		var dom := all
+		w[OPEN] = 1.0
+		var want: int = sketch.get(c, -1)
+		var dom := 1 << OPEN
+		if want >= 0:
+			dom = all
+			w[want] = 40.0
+			w[OPEN] = 0.02
+			# The pier heads may come out as a tee or a plain end.
+			var kd := kind_of(want)
+			if kd == Kind.JETTY:
+				for e in 4:
+					w[END_S + e] = maxf(w[END_S + e], 0.05)
 		for d in 4:
 			var j: int = index.get(c + DIRS[d], -1)
 			if j >= 0 and slot[j] >= 0: continue
-			# The neighbour's side facing this cell: solid land, a settled
-			# piece's own, or (past the reach) water.
 			var face := W
 			if j >= 0: face = S if settled[j] == LAND else int(_sockets[settled[j]][(d + 2) % 4])
 			elif fixed.call(c + DIRS[d]) >= 0:
@@ -220,8 +223,7 @@ static func plan(anchor: Vector2i, reach: int, depth: Callable, fixed: Callable,
 				face = S if fo == LAND else int(_sockets[fo][(d + 2) % 4])
 			for o in COUNT:
 				if not _meets(int(_sockets[o][d]), face): dom &= ~(1 << o)
-		if dom & ~(1 << OPEN) == 0 or dom == 0: dom |= 1 << OPEN
-		w[OPEN] = maxf(w[OPEN], 0.01)
+		if dom == 0: dom = 1 << OPEN
 		domains[s] = dom
 		weights.append(w)
 	var edges: Array = []
@@ -231,11 +233,13 @@ static func plan(anchor: Vector2i, reach: int, depth: Callable, fixed: Callable,
 		if so >= 0 and slot[so] >= 0: edges.append([s, slot[so], 0])
 		var e: int = index.get(c + DIRS[1], -1)
 		if e >= 0 and slot[e] >= 0: edges.append([s, slot[e], 1])
-	# Collapse outward from the shore, so each run grows off what it joins.
+	# Collapse the sketch first, from the shore out, then the open water.
 	var order_keys: Array = []
 	for s in m:
-		var k := free[s]
-		order_keys.append([shore[k] * 1000 + int(Vector2(cells[k] - anchor).length() * 4.0), s])
+		var c := cells[free[s]]
+		var key := int(lay.out_of.get(c, 999)) * 100 + absi(int(lay.along_of.get(c, 0)))
+		if not sketch.has(c): key += 1000000
+		order_keys.append([key, s])
 	order_keys.sort()
 	var order := PackedInt32Array()
 	for ok: Array in order_keys: order.append(int(ok[1]))
@@ -245,115 +249,192 @@ static func plan(anchor: Vector2i, reach: int, depth: Callable, fixed: Callable,
 		var choice: PackedInt32Array = got.choice
 		for s in m: out[cells[free[s]]] = choice[s]
 		_prune(out, index, cells, deep, fixed)
-	return {"ok": got.ok, "cells": out, "arc": arc, "tries": got.tries, "slots": m}
+		# This round keeps what its stage reaches.
+		for c: Vector2i in out.keys():
+			if int(stage_of.get(c, 99)) > stage: out.erase(c)
+	return {"ok": got.ok, "cells": out, "layout": lay, "tries": got.tries, "slots": m}
 
-## The weights of one free sea cell's options.
-static func _weigh(w: PackedFloat32Array, c: Vector2i, anchor: Vector2i, reach: int, d: float, shore: int, arc_option: int, radial_ns: bool) -> void:
-	var off := Vector2(c - anchor)
-	var r := off.length() / maxf(reach, 1.0)
-	w[OPEN] = 1.0 + 0.08 * d + (0.6 if r > 0.8 else 0.0)
-	# Quays line the shore (and fill out a cell or two in the shallows).
-	if shore <= QUAY_REACH and d < DEEPEST[Kind.QUAYK]:
-		w[QUAY] = 2.6 if shore == 1 else 0.7
-	# Slipways off the shore, a few.
-	if shore == 1 and d < DEEPEST[Kind.SLIP]:
-		for k in 4: w[SLIP_S + k] = 0.12
-	# Jetties inside the breakwater, out from the shore (along the radius).
-	if d > 0.3 and d < DEEPEST[Kind.JETTY] and r < 0.82:
-		var deeper := clampf(d / 5.0, 0.2, 1.6)
-		w[JETTY_NS] = 1.6 if radial_ns else 0.04
-		w[JETTY_EW] = 0.04 if radial_ns else 1.6
-		for k in 4:
-			# An end looks back to the shore along the radius.
-			var back_ns := k == 0 or k == 2
-			w[END_S + k] = (0.14 if back_ns == radial_ns else 0.02) * deeper
-			w[TEE_S + k] = 0.012
-	# Breakwaters along the sketched arc, all but nothing elsewhere.
-	if d > 0.4 and d < DEEPEST[Kind.MOLE]:
-		if arc_option >= 0:
-			w[arc_option] = 40.0
-			w[OPEN] *= 0.05
-			w[QUAY] *= 0.2
-
-## The breakwater's sketch: the longest run of sea cells on the circle at
-## 0.9 of the reach, its two ends on the land (or the deep), with a mouth
-## cut where the water is deepest. {Vector2i: the option its run wants}.
-static func _arc(anchor: Vector2i, reach: int, cells: Array[Vector2i], index: Dictionary, deep: PackedFloat32Array, fixed: Callable) -> Dictionary:
-	var rad := float(reach) * 0.9
-	if rad < 5.0: return {}
-	# Walk the circle cell to cell (4-connected) and keep the sea runs.
-	var steps := int(ceil(TAU * rad * 2.0))
-	var ring: Array[Vector2i] = []
-	for s in steps:
-		var a := TAU * float(s) / steps
-		var c := anchor + Vector2i(roundi(cos(a) * rad), roundi(sin(a) * rad))
-		if not ring.is_empty():
-			var last: Vector2i = ring[ring.size() - 1]
-			if c == last: continue
-			if c.x != last.x and c.y != last.y: ring.append(Vector2i(c.x, last.y))
-		if ring.is_empty() or c != ring[0]: ring.append(c)
-	var wet := func(c: Vector2i) -> bool:
-		var k: int = index.get(c, -1)
-		if k < 0: return false
-		var f: int = fixed.call(c)
-		if f >= 0 and kind_of(f) != Kind.MOLE and kind_of(f) != Kind.HEAD: return false
-		return deep[k] > 0.4 and deep[k] < DEEPEST[Kind.MOLE]
-	# Rotate the ring to start on a dry cell, then split into wet runs.
-	var start := -1
-	for k in ring.size():
-		if not wet.call(ring[k]):
-			start = k
+## The harbour's sketch, square to the coast round `anchor`: which way is
+## out to sea (`n`, one of DIRS) and along the shore (`t`), and the piece
+## each cell of the quay, piers and breakwater should be, with the round
+## (stage) that builds it. {sketch: {Vector2i: option}, stage: {Vector2i:
+## int}, frame: [Vector2i] (the cells the collapse covers), out_of, along_of:
+## {Vector2i: int} (each cell's offsets out and along), n, t}.
+static func _layout(anchor: Vector2i, depth: Callable, size: Vector2i) -> Dictionary:
+	var inside := func(c: Vector2i) -> bool: return c.x >= 1 and c.y >= 1 and c.x < size.x - 1 and c.y < size.y - 1
+	var wet := func(c: Vector2i) -> bool: return inside.call(c) and float(depth.call(c)) > 0.0
+	# Out to sea: the way with the most open water in a fan before the anchor.
+	var nd := 0
+	var most := -1
+	for d in 4:
+		var sea := 0
+		var side := DIRS[(d + 1) % 4]
+		for k in range(1, 22):
+			for j in range(-10, 11):
+				if wet.call(anchor + DIRS[d] * k + side * j): sea += 1
+		if sea > most:
+			most = sea
+			nd = d
+	var td := (nd + 1) % 4
+	var nv := DIRS[nd]
+	var tv := DIRS[td]
+	var at := func(u: int, v: int) -> Vector2i: return anchor + tv * u + nv * v
+	var reach_u: int = int(SPAN[SPAN.size() - 1]) + 2
+	# The shore along each line out: the first sea cell past the land.
+	var shore := {}
+	for u in range(-reach_u, reach_u + 1):
+		var seen_land := false
+		for v in range(-24, 24):
+			var c: Vector2i = at.call(u, v)
+			if not inside.call(c): break
+			if not wet.call(c):
+				seen_land = true
+			elif seen_land:
+				shore[u] = v
+				break
+	if not shore.has(0) and not shore.has(1) and not shore.has(-1): return {}
+	var sketch := {}
+	var stage := {}
+	var out_of := {}
+	var along_of := {}
+	var put := func(u: int, v: int, o: int, st: int) -> void:
+		var c: Vector2i = at.call(u, v)
+		if not wet.call(c) or sketch.has(c): return
+		sketch[c] = o
+		stage[c] = st
+	var span_stage := func(u: int) -> int:
+		for k in SPAN.size():
+			if absi(u) <= SPAN[k]: return k
+		return 99
+	var back := (nd + 2) % 4
+	# The breakwater: how far out the front runs, past the furthest shore.
+	var far_shore := -99
+	for u in range(-FLANK, FLANK + 1):
+		if shore.has(u): far_shore = maxi(far_shore, int(shore[u]))
+	var front := -1
+	for b: int in BASIN:
+		var v := far_shore + b
+		var good := 0
+		var cnt := 0
+		for u in range(-FLANK, FLANK + 1):
+			cnt += 1
+			var dd := float(depth.call(at.call(u, v)))
+			if dd > 0.0 and dd < DEEPEST[Kind.MOLE]: good += 1
+		if float(good) >= cnt * 0.6:
+			front = v
 			break
-	if start < 0: return {}     # all sea round: nothing to root on
-	var runs: Array = []
-	var run: Array[Vector2i] = []
-	for k in ring.size() + 1:
-		var c: Vector2i = ring[(start + k) % ring.size()]
-		if wet.call(c): run.append(c)
-		elif not run.is_empty():
-			runs.append(run)
-			run = []
-	if runs.is_empty(): return {}
-	var best: Array = runs[0]
-	for rr: Array in runs:
-		if rr.size() > best.size(): best = rr
-	if best.size() < 6: return {}
-	# The mouth: a gap round the deepest cell (not too near either end).
-	var gap := clampi(best.size() / 7, 3, 6)
-	var mid := gap + 1
-	var md := -1.0
-	for k in range(gap + 1, best.size() - gap - 1):
-		var dd: float = deep[index[best[k]]]
-		if dd > md:
-			md = dd
-			mid = k
-	var keep: Array[Vector2i] = []
-	var pieces: Array = []
-	var cur: Array[Vector2i] = []
-	for k in best.size():
-		if absi(k - mid) <= gap / 2:
-			if not cur.is_empty(): pieces.append(cur)
-			cur = []
-			continue
-		cur.append(best[k])
-	if not cur.is_empty(): pieces.append(cur)
-	var out := {}
-	for p: Array in pieces:
-		var set := {}
-		for c: Vector2i in p: set[c] = true
-		for k in p.size():
-			var c: Vector2i = p[k]
+	# The arms as paths from their roots on the shore: up the flank, then
+	# along the front towards the mouth. The near arm (u < 0) is the long one.
+	var arms: Array = []
+	if front > 0:
+		for side in [-1, 1]:
+			var uf: int = side * FLANK
+			var path: Array[Vector2i] = []
+			var stop: int = MOUTH[0] if side < 0 else MOUTH[1]
+			var u: int = uf - side
+			if shore.has(uf) and int(shore[uf]) < front - 1:
+				for v in range(int(shore[uf]), front + 1): path.append(Vector2i(uf, v))
+			else:
+				# The coast falls away on this side (a headland): no arm up the
+				# flank, only the front, standing off on its own as at Plymouth.
+				u = side * (FLANK - 4)
+				if absi(u - stop) < 4: continue
+			while (u <= stop - 1) if side < 0 else (u >= stop + 1):
+				path.append(Vector2i(u, front))
+				u -= side
+			arms.append([side, path])
+	for arm: Array in arms:
+		var side: int = arm[0]
+		var path: Array = arm[1]
+		var cs: Array[Vector2i] = []
+		for uv: Vector2i in path: cs.append(at.call(uv.x, uv.y))
+		for k in cs.size():
+			var c: Vector2i = cs[k]
+			var dd := float(depth.call(c))
+			if dd <= 0.0 or dd >= DEEPEST[Kind.MOLE] or not inside.call(c): continue
 			var sides := 0
 			for d in 4:
-				var nb := c + DIRS[d]
-				var joined: bool = set.has(nb) and (absi(p.find(nb) - k) == 1)
-				# The run's first and last cells root on the land.
-				if not joined and (k == 0 or k == p.size() - 1):
-					var j: int = index.get(nb, -1)
-					if j >= 0 and deep[j] <= 0.0: joined = true
+				var nb: Vector2i = c + DIRS[d]
+				var joined := false
+				if k > 0 and cs[k - 1] == nb: joined = float(depth.call(nb)) < DEEPEST[Kind.MOLE]
+				if k + 1 < cs.size() and cs[k + 1] == nb: joined = float(depth.call(nb)) < DEEPEST[Kind.MOLE]
+				# The root (or a run that comes ashore) rests on the land.
+				if not joined and k == 0 and d == back and not wet.call(nb): joined = true
 				if joined: sides |= 1 << d
-			out[c] = _mole_for(sides)
-	return out
+			if sides == 0: continue
+			var uv: Vector2i = path[k]
+			var st := 1 if uv.x == side * FLANK else 2
+			if side > 0: st = 3
+			sketch[c] = _mole_for(sides)
+			stage[c] = st
+	# Piers every PIER_STEP cells along the shore, centred on the anchor.
+	var u0 := 0
+	while u0 - PIER_STEP >= -SPAN[SPAN.size() - 1] + 1: u0 -= PIER_STEP
+	var near_flank := func(u: int) -> bool: return front > 0 and absi(absi(u) - FLANK) <= 2
+	# The quay: a straight wall in front of each pier's stretch of shore
+	# (reclaimed ground behind it, as the period built them), so boats lie
+	# along a face, not in a staircase. It stops short of the breakwater's
+	# arms and keeps clear water off the front.
+	var run_front := {}
+	for u in range(-reach_u + 2, reach_u - 1):
+		if not shore.has(u) or near_flank.call(u): continue
+		var r := roundi(float(u - u0) / PIER_STEP)
+		run_front[r] = maxi(int(run_front.get(r, -99)), int(shore[u]))
+	var quay_end := {}
+	for u in range(-reach_u + 2, reach_u - 1):
+		if not shore.has(u) or near_flank.call(u): continue
+		var v: int = shore[u]
+		var st: int = span_stage.call(u)
+		if st > 3: continue
+		var r := roundi(float(u - u0) / PIER_STEP)
+		var last: int = clampi(int(run_front[r]), v, v + 4)
+		for vv in range(v, last + 1):
+			if front > 0 and vv >= front - 7: break
+			var c: Vector2i = at.call(u, vv)
+			if float(depth.call(c)) >= DEEPEST[Kind.QUAYK]: break
+			put.call(u, vv, QUAY, st)
+			quay_end[u] = vv
+	# Piers, straight out from the quay, the longer ones with a tee at the
+	# head; their tips keep well clear of the breakwater.
+	var run := JETTY_NS if nd == 0 or nd == 2 else JETTY_EW
+	var slip_done := 0
+	for u in range(u0, SPAN[SPAN.size() - 1], PIER_STEP):
+		if absi(absi(u) - FLANK) <= 3 or not shore.has(u): continue
+		var st: int = span_stage.call(u)
+		if st > 3: continue
+		var v0: int = int(quay_end.get(u, int(shore[u]) - 1))
+		var length: int = PIER_LEN[st]
+		var limit := front - 6 if front > 0 and absi(u) < FLANK else v0 + length
+		var tip := v0
+		for v in range(v0 + 1, mini(v0 + length, limit) + 1):
+			var dd := float(depth.call(at.call(u, v)))
+			if dd <= 0.3 or dd >= DEEPEST[Kind.JETTY]: break
+			tip = v
+		if tip - v0 < 2:
+			# Too short for a pier: a slipway off the quay instead, now and then.
+			if slip_done < 2 and wet.call(at.call(u, v0 + 1)) and float(depth.call(at.call(u, v0 + 1))) < DEEPEST[Kind.SLIP]:
+				put.call(u, v0 + 1, SLIP_S + back, st)
+				slip_done += 1
+			continue
+		for v in range(v0 + 1, tip): put.call(u, v, run, st)
+		var tee: bool = tip - v0 >= 5 and wet.call(at.call(u - 1, tip)) and wet.call(at.call(u + 1, tip))
+		if tee:
+			put.call(u, tip, TEE_S + nd, st)
+			put.call(u - 1, tip, END_S + td, st)
+			put.call(u + 1, tip, END_S + (td + 2) % 4, st)
+		else:
+			put.call(u, tip, END_S + back, st)
+	# The cells the collapse covers: the whole frame round the sketch.
+	var frame: Array[Vector2i] = []
+	var vmax := (front if front > 0 else far_shore + 10) + 2
+	for u in range(-reach_u, reach_u + 1):
+		for v in range(-3, vmax + 1):
+			var c: Vector2i = at.call(u, v)
+			if not inside.call(c): continue
+			frame.append(c)
+			out_of[c] = v - int(shore.get(u, 0))
+			along_of[c] = u
+	return {"sketch": sketch, "stage": stage, "frame": frame, "out_of": out_of, "along_of": along_of, "n": nd, "t": td, "front": front}
 
 ## The mole option whose mole sides are exactly `sides` (a bit per dir).
 static func _mole_for(sides: int) -> int:
