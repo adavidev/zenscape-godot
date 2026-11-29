@@ -108,6 +108,8 @@ var fields: RefCounted
 var _field_work: Dictionary = {}        # farm id -> it has field work now
 var _graph_layout := -1                 # fields.layout_version the graph was built on
 var _field_plan_t := 0.0
+## Harbour building id -> it has harbour work now (sim meta "harbours").
+var _harbour_work: Dictionary = {}
 ## The town council (town_planner.gd), when hooked: plans and starts builds.
 var council: RefCounted = null
 
@@ -205,6 +207,13 @@ func _refresh_cap() -> void:
 func position_of(i: int) -> Variant:
 	if alive[i] == 0 or inside[i] != 0 or node[i] < 0: return null
 	var a: Vector3 = map.world_at(graph.cell_of(node[i]))
+	# Out on the works: from the shore along what stands to the piece.
+	if act[i] == Defs.HARBOURWORK and not (task[i] as Dictionary).is_empty():
+		var t: Dictionary = task[i]
+		var u := clampf((1.0 - act_t[i] / maxf(float(t.days), 0.001)) * 4.0, 0.0, 1.0)
+		var to: Vector3 = t.pos
+		var mid := Vector3(a.x, maxf(a.y, to.y), a.z)
+		return mid.lerp(to, u) if u > 0.0 else a
 	if next[i] < 0: return a
 	var b: Vector3 = map.world_at(graph.cell_of(next[i]))
 	return a.lerp(b, prog[i])
@@ -451,6 +460,7 @@ func _arrive(i: int) -> void:
 		Defs.GO_SQUARE: bit = Defs.AT_SQUARE
 		Defs.GO_DOCK: bit = Defs.AT_DOCK
 		Defs.GO_FIELD: bit = Defs.AT_FIELD
+		Defs.GO_HARBOUR: bit = Defs.AT_HARBOUR
 	loc[i] = bit
 	_advance(i)
 
@@ -504,6 +514,27 @@ func _begin(i: int) -> void:
 						return
 				for g: String in cost: sim.goods[g] = float(sim.goods[g]) - float(cost[g])
 			act_t[i] = fields.duration(t)
+		Defs.GO_HARBOUR:
+			var hb := _harbours()
+			var t: Dictionary = hb.claim(job[i], i, _cell(i)) if hb != null else {}
+			var n: int = graph.nearest(t.landing, 8) if not t.is_empty() else -1
+			if n < 0:
+				if hb != null: hb.release(i)
+				_fail(i)
+				return
+			t["harbour_task"] = true
+			task[i] = t
+			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
+				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				carry[i] |= Defs.HAS_MEAL
+			_go(i, n, job[i])
+		Defs.HARBOURWORK:
+			var hb := _harbours()
+			var t: Dictionary = task[i]
+			if hb == null or t.is_empty() or not t.has("harbour_task") or not hb.still_open(t) or not Defs.is_workday(day) or not hb.pay(t):
+				_fail(i)
+				return
+			act_t[i] = float(t.days)
 		Defs.GO_SQUARE: _go(i, _square(i), 0)
 		Defs.GO_LAMP:
 			var k := _claim_lamp(i)
@@ -617,7 +648,7 @@ func _tick_action(i: int, a: int, days: float, _day: float) -> void:
 		Defs.SLEEP_ROUGH: energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * Defs.ROUGH_SHARE * days, 1.0)
 		Defs.RECOVER: health[i] = minf(health[i] + Defs.RECOVER_GAIN * days, 1.0)
 		Defs.CHAT: social[i] = minf(social[i] + Defs.CHAT_GAIN * days, 1.0)
-		Defs.WORK, Defs.FIELDWORK:
+		Defs.WORK, Defs.FIELDWORK, Defs.HARBOURWORK:
 			if job[i] == 0:
 				_fail(i)
 				return
@@ -643,6 +674,19 @@ func _finish(i: int) -> void:
 			task[i] = {}
 			# Done here: the next task is somewhere else in the field.
 			loc[i] &= ~Defs.AT_FIELD
+		Defs.HARBOURWORK:
+			var hb := _harbours()
+			if hb != null: hb.complete(task[i])
+			task[i] = {}
+			loc[i] &= ~Defs.AT_HARBOUR
+			# The next piece off the same stretch of shore: on with it, no walk.
+			if hb != null and Defs.is_workday(float(sim.day)):
+				var t: Dictionary = hb.claim(job[i], i, _cell(i))
+				if not t.is_empty() and graph.nearest(t.landing, 8) == node[i]:
+					t["harbour_task"] = true
+					task[i] = t
+					loc[i] |= Defs.AT_HARBOUR
+				elif hb != null: hb.release(i)
 		Defs.LIGHT_LAMP:
 			var k := target_ref[i]
 			fuel[i] -= 1
@@ -829,6 +873,7 @@ func _avail(i: int, day: float) -> int:
 	if not ride_work: off |= (1 << Defs.RIDE_WORK)
 	if not ride_home and not ride_work: off |= (1 << Defs.GO_DOCK)
 	if not adult or job[i] == 0 or not bool(_field_work.get(job[i], false)): off |= (1 << Defs.GO_FIELD) | (1 << Defs.FIELDWORK)
+	if not adult or job[i] == 0 or not bool(_harbour_work.get(job[i], false)): off |= (1 << Defs.GO_HARBOUR) | (1 << Defs.HARBOURWORK)
 	return m & ~off
 
 ## Utility of every goal: health first, then food and sleep, home, lamps,
@@ -1073,6 +1118,11 @@ func _world_cache() -> void:
 		for f: Dictionary in fields.fields.values():
 			var fid := int(f.farm)
 			if not _field_work.has(fid): _field_work[fid] = fields.has_task(fid, float(sim.day))
+	_harbour_work.clear()
+	var hb := _harbours()
+	if hb != null and Defs.is_workday(float(sim.day)):
+		for b: Dictionary in sim.buildings.values():
+			if b.kind == "harbour" and not sim.is_site(b): _harbour_work[int(b.id)] = hb.has_task(int(b.id))
 	_lamps_free = 0
 	for k in lamp_node.size():
 		if lamp_lit[k] == 0 and lamp_claim[k] == 0: _lamps_free += 1
@@ -1448,8 +1498,15 @@ func _rebuild_graph() -> void:
 ## Lets go of the field task villager `i` holds.
 func _let_go_task(i: int) -> void:
 	if i < task.size() and not (task[i] as Dictionary).is_empty():
-		fields.release(i)
+		if (task[i] as Dictionary).has("harbour_task"):
+			var hb := _harbours()
+			if hb != null: hb.release(i)
+		else: fields.release(i)
 		task[i] = {}
+
+## The harbours (scripts/city/harbour/harbours.gd), when the city has them.
+func _harbours() -> RefCounted:
+	return sim.get_meta("harbours") if sim.has_meta("harbours") else null
 
 ## Farms with a crew lay out fields now and then; the walk graph takes
 ## their cells in as they come, and is built again when one is cleared.

@@ -1037,6 +1037,19 @@ float zs_river_calm(vec2 p) {
 	return clamp(calm, 0.0, 1.0) * river_calm;
 }
 
+// How still a harbour's water lies at `p` behind its breakwaters (0 open
+// sea, 1 a closed basin): the island city's harbours (scripts/city/harbour/
+// harbours.gd `calm`), a map over the island's grid at `lee_at` (x, z of its
+// corner, its width and depth in m; z 0: none).
+uniform sampler2D lee_map : filter_linear, repeat_disable;
+uniform vec4 lee_at = vec4(0.0);
+float zs_lee(vec2 p) {
+	if (lee_at.z <= 0.0) return 0.0;
+	vec2 uv = (p - lee_at.xy) / lee_at.zw;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
+	return clamp(textureLod(lee_map, uv, 0.0).r, 0.0, 1.0);
+}
+
 // What a fish does to the surface at `p`: the slope added. Before it breaks the
 // water domes and turns over it; after, rings run out, a few crests to a packet
 // slowing as they go, as the slope only, so the sky and the sun take them.
@@ -1342,7 +1355,7 @@ void vertex() {
 	} else {
 		zs_swell(world.xz, zs_flow_time, cell, shift, crest, rough);
 	}
-	VERTEX += shift * near * (1.0 - zs_river_calm(world.xz));
+	VERTEX += shift * near * (1.0 - max(zs_river_calm(world.xz), zs_lee(world.xz) * 0.92));
 	if (sea_body > 0 && surge_edge.z > 0.0) {
 		vec3 surge;
 		float surge_jac, surge_lift, surge_share;
@@ -1393,9 +1406,13 @@ void fragment() {
 	}
 	// Up a river's mouth the swell is stilled (the vertex's heave too).
 	float still = zs_river_calm(rest_xz);
-	slope *= 1.0 - still;
-	shift *= 1.0 - still;
-	crest *= 1.0 - still;
+	// Behind a harbour's breakwaters the same, less a little ruffle; the
+	// water keeps its own colour (`still` alone tints a river's plume).
+	float lee = zs_lee(rest_xz) * 0.92;
+	float hush = max(still, lee);
+	slope *= 1.0 - hush;
+	shift *= 1.0 - hush;
+	crest *= 1.0 - hush;
 	// The surge: its slope joins the swell's; its height is kept apart, the
 	// body's light scaled to waves a thousandth its size.
 	float surge_jac = 1.0, surge_lift = 0.5, surge_share = 0.0;
@@ -1414,23 +1431,25 @@ void fragment() {
 		float rough_patch = zs_body_rough(rest_xz, t);
 		vec2 wave;
 		float fold, height;
-		detail = zs_fft_surface(rest_xz, footprint, mix(fft_patch.x, fft_patch.y, rough_patch), air, wave, fft_jac, fold, height, chop_rough) * (1.0 - still * (1.0 - calm_chop));
-		slope += wave * (1.0 - still);
-		shift.y += height * (1.0 - still);
-		jac *= mix(clamp(fft_jac, 0.0, 1.5), 1.0, still);
+		detail = zs_fft_surface(rest_xz, footprint, mix(fft_patch.x, fft_patch.y, rough_patch), air, wave, fft_jac, fold, height, chop_rough) * (1.0 - hush * (1.0 - calm_chop));
+		slope += wave * (1.0 - hush);
+		shift.y += height * (1.0 - hush);
+		jac *= mix(clamp(fft_jac, 0.0, 1.5), 1.0, hush);
 		float gust = zs_body_gust(rest_xz, t);
 		// Ragged edges: the fold's outline wanders with a finer noise.
 		float ragged = zs_body_noise(rest_xz / 1.7 + vec2(3.1, 0.4)) * 0.6 + zs_body_noise(rest_xz / 0.6 + vec2(7.7, 2.2)) * 0.4;
 		ragged = mix(0.5, ragged, 1.0 - smoothstep(0.15, 0.6, footprint));
-		float fresh = clamp(smoothstep(fft_foam.x, fft_foam.y, 1.0 - fold + (ragged - 0.5) * 0.3) * fft_foam.z, 0.0, 1.0) * (foam_caps.y + (1.0 - foam_caps.y) * gust) * (1.0 - still);
+		float fresh = clamp(smoothstep(fft_foam.x, fft_foam.y, 1.0 - fold + (ragged - 0.5) * 0.3) * fft_foam.z, 0.0, 1.0) * (foam_caps.y + (1.0 - foam_caps.y) * gust) * (1.0 - hush);
 		// Far off the folds are finer than the pixel: their mean cover.
 		float fine = 1.0 - smoothstep(fft_band_short.x, fft_band_long.x * 0.25, footprint * 4.0);
 		float far = mix(fft_far_foam.y, fft_far_foam.x, rough_patch) * (0.5 + gust);
 		caps = max(caps, mix(far * 0.5, fresh, fine));
 		trail = vec2(mix(far, fresh * 0.9, fine), fresh * fine);
 	} else {
-		detail = zs_chop(rest_xz, t, air, footprint, chop_rough);
+		detail = zs_chop(rest_xz, t, air, footprint, chop_rough) * (1.0 - lee * 0.6);
 	}
+	caps *= 1.0 - lee;
+	trail *= 1.0 - lee;
 	vec2 wake_slope;
 	float stirred;
 	float zs_burrow_foam;

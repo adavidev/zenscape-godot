@@ -27,6 +27,9 @@ const FAITH_OK := 1 << 7
 const HAS_WOOD := 1 << 8        ## wood in store for a build
 const HAS_STONE := 1 << 9
 const HAS_COIN := 1 << 10
+## A harbour works on the shore (scripts/city/harbour/), and cement for it.
+const HARBOUR_OK := 1 << 11
+const CEMENT_OK := 1 << 12
 
 ## Actions: name, pre, add, del, cost (goap.gd rows); the name says what to
 ## build ("raise" a storey on a house).
@@ -41,10 +44,12 @@ const ACTIONS := [
 	["press", OLIVES_OK | HAS_WOOD | HAS_STONE, OIL_OK, 0, 2],
 	["market", OIL_OK | HAS_WOOD | HAS_STONE, TRADE_OK, 0, 3],
 	["chapel", HAS_STONE | HAS_COIN, FAITH_OK, 0, 3],
+	["harbour", HAS_WOOD | HAS_STONE, HARBOUR_OK, 0, 3],
+	["lime_kiln", HAS_WOOD | HAS_STONE, CEMENT_OK, 0, 2],
 ]
 ## Wants, most pressing first.
-const GOALS := [FOOD_OK, ROOM_OK, WOOD_OK, STONE_OK, OIL_OK, TRADE_OK, FAITH_OK]
-const GOAL_NAMES := ["food", "room", "wood", "stone", "oil", "trade", "faith"]
+const GOALS := [FOOD_OK, ROOM_OK, WOOD_OK, STONE_OK, HARBOUR_OK, CEMENT_OK, OIL_OK, TRADE_OK, FAITH_OK]
+const GOAL_NAMES := ["food", "room", "wood", "stone", "harbour", "cement", "oil", "trade", "faith"]
 
 const PLAN_EVERY := 0.5
 ## Villagers one food building keeps fed (a farm with its fields, a fishery).
@@ -56,6 +61,9 @@ const PER_QUARRY := 30
 const OIL_FROM := 25
 const TRADE_FROM := 35
 const FAITH_PER := 60
+## Villagers before the town founds a harbour works; a kiln once its harbour
+## is in its second round (harbours.gd REINFORCE_ROUND).
+const HARBOUR_FROM := 15
 ## Plots tried for a build, nearest the town's middle first.
 const PLOTS_TRIED := 80
 ## How far (cells) a new street runs, and how far from the middle it may start.
@@ -129,6 +137,13 @@ func facts() -> int:
 	if n < OIL_FROM or kinds.has("press"): s |= OIL_OK
 	if n < TRADE_FROM or kinds.has("market"): s |= TRADE_OK
 	if int(kinds.get("chapel", 0)) * FAITH_PER >= n - 20: s |= FAITH_OK
+	if n < HARBOUR_FROM or kinds.has("harbour") or not sim.has_meta("harbours"): s |= HARBOUR_OK
+	var hb: Object = sim.get_meta("harbours") if sim.has_meta("harbours") else null
+	var due := false
+	if hb != null:
+		for h: Dictionary in hb.harbours.values():
+			if int(h.round) >= 1: due = true
+	if not due or kinds.has("lime_kiln"): s |= CEMENT_OK
 	if float(sim.goods.get("wood", 0.0)) >= 15.0: s |= HAS_WOOD
 	if float(sim.goods.get("stone", 0.0)) >= 15.0: s |= HAS_STONE
 	if float(sim.goods.get("coin", 0.0)) >= 20.0: s |= HAS_COIN
@@ -151,7 +166,7 @@ func _start(what: String, day: float) -> bool:
 			built += 1
 			return true
 	# Nowhere by a road: lay a street out into open land, build next time.
-	if what != "fishery" and _lay_street():
+	if what != "fishery" and what != "harbour" and _lay_street():
 		last = "street toward a %s" % what.replace("_", " ")
 		return true
 	_no_fit[what] = day + 3.0
