@@ -397,6 +397,7 @@ func _process(delta: float) -> void:
 		var b: RefCounted = s.body
 		model.set_steam(absf(b.throttle))
 		if model.has_method("set_rig"): model.set_rig(b.sail_set, wind, b.rudder)
+		model.set_flags(stance_of(s), wind - (b.vel as Vector3))
 		var d := e.distance_to(xf.origin) if eye != null else 0.0
 		if d < 5000.0 or eye == null:
 			var bow := xf * Vector3(0.0, 0.0, -b.hull.half_length_fwd(0.0))
@@ -406,6 +407,17 @@ func _process(delta: float) -> void:
 			nd = d
 			near = s
 	_sea_wake(near)
+
+## What her flags show: "battle" (a man-of-war on patrol, or cleared for
+## action at the helm), "moored" (at anchor, alongside, or lying stopped),
+## else "neutral" (under way).
+func stance_of(s: Dictionary) -> String:
+	var k := String(s.order.get("kind", ""))
+	var navy_role := String(s.get("role", "")) == "navy"
+	if navy_role and (k == "patrol" or bool(s.get("battle", false))): return "battle"
+	if k == "anchor" or k == "stop" or (k == "berth" and String(s.order.get("phase", "")) == "moored"): return "moored"
+	if k == "helm" and absf(float(s.body.speed_ahead())) < 0.3 and s.has("anchor"): return "moored"
+	return "neutral"
 
 ## The sea's own V (EndlessSea.other_track) under the nearest ship under way.
 func _sea_wake(s: Dictionary) -> void:

@@ -7,7 +7,8 @@ extends Node3D
 ## Keys: W/S ring the telegraph up or down a step (Full astern .. Flank), or
 ## under sail make or shorten sail,
 ## A/D put the rudder over while held (it comes back amidships when let go,
-## unless Shift is held to leave it where it is), X stops the engines, right
+## unless Shift is held to leave it where it is), X stops the engines, C
+## clears a man-of-war for action (battle ensigns) or stands her down, right
 ## mouse drags the camera round, the wheel zooms.
 
 const Warship = preload("res://scripts/ships/warship.gd")
@@ -102,6 +103,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.physical_keycode == KEY_X:
 			if sail_only: b.sail_order = 0.0
 			else: b.ring(0)
+		elif e.physical_keycode == KEY_C and String(ship.get("role", "")) == "navy":
+			ship.battle = not bool(ship.get("battle", false))      # clear for action: battle ensigns
 	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_orbit.x -= e.relative.x * 0.005
 		_orbit.y = clampf(_orbit.y + e.relative.y * 0.004, -0.05, 1.3)
