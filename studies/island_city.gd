@@ -10,7 +10,10 @@ extends Node3D
 ## in (--world=mediterranean), else a stand-in mesh over the island's heights
 ## (scripts/city/island_mesh.gd).
 ##
-## Keys: WASD/arrows pan, Q/E turn, wheel or Z/C zoom, middle mouse drags.
+## Keys: WASD/arrows pan (Shift faster), Q/E turn, wheel (towards the cursor)
+## or Z/C zoom, middle mouse drags, right mouse dragged turns and tilts, Tab
+## flies to the next village, F takes the little plane up to fly round the
+## islands (scripts/city/fly_mode.gd; F again lands back in the city view).
 ## 1 draws a street (click points, double click or Enter to finish, right
 ## click undoes a point; steep runs turn to stairs, lamps line it), T lays
 ## single road cells. 2-0 pick a building (2 house, 3 farm, 4 fishery, 5 woodcutter,
@@ -22,8 +25,8 @@ extends Node3D
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
 ## test_island, long_island, twin_peaks, caldera, or archipelago as the launcher bakes it with --archipelago[=SEED]; or a path to an island.json), --plain-look (no EndlessLook: a
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
-## the sim N days before the first frame, --town (a starter town placed on
-## the island's plots, to look at and to measure), --hour=H (EndlessLook's),
+## the sim N days before the first frame, --empty (no starter town: by
+## default one is placed on the island's plots, so villagers have homes), --hour=H (EndlessLook's),
 ## --no-villagers (the sim's counted people instead of walking villagers,
 ## scripts/city/villagers/).
 
@@ -39,6 +42,7 @@ const Villagers = preload("res://scripts/city/villagers/villagers.gd")
 const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
+const FlyMode = preload("res://scripts/city/fly_mode.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -68,6 +72,8 @@ var _tip: Label
 var _numbers: Label
 var _laying := false
 var _last_cell := Vector2i(-1, -1)
+var fly: Node3D
+var _village_i := -1
 
 func _ready() -> void:
 	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
@@ -100,10 +106,14 @@ func _ready() -> void:
 	street_view.name = "Streets"
 	add_child(street_view)
 	street_view.setup(streets)
+	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
+	fly = FlyMode.new()
+	fly.name = "Fly"
+	add_child(fly)
+	fly.setup(map)
 	_build_hud()
-	if "--town" in args: starter_town()
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
 		sim.step(minf(days, 0.01))
@@ -236,6 +246,18 @@ func starter_town() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_F:
+			_toggle_fly()
+			return
+		if _flying():
+			if e.physical_keycode == KEY_ESCAPE: _toggle_fly()
+			elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
+			return
+		if e.physical_keycode == KEY_TAB:
+			_next_village()
+			return
+	if _flying(): return
+	if e is InputEventKey and e.pressed and not e.echo:
 		if HOTKEYS.has(e.physical_keycode):
 			tool = HOTKEYS[e.physical_keycode]
 			demolishing = false
@@ -257,7 +279,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.physical_keycode == KEY_MINUS or e.physical_keycode == KEY_KP_SUBTRACT: speed_i = maxi(speed_i - 1, 1)
 		elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
 	if e is InputEventMouseButton:
-		if e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+		# A right click (not a drag, which turns the camera) undoes or drops the tool.
+		if e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed and not cam.orbited:
 			if tool == "street" and not drawing.is_empty():
 				drawing.remove_at(drawing.size() - 1)
 				return
@@ -307,15 +330,46 @@ func _cell_under(screen: Vector2) -> Variant:
 	return c if map.inside(c) else null
 
 func _process(delta: float) -> void:
-	if sim == null: return
+	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
-	if look != null: look.step(delta, cam.global_position, -cam.global_basis.z, cam)
-	if land != null: land.step(cam.global_position)
+	var eye: Camera3D = fly.camera if _flying() else cam
+	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
+	if land != null: land.step(eye.global_position)
 	_update_ghost()
 	_update_hud()
 
+func _flying() -> bool:
+	return fly != null and fly.active
+
+## F: up in the little plane from over the city camera's pivot, or back down
+## to the city view under wherever the plane is.
+func _toggle_fly() -> void:
+	if fly == null: return
+	if not _flying():
+		tool = ""
+		demolishing = false
+		drawing.clear()
+		view.hide_ghost()
+		street_view.hide_preview()
+		fly.begin(cam.pivot, cam.yaw)
+		return
+	var got: Array = fly.end()
+	cam.yaw = float(got[1])
+	cam.look_at_point(got[0])
+	cam.current = true
+
+## Tab: the camera flies to the next of the bake's villages.
+func _next_village() -> void:
+	if map.villages.is_empty(): return
+	_village_i = (_village_i + 1) % map.villages.size()
+	var v: Dictionary = map.villages[_village_i]
+	cam.glide_to(map.world_at(Vector2i(int(v.x), int(v.y))), 220.0)
+
 func _update_ghost() -> void:
+	if _flying():
+		_tip.text = "Flying  ·  W/S pitch, A/D turn, Space boost, Shift brake, Q/E lean (double tap rolls), right mouse looks  ·  F or Esc lands"
+		return
 	var vp := get_viewport()
 	if tool == "street" and vp != null:
 		view.hide_ghost()
@@ -338,7 +392,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish  ·  Tab next village  ·  F fly"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:

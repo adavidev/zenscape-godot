@@ -30,6 +30,8 @@ var style_names: Array = []
 ## The world thread's suggested plots, as in the contract.
 var plots: Array = []
 var harbor: Variant = null
+## The bake's village seeds: {x, y (cells), style}.
+var villages: Array = []
 
 static func load_file(path := DEFAULT_PATH) -> RefCounted:
 	var text := FileAccess.get_file_as_string(path)
@@ -72,6 +74,7 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	if m.road.size() != n: m.road.resize(n)
 	m.plots = d.get("plots", [])
 	m.harbor = d.get("harbor", null)
+	m.villages = d.get("villages", [])
 	return m
 
 func inside(c: Vector2i) -> bool:
