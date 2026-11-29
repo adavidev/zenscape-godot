@@ -14,6 +14,9 @@ const LIFE := 24.0
 const ARM_LIFE := 22.0
 const KELVIN := 0.3536     ## tan(19.47 deg)
 const LIFT := 0.45
+## m/s ahead under which no wake is laid (about 2 knots).
+const MIN_SPEED := 1.0
+const REDRAW := 3
 
 var water: Callable
 var beam := 22.0
@@ -23,6 +26,7 @@ var _since := 0.0
 var _im := ImmediateMesh.new()
 var _frame := 0
 var _head_h := NAN
+var _drawn := false
 
 func _ready() -> void:
 	top_level = true
@@ -37,13 +41,28 @@ func _ready() -> void:
 func track(delta: float, bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 	_now += delta
 	_since += delta
-	if _since >= EVERY and speed > 0.4:
+	var laid := false
+	# A hull swinging at her anchor or warping along a quay lays no wake.
+	if _since >= EVERY and speed > MIN_SPEED:
 		_since = 0.0
 		side.y = 0.0
 		_pts.push_front({"bow": Vector2(bow.x, bow.z), "stern": Vector2(stern.x, stern.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed})
-	while not _pts.is_empty() and _now - float(_pts[-1].t) > LIFE: _pts.pop_back()
+		laid = true
+	while not _pts.is_empty() and _now - float(_pts[-1].t) > LIFE:
+		_pts.pop_back()
+		laid = true
 	_frame += 1
-	_draw(bow, stern, side, speed)
+	# The strips are built in GDScript and sent to the GPU whole, so they're
+	# redrawn every REDRAW frames (or when a point comes or goes), not every frame;
+	# nothing at all once the wake has faded.
+	if _pts.is_empty():
+		if _drawn:
+			_im.clear_surfaces()
+			_drawn = false
+		return
+	if laid or _frame % REDRAW == 0:
+		_draw(bow, stern, side, speed)
+		_drawn = true
 
 func _h(p: Vector2) -> float:
 	return float(water.call(p.x, p.y)) + LIFT if water.is_valid() else LIFT

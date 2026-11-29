@@ -318,9 +318,14 @@ func _lod() -> void:
 		var d := (s.body.pos as Vector3).distance_to(e)
 		var k := String(s.order.get("kind", ""))
 		var ev := 1
-		if k == "helm" or d < 900.0: ev = 1
+		# A hull lying still (anchored, alongside) is stepped every third step
+		# unless the eye is right over her: the whole roads sit within 900 m of
+		# the city camera, and 19 hulls every step cost ~5 ms.
+		var still := k == "anchor" or k == "fish" or (k == "berth" and String(s.order.get("phase", "")) == "moored")
+		if k == "helm" or d < 350.0: ev = 1
+		elif still: ev = 3 if d < 2200.0 else 6
+		elif d < 900.0: ev = 1
 		elif d < 2200.0: ev = 2
-		elif k == "anchor" or k == "fish": ev = 6
 		else: ev = 4
 		s.every = ev
 
