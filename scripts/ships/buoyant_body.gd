@@ -254,8 +254,9 @@ func _inv_inertia_world(v: Vector3) -> Vector3:
 ## One step of dt seconds against the sea `water` and bed `ground`.
 func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var b := basis()
-	var bt := b.transposed()
 	var o := pos - b * com
+	var ax := Vector3(b.x.x, 0.0, b.x.z).normalized()     # her beam and keel, level
+	var az := Vector3(b.z.x, 0.0, b.z.z).normalized()
 	clock += dt
 	for k in 4:
 		if auto_sample or _st[k] < 0.0: refresh(k, water)
@@ -303,14 +304,23 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 		wet += vol
 		var fb := Vector3(0.0, RHO * G * vol * (1.0 - flood[c]), 0.0)
 		var r := cen - pos
-		var vb := bt * (vel + ang.cross(r))
+		# Drag on her motion through the water. Heave drag is on her motion
+		# up and down against the sea's own rise and fall, and acts straight
+		# up or down; sway and surge drag are on her motion across the water,
+		# along her level beam and keel. (Taken in her tilted frame, a hull
+		# riding a swell had her heaving leak into sideways pushes that did
+		# not average out, and drove her along the swell at several knots,
+		# anchor and all.)
+		var rise := _sr[0] * _cw[c].x + _sr[1] * _cw[c].y + _sr[2] * _cw[c].z + (_sr[3] - _sr[2]) * _cw[c].w
+		var vr := vel + ang.cross(r)
 		var area := col_area[c]
 		var side := col_side[c] * wlen
-		var d := Vector3(
-			-(0.5 * RHO * sway_quad * side * absf(vb.x) + sway_lin * side) * vb.x,
-			-(0.5 * RHO * heave_quad * area * frac * absf(vb.y) + heave_lin * area * frac) * vb.y,
-			-(surge_quad * absf(vb.z) + surge_lin) * vb.z * vol * share)
-		var fw := fb + b * d
+		var wz := vr.y - rise
+		var vx := vr.dot(ax)
+		var vz := vr.dot(az)
+		var fw := fb + Vector3(0.0, -(0.5 * RHO * heave_quad * area * frac * absf(wz) + heave_lin * area * frac) * wz, 0.0) \
+			+ ax * -(0.5 * RHO * sway_quad * side * absf(vx) + sway_lin * side) * vx \
+			+ az * -(surge_quad * absf(vz) + surge_lin) * vz * vol * share
 		force += fw
 		torque += r.cross(fw)
 	wet_volume = wet
