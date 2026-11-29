@@ -56,6 +56,8 @@ const IslandCover = preload("res://scripts/city/island_cover.gd")
 const Airships = preload("res://scripts/city/airships/airships.gd")
 const AirshipView = preload("res://scripts/city/airships/airship_view.gd")
 const AirshipPilot = preload("res://scripts/city/airships/airship_pilot.gd")
+const Harbours = preload("res://scripts/city/harbour/harbours.gd")
+const HarbourView = preload("res://scripts/city/harbour/harbour_view.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -63,7 +65,7 @@ const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
 const HOTKEYS := {
 	KEY_1: "street", KEY_T: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
 	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
-	KEY_H: "airship_dock",
+	KEY_H: "airship_dock", KEY_J: "harbour", KEY_K: "lime_kiln",
 }
 
 var map: RefCounted
@@ -93,6 +95,8 @@ var _village_i := -1
 ## The airships (scripts/city/airships/), their view and the helm.
 var fleet: RefCounted
 var helm: Node3D
+## The harbours (scripts/city/harbour/): built out by the villagers, round by round.
+var harbours: RefCounted
 var _flash := ""
 var _flash_t := 0.0
 
@@ -141,6 +145,13 @@ func _ready() -> void:
 	av.name = "Airships"
 	add_child(av)
 	av.setup(fleet)
+	harbours = Harbours.new(sim)
+	harbours.sync = DisplayServer.get_name() == "headless" or "--days=" in " ".join(args)
+	sim.set_meta("harbours", harbours)
+	var hv := HarbourView.new()
+	hv.name = "Harbours"
+	add_child(hv)
+	hv.setup(harbours, look.water if look != null else null)
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
@@ -157,6 +168,7 @@ func _ready() -> void:
 	while days > 0.0:
 		sim.step(minf(days, 0.01))
 		days -= 0.01
+	harbours.sync = false
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
 
 func _build_world(plain: bool) -> void:
@@ -278,7 +290,7 @@ func _build_hud() -> void:
 ## the bake's first village, else its first plot) as one fits, then homes and
 ## the rest of the trades round that farm. Compact, because villagers walk to
 ## work and home for meals.
-const STARTER := ["farm", "house", "house", "farm", "house", "fishery", "house", "house", "woodcutter", "house", "quarry", "olive_grove", "press", "market", "chapel"]
+const STARTER := ["farm", "house", "house", "farm", "house", "fishery", "harbour", "house", "house", "woodcutter", "house", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
 var town_centre := Vector2i(-1, -1)
 
 func starter_town() -> void:
@@ -310,6 +322,7 @@ func starter_town() -> void:
 			farmed = true
 			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
 	_ensure_food(ring)
+	starter_harbour()
 	starter_docks()
 	_pave_lanes()
 
@@ -433,6 +446,38 @@ func _starter_centre() -> Vector2i:
 	if not map.plots.is_empty():
 		return Vector2i(int(map.plots[0].rect.x), int(map.plots[0].rect.y))
 	return Vector2i(map.width / 2, map.height / 2)
+
+## The town's harbour works on the shore nearest it (the bake's harbour
+## when that is near), with a lane down to it if it needs one; its crew
+## build the harbour out from there (scripts/city/harbour/).
+func starter_harbour() -> void:
+	if sim.count("harbour") > 0: return
+	var at := town_centre
+	var h: Variant = map.harbor
+	if h is Dictionary and h.has("center"):
+		var hc := Vector2i(int(h.center.x), int(h.center.y))
+		if (hc - town_centre).length() < 90.0: at = hc
+	# The shore cell nearest that spot.
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for dy in range(-60, 61):
+		for dx in range(-60, 61):
+			var c := at + Vector2i(dx, dy)
+			if not map.inside(c) or not map.buildable(c): continue
+			var wet := false
+			for e: Vector2i in map.STEPS.values():
+				if map.terrain_at(c + e) == "sea": wet = true
+			if not wet: continue
+			var d := float(dx * dx + dy * dy)
+			if d < bd:
+				bd = d
+				best = c
+	if best.x < 0: return
+	if _place_near("harbour", best, 24).is_empty() and not _lane_near("harbour", best, 24):
+		print("island city: no room on the shore for the harbour works")
+		return
+	# Fishermen beside it, when the town has none yet.
+	if sim.count("fishery") == 0 and _place_near("fishery", best, 24).is_empty(): _lane_near("fishery", best, 24)
 
 ## An airship dock on every island that has a village, beside its town.
 func starter_docks() -> void:
@@ -607,6 +652,11 @@ func _tour_stops() -> Array:
 		if b.kind == "airship_dock":
 			out.append({"what": "dock", "at": map.world_at((b.rect as Rect2i).get_center()), "boom": 45.0, "tilt": 0.0})
 			break
+	if harbours != null:
+		for h: Dictionary in harbours.harbours.values():
+			if (h.cells as Array).is_empty(): continue
+			out.append({"what": "harbour", "at": map.world_at(h.anchor) + Vector3(0, 0, 0), "boom": 70.0 + 2.0 * float(h.reach), "tilt": 0.05})
+			break
 	if fleet != null and not fleet.ships.is_empty():
 		out.append({"what": "airship", "ship": 0, "boom": 60.0, "tilt": -0.1})
 	out.append({"what": "town", "at": map.world_at(town_centre), "boom": 160.0, "tilt": 0.0})
@@ -739,7 +789,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  J harbour  K lime kiln  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:
@@ -768,6 +818,11 @@ func _update_hud() -> void:
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
 			fleet.docks().size(), fleet.waiting.size(), fleet.riders_flown, fleet.trade_runs, int(fleet.coin_earned)]
+	if harbours != null and not harbours.harbours.is_empty():
+		var planned: int = harbours.pieces_planned()
+		_hud.text += "\nHarbours %d   Works %d / %d built (%d reinforced)   Sheltered water %d m²   Cement %d" % [
+			harbours.harbours.size(), harbours.built_count, planned, harbours.reinforced_count,
+			harbours.sheltered_cells() * int(map.cell_size * map.cell_size), int(g.get("cement", 0.0))]
 	if _numbers.visible:
 		_numbers.text = "%d fps  %.1f ms\n%d buildings\ndraw calls %d\nprims %d" % [
 			Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), sim.buildings.size(),

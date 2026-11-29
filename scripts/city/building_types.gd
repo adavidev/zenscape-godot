@@ -78,12 +78,27 @@ const KINDS := {
 		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 26.0,
 		"wfc": "", "color": Color(0.62, 0.48, 0.34),
 	},
+	# The harbour works yard (scripts/city/harbour/harbours.gd): its crew
+	# build the harbour out into the sea round by round (quays, timber
+	# jetties, slipways, rubble breakwaters) and reinforce it with cement.
+	"harbour": {
+		"size": [2, 2], "cost": {"wood": 20, "stone": 12}, "residents": 0, "jobs": 6,
+		"makes": {}, "eats": {}, "needs": "", "near": "sea", "max_slope": 20.0,
+		"wfc": "harbor_shed", "color": Color(0.44, 0.52, 0.60),
+	},
+	# Burns limestone with wood into lime and cement (Portland, from the
+	# 1880s) for the harbour's concrete quays, piers and breakwater caps.
+	"lime_kiln": {
+		"size": [2, 2], "cost": {"stone": 16, "wood": 6}, "residents": 0, "jobs": 2,
+		"makes": {"cement": 5}, "eats": {"stone": 4, "wood": 2}, "needs": "", "near": "", "max_slope": 20.0,
+		"wfc": "workshop", "color": Color(0.86, 0.84, 0.78),
+	},
 }
 
 ## Food each resident eats a sim day.
 const FOOD_PER_RESIDENT := 1.0
 ## Goods the island starts with.
-const START := {"food": 60.0, "wood": 60.0, "stone": 40.0, "olives": 0.0, "oil": 0.0, "coin": 20.0}
+const START := {"food": 60.0, "wood": 60.0, "stone": 40.0, "olives": 0.0, "oil": 0.0, "coin": 20.0, "cement": 0.0}
 ## Settlers on the first day; they need houses or they leave.
 const START_PEOPLE := 10
 

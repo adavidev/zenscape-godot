@@ -82,6 +82,58 @@ static func solve(options: int, domains: PackedInt32Array, weights: Array,
 	none.fill(-1)
 	return {"ok":false,"choice":none,"tries":tries,"picks":picks}
 
+## `solve` for wide problems (a harbour's thousands of sea cells): the same
+## propagation, but the slots collapse in the given `order` (say outward
+## from the shore) instead of by the fewest options left, so a pick costs
+## no scan of every slot. Gives the same shape as `solve`.
+static func solve_ordered(options: int, domains: PackedInt32Array, weights: Array,
+		edges: Array, relations: Array, order: PackedInt32Array, seed: int, tries: int = 6) -> Dictionary:
+	assert(options <= MAX_OPTIONS)
+	var n := domains.size()
+	domains = domains.duplicate()
+	for i in range(n):
+		var w: PackedFloat32Array = weights[i]
+		for o in range(options):
+			if w[o] <= 0.0: domains[i] &= ~(1 << o)
+	var adj: Array[PackedInt32Array] = []
+	adj.resize(n)
+	for i in range(n): adj[i] = PackedInt32Array()
+	for e in edges:
+		adj[e[0]].append_array([e[1],e[2],1])
+		adj[e[1]].append_array([e[0],e[2],0])
+	var back: Array[PackedInt32Array] = []
+	for table: PackedInt32Array in relations:
+		var t := PackedInt32Array()
+		t.resize(options)
+		for i in range(options):
+			var m := table[i]
+			for j in range(options):
+				if m & (1 << j): t[j] |= 1 << i
+		back.append(t)
+	var picks := 0
+	for attempt in range(tries):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([seed,attempt])
+		var dom := domains.duplicate()
+		var ok := _propagate_all(dom,adj,relations,back,options)
+		var k := 0
+		while ok and k < order.size():
+			var i := order[k]
+			k += 1
+			if _count(dom[i]) <= 1: continue
+			dom[i] = 1 << _draw(dom[i],weights[i],rng,options)
+			picks += 1
+			ok = _propagate(dom,adj,relations,back,options,[i])
+		if ok:
+			var choice := PackedInt32Array()
+			choice.resize(n)
+			for i in range(n): choice[i] = _first(dom[i])
+			return {"ok":true,"choice":choice,"tries":attempt+1,"picks":picks}
+	var none := PackedInt32Array()
+	none.resize(n)
+	none.fill(-1)
+	return {"ok":false,"choice":none,"tries":tries,"picks":picks}
+
 ## Every slot's domain trimmed against its neighbours' before any pick.
 static func _propagate_all(dom: PackedInt32Array, adj: Array, rel: Array, back: Array, options: int) -> bool:
 	var all := []

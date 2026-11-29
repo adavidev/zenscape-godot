@@ -128,7 +128,9 @@ const CHILD := 1 << 16
 const AT_DOCK := 1 << 17
 ## In one of their farm's fields (fields.gd), at the task they claimed.
 const AT_FIELD := 1 << 19
-const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK | AT_FIELD
+## On the shore by the harbour piece they claimed (scripts/city/harbour/).
+const AT_HARBOUR := 1 << 20
+const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK | AT_FIELD | AT_HARBOUR
 const HAS_MEAL := 1 << 18       ## a packed lunch, taken from home on the way to work
 
 ## --- Actions ---------------------------------------------------------------
@@ -142,11 +144,12 @@ enum {
 	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD,
 	GO_DOCK, RIDE_HOME, RIDE_WORK, EAT_PACKED,
 	GO_FIELD, FIELDWORK,
+	GO_HARBOUR, HARBOURWORK,
 }
 
 ## The walking actions (GO_*): they move along the roads to a target node.
 static func is_go(a: int) -> bool:
-	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK or a == GO_FIELD
+	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK or a == GO_FIELD or a == GO_HARBOUR
 
 const ACTIONS := [
 	["go_home", HAS_HOME, AT_HOME, LOCATION, 2],
@@ -178,6 +181,10 @@ const ACTIONS := [
 	# cell. Cheaper than the farmyard, so field work goes first.
 	["go_field", HAS_JOB, AT_FIELD, LOCATION, 1],
 	["fieldwork", AT_FIELD | HAS_JOB, WORKED, 0, 1],
+	# Harbour hands: down to the shore where the piece they claimed comes
+	# off, out along what stands to build it (or reinforce it with cement).
+	["go_harbour", HAS_JOB, AT_HARBOUR, LOCATION, 1],
+	["harbourwork", AT_HARBOUR | HAS_JOB, WORKED, 0, 1],
 ]
 
 ## Seconds-free durations (days) of the actions that take time in place.
@@ -185,7 +192,7 @@ const DURATION := {
 	EAT_HOME: 0.025, EAT_WORK: 0.025, EAT_PACKED: 0.02, RECOVER: 0.12, WORK: 0.5,
 	TAKE_FUEL: 0.01, TAKE_FUEL_HOME: 0.01, LIGHT_LAMP: 0.006, CHAT: 0.05,
 	COURT: 0.01, FIND_HOME: 0.0, MOVE_HOUSE: 0.0, HAVE_CHILD: 0.02,
-	RIDE_HOME: 0.0, RIDE_WORK: 0.0, FIELDWORK: 0.03,
+	RIDE_HOME: 0.0, RIDE_WORK: 0.0, FIELDWORK: 0.03, HARBOURWORK: 0.05,
 }
 
 ## --- Fields and fences (fields.gd) ----------------------------------------
