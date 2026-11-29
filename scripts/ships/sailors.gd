@@ -48,7 +48,7 @@ const PARTY := 5                 # sailors in a working party
 const BOAT_LOADS := 8            # loads a pinnace carries
 const LOAD_SHARE := 0.1          # a load's share of a full ship's stores or shot
 const WALK := 1.5                # m/s
-const PINNACE := 4.5             # m/s, a steam pinnace
+const PINNACE := 6.0             # m/s, a fast steam pinnace (12 kn)
 const REACH := 1600.0            # m: ships further from a landing don't send
 const MAX_RUNS := 2
 const LOW := 0.6                 # stores or shot below this sends a party
@@ -255,7 +255,9 @@ func _run_step(r: Dictionary, dt: float) -> void:
 			var aboard: int = r.men.filter(func(m: Dictionary) -> bool: return m.facts & ABOARD).size()
 			var carrying: int = r.men.filter(func(m: Dictionary) -> bool: return String(m.load) != "" or int(m.act) == TAKE).size()
 			var finished: bool = int(r.left) <= 0 and carrying == 0
-			if (boat.load as Array).size() >= BOAT_LOADS or (finished and not (boat.load as Array).is_empty()):
+			# Off with a full boat, or with the last loads once the whole
+			# party is back in her.
+			if (boat.load as Array).size() >= BOAT_LOADS or (finished and aboard == PARTY and not (boat.load as Array).is_empty()):
 				boat.state = "to_ship"
 			elif finished and aboard == PARTY:
 				boat.state = "home"
@@ -273,6 +275,15 @@ func _run_step(r: Dictionary, dt: float) -> void:
 					trips += 1
 				print("sailors: %s hoists in %d loads (stores %.0f%% shot %.0f%%)" % [s.body.name, (boat.load as Array).size(), float(s.stores) * 100.0, float(s.shot) * 100.0])
 				boat.load = []
+				# The last of it is in and the party with it: the pinnace is
+				# hoisted in where she lies, no need to row back for nothing.
+				var all_in: bool = r.men.all(func(m: Dictionary) -> bool: return m.facts & ABOARD)
+				if int(r.left) <= 0 and all_in:
+					(boat.node as Node).queue_free()
+					r.done = true
+					s.working = false
+					print("sailors: %s's party is back aboard" % s.body.name)
+					return
 				boat.state = "back"
 		"back":
 			if _row(boat, _boat_landing(r), dt): boat.state = "in"

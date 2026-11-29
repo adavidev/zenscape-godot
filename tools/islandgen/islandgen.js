@@ -21,7 +21,7 @@ export const ARCHIPELAGO_LAYOUTS = ['satellites', 'chain', 'arc', 'ring', 'scatt
 export const ADRIATIC_LAYOUTS = ['dalmatian', 'kornati', 'channels'];
 // Smaller land climbs more gently, or it is all cliff.
 // The harbour's water (m below the sea): off the quays, and the channel out.
-const BERTH_DEPTH = 4.0, CHANNEL_DEPTH = 8.5, CHANNEL_WIDTH = 30;
+const BERTH_DEPTH = 4.0, CHANNEL_DEPTH = 8.5, CHANNEL_WIDTH = 30, SPECK_CELLS = 6;
 // The land's height, a share of the shapes' own (the islands sit low in the sea).
 const LAND_SCALE = 0.62;
 const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8, adriatic: 0.62 };
@@ -585,6 +585,46 @@ export function generateIsland(opts = {}) {
       }
       if (!sink.length) break;
       for (const i of sink) { height[i] = -BERTH_DEPTH * 0.75; terrain[i] = T.sea; }
+    }
+    // Anywhere on the map (the town's harbour can be built on any village's
+    // shore, not only the bake's cove): no lone cells of land standing in the
+    // water. A rock of a cell or a few draws as a pale block, so islets of up
+    // to SPECK_CELLS go under, as do cells with deep water on three sides.
+    // A sunk cell takes the depth of the water round it, so no pillar stands
+    // pale under clear water either.
+    const sinkTo = (i) => {
+      const x = i % W, y = (i / W) | 0; let sum = 0, k = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const v = height[yy * W + xx]; if (v < 0) { sum += v; k++; }
+      }
+      return Math.min(-1.5, k ? sum / k : -1.5);
+    };
+    for (let pass = 0; pass < 4; pass++) {
+      const sink = [];
+      for (let i = W; i < n - W; i++) {
+        if (height[i] <= 0) continue;
+        const x = i % W; if (x === 0 || x === W - 1) continue;
+        const l = height[i - 1] < -1, r = height[i + 1] < -1, u = height[i - W] < -1, d = height[i + W] < -1;
+        if (l + r + u + d >= 3) sink.push(i);
+      }
+      if (!sink.length) break;
+      for (const i of sink.map((i) => [i, sinkTo(i)])) { height[i[0]] = i[1]; terrain[i[0]] = T.sea; }
+    }
+    {
+      const seen = new Uint8Array(n), stack = [];
+      for (let i0 = 0; i0 < n; i0++) {
+        if (seen[i0] || height[i0] <= 0) continue;
+        const comp = []; stack.push(i0); seen[i0] = 1;
+        while (stack.length) {
+          const i = stack.pop(); comp.push(i);
+          const x = i % W, y = (i / W) | 0;
+          for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1])
+            if (j >= 0 && !seen[j] && height[j] > 0) { seen[j] = 1; stack.push(j); }
+        }
+        if (comp.length <= SPECK_CELLS) for (const [i, v] of comp.map((i) => [i, sinkTo(i)])) { height[i] = v; terrain[i] = T.sea; }
+      }
     }
     // The channel: from the cove's middle straight out along the cove's
     // bearing until the natural sea is deep enough.
