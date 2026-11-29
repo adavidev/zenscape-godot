@@ -30,6 +30,10 @@ var _crop: MultiMeshInstance3D
 var _pieces: Dictionary = {}    # name -> MultiMeshInstance3D
 var _ver := -1
 var _drawn_day := -INF
+## The cells in and round the fields (map indices), and each tilled cell's
+## pose on the ground, kept between redraws.
+var _cells := PackedInt32Array()
+var _pose: Dictionary = {}
 
 func setup(f: RefCounted) -> void:
 	fields = f
@@ -48,34 +52,53 @@ func _process(_delta: float) -> void:
 	if fields.version != _ver or day - _drawn_day >= GROW_REDRAW: rebuild()
 
 func rebuild() -> void:
-	_ver = fields.version
 	var day: float = sim.day
 	_drawn_day = day
-	var soil: Array = []
+	# Only the fields' own cells (and the edges round them) are looked at, not
+	# the whole map: a scan of every cell cost ~80 ms, once a sim tenth of a day
+	# (a second), and read as a stutter. The cells and their ground poses are
+	# kept until the fields change; a growth redraw only re-poses the crop.
+	if fields.version != _ver:
+		_ver = fields.version
+		_cells = PackedInt32Array()
+		var w: int = map.width
+		var seen := {}
+		for f: Dictionary in fields.fields.values():
+			var r: Rect2i = (f.rect as Rect2i).grow(1)
+			for y in range(r.position.y, r.end.y):
+				for x in range(r.position.x, r.end.x):
+					var c := Vector2i(x, y)
+					if not map.inside(c): continue
+					var i: int = map.index(c)
+					if seen.has(i): continue
+					seen[i] = true
+					_cells.append(i)
+		var soil: Array = []
+		for i in _cells:
+			if fields.ground[i] != Fields.TILLED: continue
+			if not _pose.has(i): _pose[i] = _on_ground(Vector2i(i % w, i / w))
+			soil.append(_pose[i])
+		_fill(_soil, soil)
+		var by: Dictionary = {"wood": [], "stone": [], "wood_gate": [], "stone_gate": []}
+		for i in _cells:
+			var b: int = fields.built[i]
+			if b == 0: continue
+			for side in 2:
+				if b & (1 << side) == 0: continue
+				var e: int = i * 2 + side
+				var f: int = fields.edge_fence(e)
+				var key := ("stone" if f & 3 == Fields.STONE else "wood") + ("_gate" if f & Fields.GATE else "")
+				(by[key] as Array).append(_on_edge(e))
+		for key: String in by: _fill(_pieces[key], by[key])
 	var crop: Array = []
-	var w: int = map.width
-	for i in fields.ground.size():
+	for i in _cells:
 		if fields.ground[i] != Fields.TILLED: continue
-		var c := Vector2i(i % w, i / w)
-		var t := _on_ground(c)
-		soil.append(t)
 		var grow := clampf((day - fields.sown[i]) / Defs.GROW_DAYS, 0.0, 1.0)
 		if grow < 0.08: continue
+		var t: Transform3D = _pose[i]
 		var k := Transform3D(t.basis * Basis.from_scale(Vector3(1.0, grow, 1.0)), t.origin)
 		crop.append([k, SPROUT.lerp(RIPE, smoothstep(0.6, 1.0, grow))])
-	_fill(_soil, soil)
 	_fill(_crop, crop)
-	var by: Dictionary = {"wood": [], "stone": [], "wood_gate": [], "stone_gate": []}
-	for i in fields.built.size():
-		var b: int = fields.built[i]
-		if b == 0: continue
-		for side in 2:
-			if b & (1 << side) == 0: continue
-			var e: int = i * 2 + side
-			var f: int = fields.edge_fence(e)
-			var key := ("stone" if f & 3 == Fields.STONE else "wood") + ("_gate" if f & Fields.GATE else "")
-			(by[key] as Array).append(_on_edge(e))
-	for key: String in by: _fill(_pieces[key], by[key])
 
 ## A cell's patch, laid on the ground's slope.
 func _on_ground(c: Vector2i) -> Transform3D:

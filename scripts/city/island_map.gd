@@ -53,7 +53,7 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	var e: Dictionary = g.get("engine", {})
 	m.origin = Vector2(float(e.get("worldOriginX", -(m.width - 1) * m.cell_size * 0.5)), float(e.get("worldOriginZ", -(m.height - 1) * m.cell_size * 0.5)))
 	m.sea_y = float(e.get("seaY", -40.0))
-	m.seed = int(d.get("seed", 0))
+	m.seed = int(d.get("seed", 0)) if d.get("seed") is float or d.get("seed") is int else 0
 	var legend: Dictionary = d.get("legend", {})
 	m.terrain_names = legend.get("terrain", [])
 	m.vegetation_names = legend.get("vegetation", [])
