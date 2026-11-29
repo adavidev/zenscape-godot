@@ -194,17 +194,22 @@ func _draw_block(key: Vector2i) -> void:
 	node.name = "Block%d_%d" % [key.x, key.y]
 	add_child(node)
 	_blocks[key] = node
+	# The block's plants relative to its middle, so the visibility ranges
+	# measure from the block, not the world's origin.
 	var centre := Vector3(map.origin.x + (x0 + BLOCK * 0.5) * cs, 0.0, map.origin.y + (y0 + BLOCK * 0.5) * cs)
+	node.position = centre
 	for kind: String in per:
 		var list: Array = per[kind]
 		var spec: Array = _meshes[kind]
-		var near_end := NEAR * (0.6 if kind in ["maquis", "prickly_pear", "vineyard", "wheat"] else 1.0)
+		# The busy low plants (wheat's many stalks most of all) swap to their
+		# plain far look sooner.
+		var near_end := NEAR * (0.3 if kind == "wheat" else (0.5 if kind in ["maquis", "prickly_pear", "vineyard"] else 0.8))
 		for lod in 2:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = spec[lod]
 			mm.instance_count = list.size()
-			for n in list.size(): mm.set_instance_transform(n, list[n])
+			for n in list.size(): mm.set_instance_transform(n, (list[n] as Transform3D).translated(-centre))
 			var mi := MultiMeshInstance3D.new()
 			mi.multimesh = mm
 			mi.material_override = _mats[kind]

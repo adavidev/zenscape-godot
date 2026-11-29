@@ -23,6 +23,9 @@ extends RefCounted
 ## round the rest of the shore.
 
 const LaunchArgs = preload("res://scripts/launch_args.gd")
+const Patch = preload("res://scripts/endless/endless_patch.gd")
+## How much of the open turf goes bare between the grass patches (_patch_bare).
+const PATCH_BARE := 0.44
 
 ## LandField.SEA_Y.
 const SEA_Y := -40.0
@@ -216,7 +219,15 @@ func bare_at(x: float, z: float) -> bool:
 	var t := terrain[k]
 	if t == T.HARBOR or t == T.BEACH or t == T.CLIFF or t == T.SEA: return true
 	var b := bare
-	return k < b.size() and b[k] != 0
+	if k < b.size() and b[k] != 0: return true
+	return _patch_bare(x,z)
+
+## The grass in patches over the whole island, not a carpet: bare ground in
+## clumps a few to some tens of metres across (two octaves of
+## EndlessPatch.noise, about a third of the turf), the rest grass.
+static func _patch_bare(x: float, z: float) -> bool:
+	var n := Patch.noise(x/34.0+71.0,z/34.0+13.0)*0.6+Patch.noise(x/9.0+3.0,z/9.0+29.0)*0.4
+	return n < PATCH_BARE
 
 func _on_plot(x: float, z: float) -> bool:
 	for p: Dictionary in plots:
