@@ -126,7 +126,9 @@ const CHILD := 1 << 16
 ## home or job is on the island the villager stands on; one on another
 ## island is reached by riding an airship there (ride_home, ride_work).
 const AT_DOCK := 1 << 17
-const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK
+## In one of their farm's fields (fields.gd), at the task they claimed.
+const AT_FIELD := 1 << 19
+const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK | AT_FIELD
 const HAS_MEAL := 1 << 18       ## a packed lunch, taken from home on the way to work
 
 ## --- Actions ---------------------------------------------------------------
@@ -139,11 +141,12 @@ enum {
 	WORK, TAKE_FUEL, TAKE_FUEL_HOME, LIGHT_LAMP, CHAT,
 	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD,
 	GO_DOCK, RIDE_HOME, RIDE_WORK, EAT_PACKED,
+	GO_FIELD, FIELDWORK,
 }
 
 ## The walking actions (GO_*): they move along the roads to a target node.
 static func is_go(a: int) -> bool:
-	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK
+	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK or a == GO_FIELD
 
 const ACTIONS := [
 	["go_home", HAS_HOME, AT_HOME, LOCATION, 2],
@@ -171,6 +174,10 @@ const ACTIONS := [
 	["ride_home", AT_DOCK, HAS_HOME, 0, 5],
 	["ride_work", AT_DOCK, HAS_JOB, 0, 5],
 	["eat_packed", HAS_MEAL, FED, HAS_MEAL, 0],
+	# Farmhands: out through the gate to till, fence or harvest a field
+	# cell. Cheaper than the farmyard, so field work goes first.
+	["go_field", HAS_JOB, AT_FIELD, LOCATION, 1],
+	["fieldwork", AT_FIELD | HAS_JOB, WORKED, 0, 1],
 ]
 
 ## Seconds-free durations (days) of the actions that take time in place.
@@ -178,8 +185,33 @@ const DURATION := {
 	EAT_HOME: 0.025, EAT_WORK: 0.025, EAT_PACKED: 0.02, RECOVER: 0.12, WORK: 0.5,
 	TAKE_FUEL: 0.01, TAKE_FUEL_HOME: 0.01, LIGHT_LAMP: 0.006, CHAT: 0.05,
 	COURT: 0.01, FIND_HOME: 0.0, MOVE_HOUSE: 0.0, HAVE_CHILD: 0.02,
-	RIDE_HOME: 0.0, RIDE_WORK: 0.0,
+	RIDE_HOME: 0.0, RIDE_WORK: 0.0, FIELDWORK: 0.03,
 }
+
+## --- Fields and fences (fields.gd) ----------------------------------------
+
+const FIELDS_PER_FARM := 2
+## Field sizes tried, biggest first (cells; either way round).
+const FIELD_SIZES := [Vector2i(6, 4), Vector2i(5, 4), Vector2i(4, 4), Vector2i(4, 3), Vector2i(3, 3)]
+## Cells from the farm a field may lie.
+const FIELD_REACH := 8
+const FIELD_MAX_SLOPE := 28.0
+## Mean slope (degrees) past which a field is walled in dry stone.
+const STONE_SLOPE := 12.0
+## Days before a farm with no room for a field looks again.
+const FIELD_RETRY := 2.0
+## How often (days) farms look for land to lay out.
+const FIELD_PLAN_EVERY := 0.25
+const TILL_DAYS := 0.03
+const HARVEST_DAYS := 0.025
+const FENCE_DAYS := 0.04
+## Days from sowing to a ripe crop, and the food one cell's harvest brings.
+const GROW_DAYS := 3.0
+const HARVEST_FOOD := 1.2
+const WOOD_FENCE_WOOD := 0.4
+const STONE_FENCE_STONE := 0.6
+## Goods kept back from fencing, for building.
+const FENCE_RESERVE := 12.0
 
 ## --- Airships ----------------------------------------------------------
 

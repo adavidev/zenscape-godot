@@ -48,6 +48,18 @@ var _tick := 0
 ## The step cost of the last next_hop's link.
 var hop_cost := STRAIGHT
 var cache_limit := 256
+## Farm fields (fields.gd), when set: their cells are nodes too, after the
+## road nodes (`field_from` on), added a field at a time (`add_field`) with
+## no rebuild. Inside a field a step goes to the next cell across (never
+## diagonally); the only way out is through the gate, to the road node
+## outside it, and nothing links back in, so route fields never reach a
+## field and never need building again for one. Villagers walk the last
+## stretch in and out themselves (villagers.gd _walk_field, _walk_out).
+var fields: RefCounted = null
+const FIELD_STEP := STRAIGHT + 3
+var field_from := 0
+## Field node -> its field id.
+var field_id := PackedInt32Array()
 
 func _init(city: RefCounted) -> void:
 	sim = city
@@ -108,6 +120,59 @@ func rebuild() -> void:
 				link_cost[k * 8 + d] = 0
 	_join_islands()
 	island_ids = _components()
+	field_from = count
+	field_id = PackedInt32Array()
+	if fields != null:
+		for f: Dictionary in fields.fields.values(): add_field(f)
+
+func is_field(node: int) -> bool:
+	return node >= field_from
+
+## Adds field `f`'s cells as nodes (see `fields`), unless its gate opens on
+## no road node. Returns whether it did.
+func add_field(f: Dictionary) -> bool:
+	var r: Rect2i = f.rect
+	var two: Array[Vector2i] = fields.edge_cells(int(f.gate))
+	var inner: Vector2i = two[0] if r.has_point(two[0]) else two[1]
+	var outer: Vector2i = two[1] if r.has_point(two[0]) else two[0]
+	var out := node_at(outer)
+	if out < 0 or is_field(out) or node_at(inner) >= 0: return false
+	var w: int = map.width
+	var first := cells.size()
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var i := y * w + x
+			cells.append(i)
+			node_of[i] = cells.size()
+	var count := cells.size()
+	links.resize(count * 8)
+	link_cost.resize(count * 8)
+	stairs.resize(count)
+	island_ids.resize(count)
+	field_id.resize(count - field_from)
+	var isl := island_of(out)
+	for k in range(first, count):
+		var i := cells[k]
+		var c := Vector2i(i % w, i / w)
+		stairs[k] = 0
+		island_ids[k] = isl
+		field_id[k - field_from] = int(f.id)
+		for d in 8:
+			var m := -1
+			var o: Vector2i = c + NEIGHBOURS[d]
+			if d < 4:
+				if r.has_point(o): m = node_of[o.y * w + o.x] - 1
+				elif c == inner and o == outer: m = out
+			links[k * 8 + d] = m
+			link_cost[k * 8 + d] = FIELD_STEP if m >= 0 else 0
+	return true
+
+## The road node a field's gate opens on, for field node `node`, or -1.
+func gate_out(node: int) -> int:
+	for d in 4:
+		var m := links[node * 8 + d]
+		if m >= 0 and not is_field(m): return m
+	return -1
 
 ## Joins every road island but the biggest to the nearest other one (within
 ## FOOTPATH_REACH cells) by a footpath, at FOOTPATH_COST a cell: a forest of
@@ -255,6 +320,11 @@ func node_at(c: Vector2i) -> int:
 	if not map.inside(c): return -1
 	return node_of[map.index(c)] - 1
 
+## The road node at `c`, -1 for none (or a field's).
+func road_node_at(c: Vector2i) -> int:
+	var n := node_at(c)
+	return n if n >= 0 and n < field_from else -1
+
 ## The walkable island `node` is on, -1 for no node.
 func island_of(node: int) -> int:
 	return island_ids[node] if node >= 0 and node < island_ids.size() else -1
@@ -265,13 +335,13 @@ func cell_of(node: int) -> Vector2i:
 
 ## The road node nearest `c` within `reach` cells (rings outward), or -1.
 func nearest(c: Vector2i, reach := 6) -> int:
-	var here := node_at(c)
+	var here := road_node_at(c)
 	if here >= 0: return here
 	for r in range(1, reach + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				if absi(dx) != r and absi(dy) != r: continue
-				var n := node_at(c + Vector2i(dx, dy))
+				var n := road_node_at(c + Vector2i(dx, dy))
 				if n >= 0: return n
 	return -1
 

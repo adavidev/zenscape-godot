@@ -32,6 +32,9 @@ extends Node3D
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --empty (no starter town: by
 ## default one is placed on the island's plots, so villagers have homes), --hour=H (EndlessLook's),
+## --tour[=SECONDS] (the camera visits a close-up of each street style, a
+## field, a dock and an airship in turn, every SECONDS, 8 by default), --shots=DIR
+## (with --tour: each stop is saved as DIR/tour-NN-what.png, to prove a build),
 ## --no-villagers (the sim's counted people instead of walking villagers,
 ## scripts/city/villagers/).
 
@@ -44,6 +47,8 @@ const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const StreetNet = preload("res://scripts/city/street_net.gd")
 const Villagers = preload("res://scripts/city/villagers/villagers.gd")
+const TownPlanner = preload("res://scripts/city/villagers/town_planner.gd")
+const FieldView = preload("res://scripts/city/villagers/field_view.gd")
 const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
@@ -101,6 +106,9 @@ func _ready() -> void:
 	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
 	if WorldProfile.ids().has("mediterranean") and not "--world=" in " ".join(LaunchArgs.user_args()):
 		LaunchArgs.defaults.append("--world=mediterranean")
+	# A tour shoots at early afternoon light unless an hour is named, so its proof is readable.
+	var given := " ".join(LaunchArgs.user_args())
+	if "--tour" in given and not "--hour=" in given: LaunchArgs.defaults.append("--hour=13")
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH
 	var days := 0.0
@@ -111,6 +119,11 @@ func _ready() -> void:
 			var want := a.get_slice("=", 1)
 			path = want if want.ends_with(".json") else "res://assets/islands/%s/island.json" % want
 		elif a.begins_with("--days="): days = float(a.get_slice("=", 1))
+		elif a == "--tour": _tour_every = 8.0
+		elif a.begins_with("--tour="): _tour_every = maxf(float(a.get_slice("=", 1)), 3.0)
+		elif a.begins_with("--shots="):
+			_tour_dir = a.get_slice("=", 1)
+			DirAccess.make_dir_recursive_absolute(_tour_dir)
 	map = IslandMap.load_file(path)
 	if map == null:
 		push_error("island city: no island at %s (bake one: node run.mjs <seed> assets/islands/test_island)" % path)
@@ -224,6 +237,12 @@ func _hook_villagers() -> void:
 	vv.name = "Villagers"
 	add_child(vv)
 	vv.setup(villagers)
+	var fv := FieldView.new()
+	fv.name = "Fields"
+	add_child(fv)
+	fv.setup(villagers.fields)
+	# The villagers plan and build their own town (--no-council: only the player builds).
+	if not "--no-council" in LaunchArgs.user_args(): villagers.council = TownPlanner.new(sim, villagers)
 
 ## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.
@@ -318,6 +337,46 @@ func starter_town() -> void:
 			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
 	_ensure_food(ring)
 	starter_docks()
+	_pave_lanes()
+
+## The island's own mule paths round each village, paved as streets in the
+## village's style (street_styles.gd), so a town opens on its own lanes: the
+## longest run of path cells from near the village, walked cell to cell.
+func _pave_lanes() -> void:
+	var spots: Array[Vector2i] = [town_centre]
+	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	var paved := 0
+	for at: Vector2i in spots:
+		var start := _nearest_road(at, 20)
+		if start.x < 0 or not map.inside(start) or map.road[map.index(start)] == 0: continue
+		# Walk the path both ways from `start`, never back on itself, up to 70 cells.
+		var line: Array[Vector2i] = [start]
+		var seen := {start: true}
+		for way in 2:
+			var c := start
+			var run: Array[Vector2i] = []
+			for n in 70:
+				var next := Vector2i(-1, -1)
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+					var k := c + d
+					if map.inside(k) and map.road[map.index(k)] != 0 and not seen.has(k) and sim.building_at(k).is_empty():
+						next = k
+						break
+				if next.x < 0: break
+				seen[next] = true
+				run.append(next)
+				c = next
+			if way == 0:
+				run.reverse()
+				line = run + line
+			else:
+				line += run
+		if line.size() < 8: continue
+		var pts := PackedVector3Array()
+		for i in range(0, line.size(), 4): pts.append(map.world_at(line[i]))
+		pts.append(map.world_at(line[-1]))
+		if not streets.add(pts).is_empty(): paved += 1
+	if paved > 0: print("island city: %d village lanes paved" % paved)
 
 ## A town with no farm or fishery starves, and on steep islands neither may
 ## fit beside a road. Then the nearest spot that only lacks a road gets a short
@@ -327,26 +386,31 @@ func _ensure_food(ring: Array[Vector2i]) -> void:
 	if sim.count("farm") + sim.count("fishery") > 0: return
 	for kind: String in ["farm", "fishery"]:
 		for i in mini(ring.size(), 30000):
-			var c: Vector2i = town_centre + ring[i]
-			if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): continue
-			for r in 4:
-				var f: Dictionary = sim.fit(kind, c, r)
-				if String(f.why) != "needs a road": continue
-				var rect: Rect2i = f.rect
-				var mid := rect.get_center()
-				for e: Vector2i in [Vector2i(mid.x, rect.end.y), Vector2i(mid.x, rect.position.y - 1), Vector2i(rect.end.x, mid.y), Vector2i(rect.position.x - 1, mid.y)]:
-					var from := _nearest_road(e, 80)
-					if from.x < 0 or rect.has_point(from): continue
-					var plan: Dictionary = streets.plan(PackedVector3Array([map.world_at(from), map.world_at(e)]))
-					if String(plan.why) != "": continue
-					var crosses := false
-					for k: Vector2i in plan.cells:
-						if rect.has_point(k): crosses = true
-					if crosses: continue
-					streets.add(PackedVector3Array([map.world_at(from), map.world_at(e)]))
-					if not sim.place(kind, c, r).is_empty():
-						print("island city: the starter town's %s got its own lane (%d m)" % [kind, roundi(float(plan.length))])
-						return
+			if _lane_to(kind, town_centre + ring[i]): return
+
+## Places `kind` at `c` if the spot only lacks a road, after laying a short
+## street to it from the nearest road. True when it went down.
+func _lane_to(kind: String, c: Vector2i) -> bool:
+	if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): return false
+	for r in 4:
+		var f: Dictionary = sim.fit(kind, c, r)
+		if String(f.why) != "needs a road": continue
+		var rect: Rect2i = f.rect
+		var mid := rect.get_center()
+		for e: Vector2i in [Vector2i(mid.x, rect.end.y), Vector2i(mid.x, rect.position.y - 1), Vector2i(rect.end.x, mid.y), Vector2i(rect.position.x - 1, mid.y)]:
+			var from := _nearest_road(e, 80)
+			if from.x < 0 or rect.has_point(from): continue
+			var plan: Dictionary = streets.plan(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+			if String(plan.why) != "": continue
+			var crosses := false
+			for k: Vector2i in plan.cells:
+				if rect.has_point(k): crosses = true
+			if crosses: continue
+			streets.add(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+			if not sim.place(kind, c, r).is_empty():
+				print("island city: the starter %s got its own lane (%d m)" % [kind, roundi(float(plan.length))])
+				return true
+	return false
 
 ## The nearest road cell within `radius` of `c`, or (-1, -1).
 func _nearest_road(c: Vector2i, radius: int) -> Vector2i:
@@ -407,10 +471,17 @@ func starter_docks() -> void:
 	for at: Vector2i in spots:
 		var isl: int = g.island_of(g.nearest(at, 30))
 		if isl < 0 or done.has(isl): continue
-		var dock := _place_near("airship_dock", at, 40)
-		if not dock.is_empty():
+		if not _place_near("airship_dock", at, 40).is_empty() or _lane_near("airship_dock", at, 40):
 			done[isl] = true
-			# Its road must join the island's: the dock's door is on a road already.
+
+## Like _place_near, but for a spot that only lacks a road: it gets a lane.
+func _lane_near(kind: String, at: Vector2i, reach: int) -> bool:
+	for r in range(0, reach):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r: continue
+				if _lane_to(kind, at + Vector2i(dx, dy)): return true
+	return false
 
 ## Places `kind` at the first spot that fits on rings round `at`, out to `reach` cells.
 func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
@@ -530,6 +601,7 @@ func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
+	_tour_step(delta)
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	_flash_t = maxf(_flash_t - delta, 0.0)
@@ -538,6 +610,64 @@ func _process(delta: float) -> void:
 	if cover != null: cover.step(eye)
 	_update_ghost()
 	_update_hud()
+
+## --tour: close-ups of what the town has, in turn (see the flags above).
+var _tour: Array = []
+var _tour_i := -1
+var _tour_t := 0.0
+var _tour_every := 0.0
+var _tour_dir := ""
+
+func _tour_stops() -> Array:
+	var out: Array = []
+	var seen := {}
+	for st: Dictionary in streets.streets.values():
+		var style := String(st.get("style", ""))
+		if seen.has(style): continue
+		var path: PackedVector3Array = st.path
+		var stairs: PackedByteArray = st.stairs
+		var idx := path.size() / 2
+		for i in range(path.size() / 3, path.size() - 1):
+			if stairs[i] == 0 and stairs[maxi(i - 1, 0)] == 0 and stairs[mini(i + 1, path.size() - 2)] == 0:
+				idx = i
+				break
+		seen[style] = true
+		out.append({"what": "street-" + style, "at": path[idx], "boom": 18.0, "tilt": 0.45})
+	if villagers != null and villagers.get("fields") != null:
+		for f: Dictionary in villagers.fields.fields.values():
+			out.append({"what": "field", "at": map.world_at((f.rect as Rect2i).get_center()), "boom": 34.0, "tilt": 0.1})
+			break
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == "airship_dock":
+			out.append({"what": "dock", "at": map.world_at((b.rect as Rect2i).get_center()), "boom": 45.0, "tilt": 0.0})
+			break
+	if fleet != null and not fleet.ships.is_empty():
+		out.append({"what": "airship", "ship": 0, "boom": 60.0, "tilt": -0.1})
+	out.append({"what": "town", "at": map.world_at(town_centre), "boom": 160.0, "tilt": 0.0})
+	return out
+
+func _tour_step(delta: float) -> void:
+	if _tour_every <= 0.0 or _flying() or _at_helm(): return
+	_tour_t -= delta
+	# Save the stop just before moving on, once the camera has settled.
+	if _tour_i >= 0 and _tour_dir != "" and _tour_t <= 1.0 and _tour_t + delta > 1.0:
+		var stop: Dictionary = _tour[_tour_i]
+		var path := "%s/tour-%02d-%s.png" % [_tour_dir, _tour_i, stop.what]
+		get_viewport().get_texture().get_image().save_png(path)
+		print("island city tour: saved ", path)
+	if _tour_t > 0.0: return
+	if _tour.is_empty() or _tour_i + 1 >= _tour.size():
+		_tour = _tour_stops()
+		_tour_i = -1
+	_tour_i += 1
+	_tour_t = _tour_every
+	var stop: Dictionary = _tour[_tour_i]
+	var at: Vector3 = stop.get("at", Vector3.ZERO)
+	if stop.has("ship") and fleet.ships.size() > int(stop.ship):
+		at = fleet.ships[int(stop.ship)].pos
+	cam._tilt = float(stop.tilt)
+	cam.glide_to(at, float(stop.boom))
+	print("island city tour: ", stop.what)
 
 func _flying() -> bool:
 	return fly != null and fly.active
@@ -693,6 +823,16 @@ func _update_hud() -> void:
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
+	if villagers != null and villagers.council != null:
+		var c: RefCounted = villagers.council
+		var going: Array = []
+		for b: Dictionary in c.sites():
+			going.append("%s %s" % [String(b.kind).replace("_", " "), Types.STAGE_NAMES[int(b.stage)] if bool(b.get("done", true)) == false else "storey"])
+		var tilled := ""
+		if villagers.fields != null and not villagers.fields.fields.is_empty():
+			tilled = "   Fields %d (%d cells tilled)" % [villagers.fields.fields.size(), villagers.fields.tilled_count()]
+		_hud.text += "\nBuilding: %s   Council: %s   Built %d, streets %d%s" % [
+			", ".join(going) if not going.is_empty() else "nothing", c.last if c.last != "" else "-", c.built, c.streets, tilled]
 	if fleet != null and not fleet.docks().is_empty():
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),

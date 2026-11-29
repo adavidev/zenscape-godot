@@ -70,13 +70,36 @@ const KINDS := {
 		"wfc": "chapel", "color": Color(0.96, 0.96, 1.0),
 	},
 	# Builds airships (scripts/city/airships/airships.gd: a hull is 40 wood and
-	# 8 coin) and crews them; villagers ride them between islands.
+	# 8 coin) and crews them; villagers ride them between islands. A mast on
+	# a timber deck, so it takes hillsides (at 12 degrees, steep archipelago
+	# islands had nowhere to put one).
 	"airship_dock": {
 		"size": [3, 3], "cost": {"wood": 30, "stone": 12}, "residents": 0, "jobs": 2,
-		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 12.0,
+		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 26.0,
 		"wfc": "", "color": Color(0.62, 0.48, 0.34),
 	},
 }
+
+## --- Building in stages ---------------------------------------------------
+## What the villagers put up (scripts/city/villagers/town_planner.gd, or a
+## site the player orders) goes up a stage at a time: footings, walls (in
+## scaffolding), roof, then finished. A site holds nobody and makes nothing;
+## its jobs are BUILD_CREW builders. A finished house can take another
+## storey (raised the same way, from the walls), for STOREY_RESIDENTS more.
+const FOUNDATION := 0
+const WALLS := 1
+const ROOFED := 2
+const FINISHED := 3
+const STAGE_NAMES := ["foundations", "walls", "roof", "finished"]
+const BUILD_CREW := 3
+## Builder-days (a full crew's shift) a stage takes, per footprint cell.
+const STAGE_WORK := 0.12
+## The least a stage takes.
+const STAGE_WORK_MIN := 0.3
+const STOREY_RESIDENTS := 3
+const MAX_EXTRA_STOREYS := 2
+## What raising a storey costs.
+const STOREY_COST := {"wood": 6, "stone": 6}
 
 ## Food each resident eats a sim day.
 const FOOD_PER_RESIDENT := 1.0

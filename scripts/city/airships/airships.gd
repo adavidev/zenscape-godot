@@ -168,12 +168,21 @@ func moor_pos(dock: int, k := 0) -> Vector3:
 	p.x += side * MOOR_SPACING
 	return p
 
-## The ship moored or a hull at a dock, in slot order.
+## The ships moored at a dock, in slot order (slot 0 rides on the tower).
 func at_dock(dock: int) -> Array:
 	var out: Array = []
 	for s: Dictionary in ships:
-		if int(s.at) == dock and (s.state == "moored" or s.state == "hull"): out.append(s)
+		if int(s.at) == dock and s.state == "moored": out.append(s)
 	return out
+
+## Where a hull is built: on the ground beside the dock, its gondola's keel on
+## a cradle (HULL_LIFT is the keel's depth under the ship's axis).
+const HULL_LIFT := 8.2
+func hull_pos(dock: int) -> Vector3:
+	var p := moor_pos(dock, 0)
+	p.x += MOOR_SPACING * 1.3
+	p.y = maxf(map.ground_y(p.x, p.z), map.sea_y) + HULL_LIFT
+	return p
 
 ## The nearest ship to a world point the player could take the helm of
 ## (moored, built, nobody aboard) within `reach` m, else {}.
@@ -294,8 +303,9 @@ func _build(days: float, scale: float) -> void:
 		var rate := float(b.crew) / jobs * scale + IDLE_BUILD
 		hull.build = minf(float(hull.build) + rate * days / BUILD_DAYS, 1.0)
 		if float(hull.build) >= 1.0:
-			hull.state = "moored"
+			# Done: she lifts off the cradle and goes up to the mast.
 			built += 1
+			_route(hull, d, "home")
 
 func _afford() -> bool:
 	for g: String in SHIP_COST:
@@ -310,7 +320,7 @@ func _new_ship(d: int) -> Dictionary:
 	}
 	_next_id += 1
 	ships.append(s)
-	s.pos = moor_pos(d, at_dock(d).size() - 1)
+	s.pos = hull_pos(d)
 	return s
 
 ## Moored ships look for work: riders first, then fetching, then trade.
