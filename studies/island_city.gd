@@ -139,6 +139,9 @@ func _ready() -> void:
 			_tour_every = 7.0
 			_perf_tour = true
 		elif a == "--perf-pan": _pan_on = true
+		elif a == "--perf-pan=strip":
+			_pan_on = true
+			_pan_strip = true
 		elif a.begins_with("--perf-strip="):
 			_tour_every = 7.0
 			_perf_tour = true
@@ -812,6 +815,18 @@ var _pan_log_t := 0.0
 var _pan_ms: Array[float] = []
 var _pan_worst := [0.0, 0.0, 0.0, 0.0, 0.0]
 var _pan_built := 0
+## --perf-pan=strip: a tighter sweep (STRIP_RADIUS m) over the town itself,
+## where the wide sweep hitched, with each child of the city stopped from
+## processing in turn for STRIP_HOLD s (its last 4 s timed), to find whose
+## per-frame work it is.
+const STRIP_RADIUS := 150.0
+const STRIP_HOLD := 7.0
+var _pan_strip := false
+var _pan_nodes: Array = []
+var _pan_node_i := -1
+var _pan_node_t := 0.0
+var _pan_node_ms: Array[float] = []
+var _pan_node_proc := 0.0
 func _pan_move(delta: float) -> void:
 	if Time.get_ticks_msec() < 10000: return
 	if _pan_centre == Vector3.INF:
@@ -819,9 +834,40 @@ func _pan_move(delta: float) -> void:
 		cam._boom_to = 160.0
 		cam._tilt = 0.6
 		print("island city pan: from ", _pan_centre)
+		if _pan_strip:
+			_pan_nodes = [null]
+			for n: Node in get_children():
+				if n != cam and n.process_mode != Node.PROCESS_MODE_DISABLED: _pan_nodes.append(n)
+			_pan_nodes.append(null)
 	_pan_t += delta
-	var a := _pan_t * PAN_SPEED / PAN_RADIUS
-	cam.pivot = _pan_centre + Vector3(cos(a) - 1.0, 0.0, sin(a)) * PAN_RADIUS
+	var r := STRIP_RADIUS if _pan_strip else PAN_RADIUS
+	var a := _pan_t * PAN_SPEED / r
+	cam.pivot = _pan_centre + Vector3(cos(a) - 1.0, 0.0, sin(a)) * r
+	if not _pan_strip: return
+	_pan_node_t -= delta
+	if _pan_node_i >= 0 and _pan_node_t <= 4.0:
+		_pan_node_ms.append(delta * 1000.0)
+		_pan_node_proc = maxf(_pan_node_proc, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+	if _pan_node_t > 0.0: return
+	if _pan_node_i >= 0:
+		var was: Variant = _pan_nodes[_pan_node_i]
+		var sum := 0.0
+		var worst := 0.0
+		for m in _pan_node_ms:
+			sum += m
+			worst = maxf(worst, m)
+		print("island city pan strip: %s stopped: mean %.1f ms, worst %.0f, worst process %.1f" % ["nothing" if was == null else String((was as Node).name), sum / maxi(_pan_node_ms.size(), 1), worst, _pan_node_proc])
+		if was != null: (was as Node).process_mode = Node.PROCESS_MODE_INHERIT
+	_pan_node_ms.clear()
+	_pan_node_proc = 0.0
+	_pan_node_i += 1
+	if _pan_node_i >= _pan_nodes.size():
+		_pan_strip = false
+		print("island city pan strip: done")
+		return
+	_pan_node_t = STRIP_HOLD
+	var next: Variant = _pan_nodes[_pan_node_i]
+	if next != null: (next as Node).process_mode = Node.PROCESS_MODE_DISABLED
 
 func _pan_log(delta: float, steps: Array) -> void:
 	if _pan_centre == Vector3.INF: return
