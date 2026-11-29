@@ -14,12 +14,16 @@ extends "res://scripts/ships/battleship_model.gd"
 ## bellied to leeward.
 
 var spec: Dictionary
+var _livery := {}
+const WHITE_C := Color(0.95, 0.95, 0.92)
+const BLUE_C := Color(0.08, 0.15, 0.42)
 ## Each sail: {pivot (turns to trim), cloth (scales to furl), kind, mirror}.
 var rigs: Array[Dictionary] = []
 var _lee := 1.0
 
 func build_vessel(form: RefCounted, sp: Dictionary, livery := {}) -> void:
 	hull = form
+	_livery = livery
 	spec = sp
 	var rig: Dictionary = sp.get("rig", {})
 	_vessel_materials(livery, sp)
@@ -520,23 +524,53 @@ func _lateen(base: Vector3, h: float) -> void:
 ## red-white-red merchant flag, a yacht club's blue burgee.
 func _vessel_flags(role: String) -> void:
 	var L: float = hull.length
-	var sz := Vector2(clampf(L * 0.055, 0.7, 3.6), clampf(L * 0.035, 0.45, 2.3))
-	var img := Image.create(48, 32, false, Image.FORMAT_RGB8)
-	for y in 32:
-		for x in 48:
-			var c := Color(0.78, 0.1, 0.1) if (y < 10 or y >= 22) else Color(0.94, 0.94, 0.9)
-			if role == "yacht": c = Color(0.08, 0.15, 0.42) if absi(y - 16) > 4 and absi(x - 18) > 4 else Color(0.94, 0.94, 0.9)
-			img.set_pixel(x, y, c)
-	var ensign := _flag_mesh(ImageTexture.create_from_image(img), sz)
+	var k := clampf(L / 60.0, 0.3, 1.0)
 	var af: float = hull.half_length_aft(_deck_at(-L * 0.5))
-	ensign.position = Vector3(0.0, _deck_at(-L * 0.5) + clampf(L * 0.06, 0.8, 4.0), af - 0.3)
-	_spar(Vector3(0.0, _deck_at(-L * 0.5), af - 0.5), ensign.position + Vector3(0.0, sz.y * 0.5, -0.2), 0.04, "spar")
-	flags = [ensign]
-	var masts: Array = spec.get("rig", {}).get("masts", [])
-	if not masts.is_empty():
-		var m: Dictionary = masts[masts.size() - 1 if masts.size() > 1 else 0]
-		var pimg := Image.create(32, 4, false, Image.FORMAT_RGB8)
-		pimg.fill(Color(0.78, 0.1, 0.1) if role != "yacht" else Color(0.08, 0.15, 0.42))
-		var pen := _flag_mesh(ImageTexture.create_from_image(pimg), Vector2(clampf(L * 0.1, 1.2, 6.0), clampf(L * 0.012, 0.15, 0.5)))
-		pen.position = Vector3(0.0, _deck_at(float(m.f)) + float(m.h) + 0.2, -float(m.f) + float(m.h) * 0.04)
-		flags.append(pen)
+	var stern := Vector3(0.0, _deck_at(-L * 0.5) + clampf(L * 0.06, 0.8, 4.0) + 0.6 * k, af - 0.3)
+	_spar(Vector3(0.0, _deck_at(-L * 0.5), af - 0.5), stern + Vector3(0.0, 0.2, -0.2), 0.04, "spar")
+	var rig: Dictionary = spec.get("rig", {})
+	var masts: Array = rig.get("masts", [])
+	# Mastheads, the main (the tallest), and the gaff's peak on the aftermost
+	# fore-and-aft mast (the ensign's place under way).
+	var heads: Array = []
+	var main := 0
+	var peak := Vector3.INF
+	for i in masts.size():
+		var m: Dictionary = masts[i]
+		var f := float(m.f)
+		var h := float(m.h)
+		var rake := float(m.get("rake", 0.04 if String(m.rig) != "pole" else 0.02))
+		heads.append(Vector3(0.0, _deck_at(f) + h * cos(rake) + 0.2, -f + h * sin(rake)))
+		if h > float(masts[main].h) + 0.5: main = i
+		if String(m.rig) == "gaff" or m.get("spanker", false):
+			peak = Vector3(0.0, _deck_at(f) + h * 0.72, -f + h * 0.72 * sin(rake) + minf(float(m.get("boom", h * 0.3)) * 0.55, 8.0))
+	var bow_y := _deck_at(L * 0.49)
+	var stem := Vector3(0.0, bow_y + clampf(L * 0.03, 0.5, 2.5), -(hull.half_length_fwd(bow_y) - 0.6))
+	var fore: Vector3 = heads[0] if not heads.is_empty() else stem
+	var ball := Vector3(0.0, lerpf(bow_y, fore.y, 0.6), lerpf(stem.z, fore.z, 0.55))
+	if role == "navy":
+		var drop := float(masts[0].h) * 0.3 if not masts.is_empty() else 0.0
+		var yard := fore + Vector3(hull.beam * 0.45, -drop, 0.0)
+		navy_flags(stern, stem, peak if peak != Vector3.INF else stern, heads if not heads.is_empty() else [stern], main, yard, ball, maxf(k, 0.8))
+		return
+	var ens: Texture2D = FlagKit.yacht_ensign() if role == "yacht" else FlagKit.merchant_ensign()
+	var esz := Vector2(clampf(L * 0.06, 0.8, 3.6), clampf(L * 0.04, 0.5, 2.3))
+	var lv: Dictionary = _livery
+	var a: Color = lv.get("funnel", lv.get("top", Color.BLACK))
+	var b: Color = lv.get("boot", WHITE_C)
+	var c: Color = lv.get("band", lv.get("bottom", Color.BLACK))
+	if role == "fishing":
+		_flag(ens, esz, stern, ["moored"])
+		if not heads.is_empty():
+			var top: Color = lv.get("top", Color(0.8, 0.2, 0.1))
+			var vc := top if top.get_luminance() < 0.8 else Color(0.8, 0.2, 0.1)
+			_flag(FlagKit.vane(vc), Vector2(clampf(L * 0.12, 0.8, 1.6), 0.22), heads[main], ["moored", "neutral", "battle"])
+		set_flags("moored", Vector3(-5.0, 0.0, 0.0))
+		return
+	_flag(ens, esz, stern, ["moored"])
+	_flag(ens, esz * 0.9, peak if peak != Vector3.INF else stern, ["neutral", "battle"])
+	if not heads.is_empty():
+		var hf: Texture2D = FlagKit.burgee(a if a.get_luminance() < 0.7 else BLUE_C, b) if role == "yacht" else FlagKit.house_flag(a, c, b)
+		_flag(hf, Vector2(clampf(L * 0.04, 0.9, 2.4), clampf(L * 0.025, 0.6, 1.5)), heads[main], ["moored", "neutral", "battle"])
+	flag_set.append({"node": FlagKit.ball(self, ball, clampf(L * 0.01, 0.3, 0.6)), "stances": ["moored"]})
+	set_flags("moored", Vector3(-5.0, 0.0, 0.0))

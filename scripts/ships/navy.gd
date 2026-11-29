@@ -37,6 +37,7 @@ const Warship = preload("res://scripts/ships/warship.gd")
 const HullForm = preload("res://scripts/ships/hull_form.gd")
 const Types = preload("res://scripts/ships/ship_types.gd")
 const Model = preload("res://scripts/ships/battleship_model.gd")
+const Sailors = preload("res://scripts/ships/sailors.gd")
 const VesselModel = preload("res://scripts/ships/vessel_model.gd")
 const Wake = preload("res://scripts/ships/ship_wake.gd")
 
@@ -78,6 +79,8 @@ var _patrol := {}
 var _roads := Vector3.ZERO
 var _names := {}
 var _slot_cache := {}
+var sailors: Node3D             # the men-of-war's working parties (sailors.gd)
+var rescued := 0                 # ships refloated by _rescue (stranded, capsized)
 
 func setup(island_map: RefCounted, engine_look: Node3D = null) -> void:
 	look = engine_look
@@ -156,6 +159,11 @@ func spawn_fleet(near: Vector3, fleet: Array = Types.FLEET, seed_v := 1890) -> i
 			s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(sp.role))
 			placed += 1
 	fill_quays(true)
+	if sailors == null:
+		sailors = Sailors.new()
+		sailors.name = "Sailors"
+		add_child(sailors)
+		sailors.setup(self)
 	return placed
 
 ## The first battleships' squadron as before (tests, studies): `count` in
@@ -292,6 +300,10 @@ func _physics_process(step_dt: float) -> void:
 		b.wind = wind
 		s.prev = s.cur
 		b.steer(sdt, water, ground)
+		# Bad numbers or flung clear of the sea: refloated at once (the
+		# rest of _stranded is checked on her berth tick).
+		var o2: Vector3 = b.pos
+		if not (is_finite(o2.y) and absf(o2.y - sea_y) < 30.0): _rescue(s)
 		s.cur = b.transform()
 		s.stepped = _tick
 
@@ -392,6 +404,7 @@ func _process(delta: float) -> void:
 		var b: RefCounted = s.body
 		model.set_steam(absf(b.throttle))
 		if model.has_method("set_rig"): model.set_rig(b.sail_set, wind, b.rudder)
+		model.set_flags(stance_of(s), wind - (b.vel as Vector3))
 		var d := e.distance_to(xf.origin) if eye != null else 0.0
 		if d < 5000.0 or eye == null:
 			var bow := xf * Vector3(0.0, 0.0, -b.hull.half_length_fwd(0.0))
@@ -401,6 +414,18 @@ func _process(delta: float) -> void:
 			nd = d
 			near = s
 	_sea_wake(near)
+	if sailors != null: sailors.step(delta)
+
+## What her flags show: "battle" (a man-of-war on patrol, or cleared for
+## action at the helm), "moored" (at anchor, alongside, or lying stopped),
+## else "neutral" (under way).
+func stance_of(s: Dictionary) -> String:
+	var k := String(s.order.get("kind", ""))
+	var navy_role := String(s.get("role", "")) == "navy"
+	if navy_role and (k == "patrol" or bool(s.get("battle", false))): return "battle"
+	if k == "anchor" or k == "stop" or (k == "berth" and String(s.order.get("phase", "")) == "moored"): return "moored"
+	if k == "helm" and absf(float(s.body.speed_ahead())) < 0.3 and s.has("anchor"): return "moored"
+	return "neutral"
 
 ## The sea's own V (EndlessSea.other_track) under the nearest ship under way.
 func _sea_wake(s: Dictionary) -> void:
@@ -972,6 +997,9 @@ func _berth_tick(dt: float) -> void:
 		var s: Dictionary = ships[i]
 		var o: Dictionary = s.order
 		var k := String(o.get("kind", ""))
+		if _stranded(s) != "":
+			_rescue(s)
+			continue
 		if k == "berth":
 			if String(o.phase) != "unmoor" and not _berth_holds(s): _home(s)
 		else:
@@ -980,6 +1008,39 @@ func _berth_tick(dt: float) -> void:
 	if _berth_t <= 0.0:
 		_berth_t = BERTH_EVERY
 		fill_quays(false)
+
+## Why she can't carry on as she is ("" if she can): driven up on the land
+## or onto the works, over on her beam ends, or lost to bad numbers.
+func _stranded(s: Dictionary) -> String:
+	if String(s.order.get("kind", "")) == "helm": return ""
+	var b: RefCounted = s.body
+	var p: Vector3 = b.origin()
+	if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z)) or not (b.vel as Vector3).is_finite(): return "lost"
+	if absf(p.y - sea_y) > 12.0: return "out of the water"
+	if (b.basis() as Basis).y.y < 0.5: return "capsized"
+	if depth_at(p.x, p.z) < float(b.hull.draught) * 0.5: return "aground"
+	if harbours != null and harbours.blocks(p.x, p.z): return "on the works"
+	return ""
+
+## A stranded ship is refloated at her anchorage (a fresh one if that has
+## gone), upright and still, and lets go there.
+func _rescue(s: Dictionary) -> void:
+	var b: RefCounted = s.body
+	var hull: RefCounted = b.hull
+	var h: Vector3 = s.home
+	if not passable(h.x, h.z, hull.draught + 1.0):
+		var spot := _roads_spot(_roads, hull, String(s.role), [])
+		if spot.is_empty(): spot = _roads_spot(_roads, hull, "navy", [])
+		if not spot.is_empty():
+			s.home = spot.pos
+			s.swing = spot.swing
+	b.place(s.home, _upwind() + rng.randf_range(-0.3, 0.3))
+	s.prev = b.transform()
+	s.cur = s.prev
+	s.erase("anchor")
+	_let_go(s)
+	s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(s.role))
+	rescued += 1
 
 ## Every held berth re-checked at once (at load, after the opening days).
 func _check_berths() -> void:

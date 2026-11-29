@@ -22,6 +22,9 @@ var hull: RefCounted
 var turrets: Array[Node3D] = []
 var smoke: Array[CPUParticles3D] = []
 var flags: Array[MeshInstance3D] = []
+var flag_set: Array = []          # [{node, stances}], see flag_kit.gd
+var _stance := ""
+const FlagKit = preload("res://scripts/ships/flag_kit.gd")
 var _mats := {}
 var _st := {}
 var _t := 0.0
@@ -50,9 +53,6 @@ func build(form: RefCounted, livery := {}) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	for i in flags.size():
-		var f := flags[i]
-		f.rotation.y = 0.18 * sin(_t * 2.1 + i) - PI * 0.5
 
 ## The boilers' draw (0..1): more and darker smoke as she works up.
 func set_steam(share: float) -> void:
@@ -328,12 +328,44 @@ func _turret(f: float, aft: bool) -> Node3D:
 	return n
 
 func _flags() -> void:
-	var ensign := _flag_mesh(_ensign_texture(), Vector2(5.0, 2.5))
-	ensign.position = Vector3(0.0, _deck_at(-58.0) + 5.4, hull.half_length_aft(3.0) - 1.6)
-	var jack := _flag_mesh(_jack_texture(), Vector2(2.4, 1.2))
+	var d0 := _deck_at(0.0)
+	var top := d0 + 2.5
+	var stern := Vector3(0.0, _deck_at(-58.0) + 7.0, hull.half_length_aft(3.0) - 1.6)
 	var bow_f: float = hull.half_length_fwd(_deck_at(60.0)) - 1.0
-	jack.position = Vector3(0.0, _deck_at(59.0) + 4.3, -bow_f)
-	flags = [ensign, jack]
+	var jack_at := Vector3(0.0, _deck_at(59.0) + 5.0, -bow_f)
+	var peak := Vector3(0.0, top + 20.7, 27.8)
+	var fore := Vector3(0.0, top + 33.0 + 12.0, -21.0)
+	var main := Vector3(0.0, top + 28.0 + 12.0, 20.0)
+	navy_flags(stern, jack_at, peak, [fore, main], 1, Vector3(6.0, top + 36.5, -21.0), Vector3(0.0, top + 24.0, -24.0), 1.4)
+
+## A man-of-war's flags at her staffs, gaff and mastheads (model frame):
+## `heads` the mastheads, `main` which one flies the pennant, `yardarm` the
+## fore yardarm, `ball` the anchor ball's place; `k` scales the bunting.
+func navy_flags(stern: Vector3, jack_at: Vector3, peak: Vector3, heads: Array, main: int, yardarm: Vector3, ball: Vector3, k: float) -> void:
+	var E := FlagKit.white_ensign()
+	_flag(E, Vector2(5.0, 2.5) * k, stern, ["moored", "battle"])
+	_flag(FlagKit.jack(), Vector2(2.4, 1.2) * k, jack_at, ["moored"])
+	_flag(E, Vector2(4.4, 2.2) * k, peak, ["neutral", "battle"])
+	_flag(FlagKit.pennant(), Vector2(13.0, 0.55) * k, heads[main], ["moored", "neutral", "battle"])
+	for i in heads.size():
+		var h: Vector3 = heads[i]
+		_flag(E, Vector2(4.0, 2.0) * k, h + Vector3(0.0, -0.9 if i == main else 0.0, 0.0), ["battle"])
+	_flag(FlagKit.battle_flag(), Vector2(1.8, 1.3) * k, yardarm, ["battle"])
+	flag_set.append({"node": FlagKit.ball(self, ball, 0.9 * k), "stances": ["moored"]})
+	set_flags("moored", Vector3(-5.0, 0.0, 0.0))
+
+func _flag(tex: Texture2D, size: Vector2, at: Vector3, stances: Array) -> MeshInstance3D:
+	var n := FlagKit.flag(self, tex, size, at)
+	flag_set.append({"node": n, "stances": stances})
+	return n
+
+## Shows the flags for her stance ("moored", "neutral" or "battle") and
+## streams them in the air going past her (world velocity).
+func set_flags(stance: String, air: Vector3) -> void:
+	if flag_set.is_empty(): return
+	if stance != _stance:
+		_stance = stance
+	FlagKit.fly(flag_set, stance, transform.basis.inverse() * air)
 
 func _flag_mesh(tex: Texture2D, size: Vector2) -> MeshInstance3D:
 	var pivot := MeshInstance3D.new()
