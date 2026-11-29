@@ -110,6 +110,8 @@ var _graph_layout := -1                 # fields.layout_version the graph was bu
 var _field_plan_t := 0.0
 ## Harbour building id -> it has harbour work now (sim meta "harbours").
 var _harbour_work: Dictionary = {}
+## The town council (town_planner.gd), when hooked: plans and starts builds.
+var council: RefCounted = null
 
 ## --- Lamps ---------------------------------------------------------------
 ## Index k: road node, claim (slot + 1), lit; `lamp_ids[k]` is sim.lamps' id
@@ -138,6 +140,10 @@ func _init(city: RefCounted, seed := 0) -> void:
 	sim.set_meta("fields", fields)
 	sim.placed.connect(_on_change)
 	sim.removed.connect(_on_change)
+	# A site finished a stage: builders move on, a finished house takes people.
+	if sim.has_signal("staged"): sim.staged.connect(func(_b: Dictionary) -> void:
+		_jobs_dirty = true
+		_cap_dirty = true)
 	if sim.has_signal("lamps_changed"): sim.lamps_changed.connect(_on_lamps_changed)
 	_refresh_lamps()
 
@@ -184,9 +190,18 @@ func residents(house: int) -> int:
 
 ## Rooms left in a house.
 func room(house: int) -> int:
-	var b: Dictionary = sim.buildings.get(house, {})
-	if b.is_empty(): return 0
-	return int(Types.kind(b.kind).residents) - residents(house)
+	return int(_cap.get(house, 0)) - int(_occupants.get(house, 0))
+
+## People each house holds (sim.residents_of), kept up to date on changes.
+var _cap: Dictionary = {}
+var _cap_dirty := true
+
+func _refresh_cap() -> void:
+	_cap_dirty = false
+	_cap.clear()
+	for b: Dictionary in sim.buildings.values():
+		var n: int = sim.residents_of(b)
+		if n > 0: _cap[int(b.id)] = n
 
 ## World position of villager `i` (feet), or null indoors.
 func position_of(i: int) -> Variant:
@@ -244,6 +259,7 @@ func step(days: float) -> void:
 			if _urgent(i, day, night): _queue(i)
 	_think_some(day)
 	_tend_fields(day)
+	if council != null: council.step(day)
 	_life(days, day)
 	if _jobs_dirty: _assign_jobs()
 	_crews()
@@ -632,7 +648,11 @@ func _tick_action(i: int, a: int, days: float, _day: float) -> void:
 		Defs.SLEEP_ROUGH: energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * Defs.ROUGH_SHARE * days, 1.0)
 		Defs.RECOVER: health[i] = minf(health[i] + Defs.RECOVER_GAIN * days, 1.0)
 		Defs.CHAT: social[i] = minf(social[i] + Defs.CHAT_GAIN * days, 1.0)
-		Defs.WORK, Defs.FIELDWORK, Defs.HARBOURWORK: present[job[i]] = int(present.get(job[i], 0)) + 1
+		Defs.WORK, Defs.FIELDWORK, Defs.HARBOURWORK:
+			if job[i] == 0:
+				_fail(i)
+				return
+			present[job[i]] = int(present.get(job[i], 0)) + 1
 		Defs.COURT:
 			if partner[i] >= 0: act_t[i] = 0.0
 	act_t[i] -= days
@@ -836,7 +856,9 @@ func _avail(i: int, day: float) -> int:
 	if home[i] != 0 or _room_max < 1: off |= (1 << Defs.FIND_HOME)
 	if partner[i] < 0 or _room_max < 3 + kids[i]: off |= (1 << Defs.MOVE_HOUSE)
 	if not adult or partner[i] < 0 or kids[i] >= Defs.MAX_CHILDREN or child_cd[i] > 0.0 or not _food_rich: off |= (1 << Defs.HAVE_CHILD)
-	if home[i] != 0: off |= (1 << Defs.SLEEP_ROUGH)
+	# Rough sleep is for the homeless, and for a rider worn out far from home
+	# (stranded at a dock, waiting on a ship).
+	if home[i] != 0 and not (energy[i] < Defs.STRANDED_TIRED and _away(i, home[i])): off |= (1 << Defs.SLEEP_ROUGH)
 	# Airships: a ride only to a home or job on another island with a dock
 	# there, from a dock on this one.
 	var ride_home := false
@@ -1015,7 +1037,7 @@ func _free_house(n: int, i: int) -> int:
 	var best := 0
 	var bd := INF
 	for b: Dictionary in sim.buildings.values():
-		if int(Types.kind(b.kind).residents) <= 0 or room(int(b.id)) < n: continue
+		if not _cap.has(int(b.id)) or room(int(b.id)) < n: continue
 		if _door(int(b.id)) < 0: continue
 		var d := Vector2(b.door - here).length_squared()
 		if _away(i, int(b.id)): d *= Defs.AWAY_PENALTY
@@ -1089,7 +1111,8 @@ func _world_cache() -> void:
 	for b: Dictionary in sim.buildings.values():
 		if b.kind == "press" or b.kind == "market": _fuel_store = true
 		if b.kind == "market" or b.kind == "chapel": _squares.append(int(b.id))
-		if int(Types.kind(b.kind).residents) > 0: _room_max = maxi(_room_max, room(int(b.id)))
+	if _cap_dirty: _refresh_cap()
+	for id: int in _cap: _room_max = maxi(_room_max, int(_cap[id]) - int(_occupants.get(id, 0)))
 	_field_work.clear()
 	if _graph_layout == fields.layout_version and Defs.is_workday(float(sim.day)):
 		for f: Dictionary in fields.fields.values():
@@ -1099,7 +1122,7 @@ func _world_cache() -> void:
 	var hb := _harbours()
 	if hb != null and Defs.is_workday(float(sim.day)):
 		for b: Dictionary in sim.buildings.values():
-			if b.kind == "harbour": _harbour_work[int(b.id)] = hb.has_task(int(b.id))
+			if b.kind == "harbour" and not sim.is_site(b): _harbour_work[int(b.id)] = hb.has_task(int(b.id))
 	_lamps_free = 0
 	for k in lamp_node.size():
 		if lamp_lit[k] == 0 and lamp_claim[k] == 0: _lamps_free += 1
@@ -1168,7 +1191,7 @@ func _refresh_lamps() -> void:
 		# Every FALLBACK_LAMP_SPACING cells along the roads, none closer.
 		var taken := {}
 		var sp := Defs.FALLBACK_LAMP_SPACING
-		for k in graph.size():
+		for k in graph.field_from:
 			var c: Vector2i = graph.cell_of(k)
 			var key := Vector2i(c.x / sp, c.y / sp)
 			if taken.has(key): continue
@@ -1330,10 +1353,19 @@ func _landing() -> int:
 func _assign_jobs() -> void:
 	_jobs_dirty = false
 	_workers.clear()
+	# A job on another island goes to someone from there, or to someone who
+	# can move there: never to a commuter from an island away when the job's
+	# island has no houses (they'd live on the ships and wear out at docks).
+	if _cap_dirty: _refresh_cap()
+	var housed := {}
+	for h: int in _cap.keys(): housed[graph.island_of(_door(h))] = true
 	for i in alive.size():
 		if alive[i] == 0 or job[i] == 0: continue
 		var b: Dictionary = sim.buildings.get(job[i], {})
-		if b.is_empty() or age[i] < Defs.ADULT_AGE or int(_workers.get(job[i], 0)) >= int(Types.kind(b.kind).jobs):
+		var j_isl: int = graph.island_of(_door(job[i])) if not b.is_empty() else -1
+		var from: int = graph.island_of(_door(home[i])) if home[i] != 0 else island_here(i)
+		var stranded: bool = not b.is_empty() and sim.job_kind(b) != "site" and _apart(from, j_isl) and not housed.has(j_isl)
+		if b.is_empty() or stranded or age[i] < Defs.ADULT_AGE or int(_workers.get(job[i], 0)) >= sim.jobs_of(b):
 			job[i] = 0
 			continue
 		_workers[job[i]] = int(_workers.get(job[i], 0)) + 1
@@ -1354,18 +1386,22 @@ func _assign_jobs() -> void:
 	for kind: String in CitySim.JOB_ORDER:
 		for id: int in ids:
 			var b: Dictionary = sim.buildings[id]
-			if b.kind != kind: continue
-			var free: int = int(Types.kind(kind).jobs) - int(_workers.get(id, 0))
+			if sim.job_kind(b) != kind: continue
+			var free: int = sim.jobs_of(b) - int(_workers.get(id, 0))
 			var b_isl: int = graph.island_of(_door(id)) if free > 0 else -1
 			while free > 0 and not idle.is_empty():
 				var pick := 0
 				var bd := INF
 				for k in idle.size():
 					var d := Vector2(idle_at[k] - b.door).length_squared()
-					if _apart(idle_isl[k], b_isl): d *= Defs.AWAY_PENALTY
+					if _apart(idle_isl[k], b_isl):
+						# Builders may fly out to raise the first houses.
+						if not housed.has(b_isl) and kind != "site": continue
+						d *= Defs.AWAY_PENALTY
 					if d < bd:
 						bd = d
 						pick = k
+				if bd == INF: break
 				var who := idle[pick]
 				moved.append(who)
 				idle[pick] = idle[idle.size() - 1]
@@ -1395,7 +1431,7 @@ func _settle_near_work(who: Array[int]) -> void:
 		var bd := now * 0.5
 		for b: Dictionary in sim.buildings.values():
 			var id := int(b.id)
-			if id == home[i] or int(Types.kind(b.kind).residents) <= 0 or room(id) < members.size(): continue
+			if id == home[i] or not _cap.has(id) or room(id) < members.size(): continue
 			var d := Vector2(b.door - work).length()
 			if d < bd and _door(id) >= 0 and not _apart(graph.island_of(_door(id)), work_isl):
 				bd = d
@@ -1415,6 +1451,8 @@ func shift_scale() -> float:
 
 func _on_change(b: Dictionary) -> void:
 	_graph_dirty = true
+	_jobs_dirty = true
+	_cap_dirty = true
 	if b.is_empty() or int(b.get("id", 0)) <= 0: return
 	if sim.buildings.has(b.id): return
 	# A building came down: its people are out on the street, its workers idle.

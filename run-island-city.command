@@ -13,10 +13,17 @@ fi
 
 # --archipelago[=SEED]: bake a fresh group of islands (random seed unless one is
 # given) into assets/islands/archipelago/ with tools/islandgen, and play on it.
+# --adriatic[=SEED]: the same with the Dalmatian coast's islands (long karst
+# islands in rows, the Kornati's islets, or two islands across a channel).
+# Either takes a layout after the seed: --adriatic=7:dalmatian, --archipelago=:ring.
 args=()
 for a in "$@"; do
-  if [[ "$a" == --archipelago || "$a" == --archipelago=* ]]; then
-    seed="${a#--archipelago}"; seed="${seed#=}"
+  if [[ "$a" == --archipelago || "$a" == --archipelago=* || "$a" == --adriatic || "$a" == --adriatic=* ]]; then
+    kind="${a%%=*}"; kind="${kind#--}"
+    seed="${a#--$kind}"; seed="${seed#=}"
+    # SEED may carry a layout: --adriatic=7:dalmatian, --archipelago=:ring.
+    want=""
+    if [[ "$seed" == *:* ]]; then want=":${seed#*:}"; seed="${seed%%:*}"; fi
     [[ -z "$seed" ]] && seed=$(( RANDOM * 32768 + RANDOM ))
     NODE_BIN="${NODE_BIN:-$(command -v node || ls /opt/homebrew/bin/node /usr/local/bin/node 2>/dev/null | head -1)}"
     if [[ -z "$NODE_BIN" ]]; then
@@ -24,10 +31,10 @@ for a in "$@"; do
       if [[ -t 0 ]]; then read -r "launch_reply?Press Return to close this window."; fi
       exit 1
     fi
-    print -r -- "Baking an archipelago, seed $seed"
-    bake_out=$("$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" archipelago) || exit 1
+    print -r -- "Baking an archipelago ($kind), seed $seed"
+    bake_out=$("$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" "$kind$want") || exit 1
     layout=$(print -r -- "$bake_out" | /usr/bin/sed -n 's/.*"layout": *"\([a-z]*\)".*/\1/p' | head -1)
-    print -r -- "Archipelago seed $seed, layout ${layout:-unknown}"
+    print -r -- "Archipelago ($kind) seed $seed, layout ${layout:-unknown}"
     args+=("--island=archipelago")
   else
     args+=("$a")

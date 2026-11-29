@@ -47,6 +47,7 @@ const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const StreetNet = preload("res://scripts/city/street_net.gd")
 const Villagers = preload("res://scripts/city/villagers/villagers.gd")
+const TownPlanner = preload("res://scripts/city/villagers/town_planner.gd")
 const FieldView = preload("res://scripts/city/villagers/field_view.gd")
 const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
@@ -58,6 +59,8 @@ const AirshipView = preload("res://scripts/city/airships/airship_view.gd")
 const AirshipPilot = preload("res://scripts/city/airships/airship_pilot.gd")
 const Harbours = preload("res://scripts/city/harbour/harbours.gd")
 const HarbourView = preload("res://scripts/city/harbour/harbour_view.gd")
+const Navy = preload("res://scripts/ships/navy.gd")
+const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -97,6 +100,9 @@ var fleet: RefCounted
 var helm: Node3D
 ## The harbours (scripts/city/harbour/): built out by the villagers, round by round.
 var harbours: RefCounted
+## The battleship squadron in the harbour (scripts/ships/) and its helm (N).
+var navy: Node3D
+var ship_helm: Node3D
 var _flash := ""
 var _flash_t := 0.0
 
@@ -104,6 +110,9 @@ func _ready() -> void:
 	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
 	if WorldProfile.ids().has("mediterranean") and not "--world=" in " ".join(LaunchArgs.user_args()):
 		LaunchArgs.defaults.append("--world=mediterranean")
+	# A tour shoots at early afternoon light unless an hour is named, so its proof is readable.
+	var given := " ".join(LaunchArgs.user_args())
+	if "--tour" in given and not "--hour=" in given: LaunchArgs.defaults.append("--hour=13")
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH
 	var days := 0.0
@@ -163,6 +172,7 @@ func _ready() -> void:
 	helm.name = "Helm"
 	add_child(helm)
 	helm.setup(map)
+	if not "--no-ships" in args: _build_navy()
 	_build_hud()
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
@@ -217,6 +227,20 @@ func _build_world(plain: bool) -> void:
 
 ## Walking villagers (scripts/city/villagers/): they take over the sim's
 ## people, eating and crews, and light the street lamps at dusk.
+## A squadron of pre-dreadnought battleships steaming round open water off
+## the starter town, on real buoyancy (scripts/ships/navy.gd); N takes command.
+func _build_navy() -> void:
+	navy = Navy.new()
+	navy.name = "Navy"
+	add_child(navy)
+	navy.setup(map, look)
+	navy.eye = cam
+	if not navy.spawn_squadron(cam.pivot, 3): print("island city: no open water deep enough for the battleships")
+	ship_helm = ShipHelm.new()
+	ship_helm.name = "ShipHelm"
+	add_child(ship_helm)
+	ship_helm.setup(navy)
+
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
 	sim.villagers = villagers
@@ -229,6 +253,8 @@ func _hook_villagers() -> void:
 	fv.name = "Fields"
 	add_child(fv)
 	fv.setup(villagers.fields)
+	# The villagers plan and build their own town (--no-council: only the player builds).
+	if not "--no-council" in LaunchArgs.user_args(): villagers.council = TownPlanner.new(sim, villagers)
 
 ## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.
@@ -516,6 +542,13 @@ func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_N and not _flying() and not _at_helm():
+			_toggle_ship()
+			return
+		if _at_ship():
+			if e.physical_keycode == KEY_ESCAPE: _toggle_ship()
+			elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
+			return
 		if e.physical_keycode == KEY_G and not _flying():
 			_toggle_helm()
 			return
@@ -533,7 +566,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.physical_keycode == KEY_TAB:
 			_next_village()
 			return
-	if _flying() or _at_helm(): return
+	if _flying() or _at_helm() or _at_ship(): return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_B:
 			_order_ship()
@@ -614,7 +647,8 @@ func _process(delta: float) -> void:
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
 	_tour_step(delta)
-	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else cam)
+	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
+	if navy != null: navy.eye = eye
 	_flash_t = maxf(_flash_t - delta, 0.0)
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
 	if land != null: land.step(eye.global_position)
@@ -691,6 +725,28 @@ func _flying() -> bool:
 func _at_helm() -> bool:
 	return helm != null and helm.active
 
+func _at_ship() -> bool:
+	return ship_helm != null and ship_helm.active
+
+## N: command of the battleship nearest the camera, or (in command) hand her
+## back to her captain, who takes her back to the squadron's patrol.
+func _toggle_ship() -> void:
+	if navy == null or navy.ships.is_empty():
+		_say("No battleships here (no open water deep enough off this island)")
+		return
+	if not _at_ship():
+		tool = ""
+		demolishing = false
+		drawing.clear()
+		view.hide_ghost()
+		street_view.hide_preview()
+		ship_helm.begin(navy.nearest(cam.pivot))
+		return
+	var got: Array = ship_helm.end()
+	cam.yaw = float(got[1])
+	cam.look_at_point(got[0])
+	cam.current = true
+
 ## G: the helm of the nearest moored airship to the city camera, or (at the
 ## helm) let go: moored at a dock in reach, else it flies itself to the nearest.
 func _toggle_helm() -> void:
@@ -756,6 +812,9 @@ func _next_village() -> void:
 	cam.glide_to(map.world_at(Vector2i(int(v.x), int(v.y))), 220.0)
 
 func _update_ghost() -> void:
+	if _at_ship():
+		_tip.text = "In command  ·  W/S ring the telegraph up/down, A/D rudder (hold Shift to leave it over), X stop engines, right mouse looks  ·  " + ship_helm.status() + "  ·  N or Esc hands her back"
+		return
 	if _at_helm():
 		_tip.text = "At the helm  ·  W/S ahead and astern, A/D turn, Space rise, Shift sink, hold Ctrl for full speed, right mouse looks  ·  %d m/s  ·  G or Esc lets go (moors at a dock in reach)" % roundi(absf(helm.speed))
 		if _flash_t > 0.0: _tip.text = _flash + "  ·  " + _tip.text
@@ -789,7 +848,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  J harbour  K lime kiln  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  J harbour  K lime kiln  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship  ·  N command a battleship"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:
@@ -814,6 +873,16 @@ func _update_hud() -> void:
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
+	if villagers != null and villagers.council != null:
+		var c: RefCounted = villagers.council
+		var going: Array = []
+		for b: Dictionary in c.sites():
+			going.append("%s %s" % [String(b.kind).replace("_", " "), Types.STAGE_NAMES[int(b.stage)] if bool(b.get("done", true)) == false else "storey"])
+		var tilled := ""
+		if villagers.fields != null and not villagers.fields.fields.is_empty():
+			tilled = "   Fields %d (%d cells tilled)" % [villagers.fields.fields.size(), villagers.fields.tilled_count()]
+		_hud.text += "\nBuilding: %s   Council: %s   Built %d, streets %d%s" % [
+			", ".join(going) if not going.is_empty() else "nothing", c.last if c.last != "" else "-", c.built, c.streets, tilled]
 	if fleet != null and not fleet.docks().is_empty():
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),

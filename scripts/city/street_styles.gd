@@ -10,6 +10,8 @@ extends RefCounted
 ##                    risers of upright stones.
 ##   italian_ligurian rissëu: sea pebbles set on edge in black and white
 ##                    diamonds with a red band, lime-bedded, slate steps.
+##   dalmatian_stone  long slabs of pale Brač limestone, worn smooth and
+##                    close-jointed, with a kerb of the same (Dalmatian kale).
 ##   italian_amalfi   basalt setts, small and dark, between pale limestone
 ##                    kerbs; a cordonata of low, deep limestone steps.
 ##
@@ -37,6 +39,12 @@ const STYLES := {
 		"bed": Color(0.70, 0.67, 0.60), "stones": [Color(0.80, 0.79, 0.75), Color(0.12, 0.12, 0.13), Color(0.60, 0.24, 0.18)],
 		"kerb": 0.3, "kerb_col": Color(0.38, 0.38, 0.40),
 		"tread": Color(0.40, 0.40, 0.42), "riser": Color(0.30, 0.30, 0.32), "nose": Color(0.46, 0.46, 0.48),
+	},
+	"dalmatian_stone": {
+		"name": "Dalmatian limestone", "tile": Vector2(0.9, 0.5), "joint": 0.03, "jitter": 0.5,
+		"bed": Color(0.62, 0.60, 0.55), "stones": [Color(0.88, 0.86, 0.80), Color(0.83, 0.81, 0.75), Color(0.92, 0.90, 0.85)],
+		"kerb": 0.25, "kerb_col": Color(0.76, 0.74, 0.68),
+		"tread": Color(0.86, 0.84, 0.78), "riser": Color(0.70, 0.68, 0.62), "nose": Color(0.92, 0.90, 0.85),
 	},
 	"italian_amalfi": {
 		"name": "basalt setts", "tile": Vector2(0.36, 0.3), "joint": 0.045, "jitter": 0.15,

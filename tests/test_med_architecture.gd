@@ -63,6 +63,7 @@ func _buildings() -> void:
 	var lib := Kit.library()
 	var seen := {}
 	var blocked := []
+	var no_bell := 0
 	var doubled := 0
 	for kind in Arch.TYPES:
 		for style in Arch.STYLES:
@@ -83,7 +84,12 @@ func _buildings() -> void:
 							if m.moduleId.ends_with("/roof_dome"): domes += 1
 							seen[String(m.moduleId).get_slice("/",1)] = true
 							deepest = maxi(deepest,m.level)
-						if kind == "chapel": chapels += 1
+						if kind == "chapel" and style != "dalmatian_stone": chapels += 1
+						if kind == "chapel" and style == "dalmatian_stone":
+							var bells := 0
+							for m in b.modules:
+								if String(m.moduleId).ends_with("/bell_tower") or String(m.moduleId).ends_with("/bell_gable"): bells += 1
+							if bells != 1: no_bell += 1
 						if slope >= 3.5 and deepest >= 2: stepped += 1
 						if b.foundation.size() != size.x*size.y: check(false,"The foundation has a height a cell")
 						if s == 0:
@@ -94,9 +100,10 @@ func _buildings() -> void:
 	check(off_plot.is_empty(),"Every piece stands on its plot (%d off)" % off_plot.size())
 	check(unknown.is_empty(),"Every piece is in the kit (%s)" % [unknown.keys()])
 	check(fallbacks*50 <= n,"The solver rarely gives up (%d of %d)" % [fallbacks,n])
-	check(domes == chapels,"Every chapel has its one dome (%d domes, %d chapels)" % [domes,chapels])
+	check(domes == chapels,"Every chapel but Dalmatia's has its one dome (%d domes, %d chapels)" % [domes,chapels])
+	check(no_bell == 0,"Every Dalmatian chapel has one campanile or bell gable (%d without)" % no_bell)
 	check(stepped > 0,"Houses on a steep plot step down it")
-	for id in ["garden","court_steps","court","stair","wall_loggia"]:
+	for id in ["garden","court_steps","court","stair","wall_loggia","bell_tower"]:
 		check(seen.has(id),"Some houses have a %s" % id)
 	for id in Kit.PIECES:
 		if id.begins_with("yard_") or id.begins_with("edge_") or id in ["wall_vine","line_across"]: check(seen.has(id),"Some yards have a %s" % id)

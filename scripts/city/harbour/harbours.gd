@@ -346,7 +346,8 @@ func _sorted_ids() -> Array:
 	return ids
 
 func _wants_round(h: Dictionary, day: float) -> bool:
-	if not sim.buildings.has(int(h.building)): return false
+	var b: Dictionary = sim.buildings.get(int(h.building), {})
+	if b.is_empty() or (sim.has_method("is_site") and sim.is_site(b)): return false
 	var r := int(h.round)
 	if r < 0: return true
 	if r + 1 >= REACHES.size() or day < float(h.planned_day) + 1.0: return false
@@ -362,7 +363,7 @@ func _work_abstract(days: float) -> void:
 	for id: int in _sorted_ids():
 		var h: Dictionary = harbours[id]
 		var b: Dictionary = sim.buildings.get(int(h.building), {})
-		if b.is_empty() or int(b.crew) <= 0: continue
+		if b.is_empty() or int(b.crew) <= 0 or (sim.has_method("is_site") and sim.is_site(b)): continue
 		_abstract[id] = float(_abstract.get(id, 0.0)) + days * float(b.crew) * 0.3
 		while float(_abstract[id]) > 0.0:
 			var t := _best_task(h, -1, Vector2i(h.anchor))

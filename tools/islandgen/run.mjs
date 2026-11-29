@@ -5,8 +5,9 @@ import { deflateSync } from 'node:zlib';
 
 const seed = +(process.argv[2] ?? 1337);
 const out = process.argv[3] ?? '.';
-// round | long | twin | caldera (default: from the seed) | archipelago[:LAYOUT]
-// (satellites, chain, arc, ring, scatter, twins; default: from the seed)
+// round | long | twin | caldera (default: from the seed) | archipelago[:LAYOUT] | adriatic[:LAYOUT]
+// (archipelago: satellites, chain, arc, ring, scatter, twins; adriatic: dalmatian,
+// kornati, channels; default: from the seed)
 const [shape, layout] = (process.argv[4] ?? '').split(':').map((s) => s || undefined);
 mkdirSync(out, { recursive: true });
 const world = generateIsland({ seed, shape, layout });
@@ -18,7 +19,7 @@ const { width: W, height: H, heights, terrain, vegetation, road, style, plots } 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const TC = { sea: '#1F8FA6', beach: '#E8D9B5', cliff: '#8C5A44', terrace: '#A08A5E', buildable: '#8E9460', rock: '#A39E93', harbor: '#BFB5A3' };
 const VC = { olive: '#6F7D4A', cypress: '#2F4A2A', maquis: '#5E6B3A', vineyard: '#7A8A3A', stone_pine: '#3D5A30', prickly_pear: '#7FA36A', wheat: '#D9B65A' };
-const SC = { greek_cycladic: '#F5F3EE', italian_amalfi: '#E3B04B', italian_ligurian: '#E7A3A0', hydra_stone: '#9A9387' };
+const SC = { greek_cycladic: '#F5F3EE', italian_amalfi: '#E3B04B', italian_ligurian: '#E7A3A0', hydra_stone: '#9A9387', dalmatian_stone: '#D9CBB0' };
 const S = 2, PW = W * S, PH = H * S;
 const px = new Uint8Array(PW * PH * 3);
 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {

@@ -1,0 +1,94 @@
+extends Node3D
+## The player in command of a warship (navy.gd ship): you ring the engine
+## telegraph and put the rudder over, and the physics does the rest, so she
+## takes a minute to get under way, carries her way when stopped, heels out
+## of a turn and pitches into the swell. A chase camera rides with her.
+##
+## Keys: W/S ring the telegraph up or down a step (Full astern .. Flank),
+## A/D put the rudder over while held (it comes back amidships when let go,
+## unless Shift is held to leave it where it is), X stops the engines, right
+## mouse drags the camera round, the wheel zooms.
+
+const Warship = preload("res://scripts/ships/warship.gd")
+
+var navy: Node3D
+var ship: Dictionary = {}
+var camera: Camera3D
+var active := false
+var _orbit := Vector2(0.4, 0.22)
+var _dist := 190.0
+var _eye := Vector3.ZERO
+
+func setup(fleet: Node3D) -> void:
+	navy = fleet
+	camera = Camera3D.new()
+	camera.name = "ShipCamera"
+	camera.fov = 55.0
+	camera.near = 0.5
+	camera.far = 14000.0
+	add_child(camera)
+
+func begin(s: Dictionary) -> void:
+	ship = s
+	s["was"] = s.order
+	s.order = {"kind": "helm"}
+	_eye = _want_eye()
+	camera.current = true
+	active = true
+	_frame(1.0)
+
+## Lets go: she goes back to her patrol. Returns [where she is, heading].
+func end() -> Array:
+	active = false
+	ship.order = ship.get("was", {"kind": "stop"})
+	var b: RefCounted = ship.body
+	return [b.origin(), b.yaw()]
+
+func _physics_process(_dt: float) -> void:
+	if not active or ship.is_empty(): return
+	var b: RefCounted = ship.body
+	var turn := 0.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): turn += 1.0
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): turn -= 1.0
+	if turn != 0.0: b.rudder_order = turn * Warship.RUDDER_MAX
+	elif not Input.is_physical_key_pressed(KEY_SHIFT): b.rudder_order = 0.0
+
+func _process(delta: float) -> void:
+	if active: _frame(delta)
+
+func _want_eye() -> Vector3:
+	var b: RefCounted = ship.body
+	var h: float = b.yaw() + _orbit.x
+	var back := Vector3(sin(h), 0.0, cos(h))
+	var p: Vector3 = (ship.model as Node3D).global_position
+	var eye := p + back * cos(_orbit.y) * _dist + Vector3.UP * (sin(_orbit.y) * _dist + 10.0)
+	eye.y = maxf(eye.y, float(navy.water.call(eye.x, eye.z)) + 4.0)
+	return eye
+
+func _frame(delta: float) -> void:
+	_eye = _eye.lerp(_want_eye(), clampf(delta * 3.0, 0.0, 1.0))
+	var at: Vector3 = (ship.model as Node3D).global_position + Vector3.UP * 10.0
+	if (at - _eye).length() < 0.1: return
+	camera.global_transform = Transform3D(Basis.looking_at(at - _eye, Vector3.UP), _eye)
+
+## The helm's line for the HUD.
+func status() -> String:
+	var b: RefCounted = ship.body
+	var r := rad_to_deg(b.rudder)
+	return "%s  ·  %s  ·  %.1f kn  ·  rudder %s  ·  heel %.1f°  pitch %.1f°%s" % [b.name, b.order_name(), b.knots(),
+		"amidships" if absf(r) < 1.0 else "%d° %s" % [roundi(absf(r)), "starboard" if r > 0.0 else "port"],
+		rad_to_deg(b.heel()), rad_to_deg(b.trim()), "  ·  AGROUND" if b.grounded > 0.0 else ""]
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not active: return
+	var b: RefCounted = ship.body
+	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_W or e.physical_keycode == KEY_UP: b.ring(b.telegraph + 1)
+		elif e.physical_keycode == KEY_S or e.physical_keycode == KEY_DOWN: b.ring(b.telegraph - 1)
+		elif e.physical_keycode == KEY_X: b.ring(0)
+	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_orbit.x -= e.relative.x * 0.005
+		_orbit.y = clampf(_orbit.y + e.relative.y * 0.004, -0.05, 1.3)
+	if e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP: _dist = maxf(_dist * 0.9, 60.0)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: _dist = minf(_dist * 1.1, 700.0)
