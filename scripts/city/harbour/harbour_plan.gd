@@ -136,8 +136,9 @@ static func _meets(a: int, b: int) -> bool:
 ## piers reach, and how far out the piers run.
 const SPAN := [7, 11, 16, 21]
 const PIER_LEN := [4, 6, 8, 9]
-## Piers stand every PIER_STEP cells along the quay.
-const PIER_STEP := 5
+## Piers stand every PIER_STEP cells (3 m) along the quay: slips of 15 m or
+## more between tee heads, 21 m between plain ones, for boats to lie in.
+const PIER_STEP := 8
 ## The breakwater's two arms come off the shore this far either side of the
 ## anchor, and close the basin this far out past the furthest shore.
 const FLANK := 17
@@ -366,39 +367,44 @@ static func _layout(anchor: Vector2i, depth: Callable, size: Vector2i) -> Dictio
 			if side > 0: st = 3
 			sketch[c] = _mole_for(sides)
 			stage[c] = st
-	# The quay along the shore, inside the flanks first, then beyond.
-	# Where the shore steps out from one line to the next, the quay runs
-	# on along it, so the wall is unbroken.
+	# Piers every PIER_STEP cells along the shore, centred on the anchor.
+	var u0 := 0
+	while u0 - PIER_STEP >= -SPAN[SPAN.size() - 1] + 1: u0 -= PIER_STEP
+	var near_flank := func(u: int) -> bool: return front > 0 and absi(absi(u) - FLANK) <= 2
+	# The quay: a straight wall in front of each pier's stretch of shore
+	# (reclaimed ground behind it, as the period built them), so boats lie
+	# along a face, not in a staircase. It stops short of the breakwater's
+	# arms and keeps clear water off the front.
+	var run_front := {}
+	for u in range(-reach_u + 2, reach_u - 1):
+		if not shore.has(u) or near_flank.call(u): continue
+		var r := roundi(float(u - u0) / PIER_STEP)
+		run_front[r] = maxi(int(run_front.get(r, -99)), int(shore[u]))
 	var quay_end := {}
 	for u in range(-reach_u + 2, reach_u - 1):
-		if not shore.has(u): continue
+		if not shore.has(u) or near_flank.call(u): continue
 		var v: int = shore[u]
 		var st: int = span_stage.call(u)
 		if st > 3: continue
-		var last := v
-		for nb in [u - 1, u + 1]:
-			if shore.has(nb) and span_stage.call(nb) <= 3: last = maxi(last, int(shore[nb]) - 1)
-		last = mini(last, v + 6)
+		var r := roundi(float(u - u0) / PIER_STEP)
+		var last: int = clampi(int(run_front[r]), v, v + 4)
 		for vv in range(v, last + 1):
-			if front > 0 and vv >= front - 2: break
+			if front > 0 and vv >= front - 7: break
 			var c: Vector2i = at.call(u, vv)
 			if float(depth.call(c)) >= DEEPEST[Kind.QUAYK]: break
 			put.call(u, vv, QUAY, st)
 			quay_end[u] = vv
-	# Piers, straight out from the quay every PIER_STEP cells, the longer
-	# ones with a tee at the head.
+	# Piers, straight out from the quay, the longer ones with a tee at the
+	# head; their tips keep well clear of the breakwater.
 	var run := JETTY_NS if nd == 0 or nd == 2 else JETTY_EW
-	var u0 := 0
-	while u0 - PIER_STEP >= -SPAN[SPAN.size() - 1] + 1: u0 -= PIER_STEP
 	var slip_done := 0
 	for u in range(u0, SPAN[SPAN.size() - 1], PIER_STEP):
-		if absi(u) >= FLANK - 1 and absi(u) <= FLANK + 1: continue
-		if not shore.has(u): continue
+		if absi(absi(u) - FLANK) <= 3 or not shore.has(u): continue
 		var st: int = span_stage.call(u)
 		if st > 3: continue
 		var v0: int = int(quay_end.get(u, int(shore[u]) - 1))
 		var length: int = PIER_LEN[st]
-		var limit := front - 3 if front > 0 and absi(u) < FLANK else v0 + length
+		var limit := front - 6 if front > 0 and absi(u) < FLANK else v0 + length
 		var tip := v0
 		for v in range(v0 + 1, mini(v0 + length, limit) + 1):
 			var dd := float(depth.call(at.call(u, v)))
