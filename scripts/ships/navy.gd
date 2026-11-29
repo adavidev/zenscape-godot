@@ -120,7 +120,8 @@ func anchorage(near: Vector3) -> Dictionary:
 func _clear_circle(c: Vector3, radius: float, need: float, n := 28) -> bool:
 	for k in n:
 		var a := TAU * k / n
-		for rr: float in [radius - minf(70.0, radius * 0.3), radius, radius + minf(70.0, radius * 0.3)]:
+		# Inside too: a pier head well within her swing is as bad as one on it.
+		for rr: float in [radius * 0.25, radius * 0.5, radius - minf(70.0, radius * 0.3), radius, radius + minf(70.0, radius * 0.3)]:
 			var p := c + Vector3(cos(a), 0.0, sin(a)) * rr
 			if not passable(p.x, p.z, need): return false
 	return true
@@ -146,6 +147,7 @@ func spawn_fleet(near: Vector3, fleet: Array = Types.FLEET, seed_v := 1890) -> i
 			spots.append([spot.pos, spot.swing])
 			var s := add_vessel(kind, spot.pos, _upwind() + rng.randf_range(-0.3, 0.3))
 			s.home = spot.pos
+			s.swing = spot.swing
 			_let_go(s)
 			s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(sp.role))
 			placed += 1
@@ -190,6 +192,7 @@ func _roads_spot(near: Vector3, hull: RefCounted, role: String, spots: Array) ->
 		for k in n:
 			var a := off + TAU * k / n
 			var c := near + Vector3(cos(a), 0.0, sin(a)) * r0
+			c.y = sea_y     # `near` is the camera's pivot, up on the land: spots compare flat
 			var d := depth_at(c.x, c.z)
 			if d < need or d > most: continue
 			if harbours != null and harbours.blocks(c.x, c.z): continue
@@ -756,7 +759,7 @@ func berth_slots(hull: RefCounted) -> Array:
 			var centre := bow + t * sh
 			var sl := {"centre": centre, "along": -face, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "beam": hull.beam, "run": run_in(hull), "bows": true}
 			if _clashes(sl, out): continue
-			if _fits(centre, -face, hull):
+			if _fits(centre, -face, hull, 1.5):
 				out.append(sl)
 				break
 	return out
@@ -790,13 +793,16 @@ static func _overlap(a: Dictionary, b: Dictionary, gap: float) -> bool:
 ## The hull fits alongside at `c` heading `along`, and the run-in to it is
 ## clear: probed every 2 m along her and a metre past her sides (a pier is
 ## one 3 m cell wide, so a coarser probe could lay her across one).
-func _fits(c: Vector3, along: Vector3, hull: RefCounted) -> bool:
+func _fits(c: Vector3, along: Vector3, hull: RefCounted, ahead := 4.0) -> bool:
 	var n := Vector3(-along.z, 0.0, along.x)
 	var need: float = hull.draught + 1.0
-	var half: float = hull.length * 0.5 + 2.0
+	# 4 m clear past her stem and stern: a mole head's rubble spills past its
+	# cell. Bows-to, her stem lies `ahead` m off the quay.
+	var half: float = hull.length * 0.5 + 4.0
+	var top: float = hull.length * 0.5 + ahead
 	var w: float = hull.beam * 0.5 + 0.3
 	var f := -half
-	while f <= half:
+	while f <= top:
 		for x: float in [-w, 0.0, w]:
 			var p := c + along * f + n * x
 			if not passable(p.x, p.z, need): return false
@@ -857,16 +863,85 @@ func _check_berths() -> void:
 	for s in ships:
 		var o: Dictionary = s.order
 		if String(o.get("kind", "")) != "berth" or String(o.phase) == "unmoor": continue
-		# The harbour grows: a pier planned over her berth, or across the run
-		# in to it, sends her off before it is built (the slot's own key may
-		# well still be listed). Checked by the same probe that chose it.
-		var still := _fits(o.slot.centre, o.slot.along, s.body.hull)
-		if still:
-			still = false
-			for bt: Dictionary in harbours.berths(float(s.body.hull.draught) + 2.0):
-				if "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y] == String(o.slot.key): still = true
-		if not still: _home(s)
+		if not _berth_holds(s): _home(s)
+	_recheck_roads(false)
 	fill_quays(false)
+
+## Anchorages the harbour has grown over (a pier, mole or planned works in
+## a ship's swing, or her spot itself): she takes a fresh spot in the roads,
+## at once (`now`, at load) or under way.
+var _roads_round := 0
+func _recheck_roads(now: bool) -> void:
+	var spots: Array = []
+	for s in ships:
+		if s.has("swing"): spots.append([s.home, float(s.swing)])
+	_roads_round += 1
+	for i in ships.size():
+		var s: Dictionary = ships[i]
+		if not s.has("swing"): continue
+		# A quarter of the fleet a check (each swing is ~60 probes).
+		if not now and i % 4 != _roads_round % 4: continue
+		var k := String(s.order.get("kind", ""))
+		if k == "berth" or k == "helm": continue
+		var h: Vector3 = s.home
+		var hull: RefCounted = s.body.hull
+		if passable(h.x, h.z, hull.draught + 1.0) and _clear_circle(h, float(s.swing), hull.draught + 1.0, 12): continue
+		var others: Array = []
+		for o: Array in spots:
+			if (o[0] as Vector3) != h: others.append(o)
+		var spot := _roads_spot(_roads, hull, String(s.role), others)
+		if spot.is_empty(): spot = _roads_spot(_roads, hull, "navy", others)
+		if spot.is_empty(): continue
+		for o: Array in spots:
+			if (o[0] as Vector3) == h:
+				o[0] = spot.pos
+				o[1] = spot.swing
+		s.home = spot.pos
+		s.swing = spot.swing
+		if now and k == "anchor":
+			var b: RefCounted = s.body
+			b.place(spot.pos, _upwind() + rng.randf_range(-0.3, 0.3))
+			s.prev = b.transform()
+			s.cur = s.prev
+			s.erase("anchor")
+			_let_go(s)
+		elif k == "anchor":
+			s.erase("anchor")
+			_home(s)
+
+## Her berth is still there and still clear. The harbour grows: a pier
+## planned over her berth, or across the run in to it, sends her off before
+## it is built (the slot's own key may well still be listed). Checked by the
+## same probe that chose it.
+func _berth_holds(s: Dictionary) -> bool:
+	var o: Dictionary = s.order
+	if not _fits(o.slot.centre, o.slot.along, s.body.hull, 1.5 if o.slot.get("bows", false) else 4.0): return false
+	for bt: Dictionary in harbours.berths(float(s.body.hull.draught) + 2.0):
+		if "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y] == String(o.slot.key): return true
+	return false
+
+## Boats put alongside at spawn, before the city's opening days were run,
+## whose berths those days built over (or that now lie across another's):
+## back to their anchorage at once, as if they had never come in.
+func _recheck_quays() -> void:
+	_recheck_roads(true)
+	var kept: Array = []
+	for s in ships:
+		if String(s.order.get("kind", "")) != "berth": continue
+		var sl: Dictionary = s.order.slot
+		var ok := _berth_holds(s)
+		for k: Dictionary in kept:
+			if ok and (_overlap(sl, k, 1.5) or _overlap(_lane(sl), k, 0.5) or _overlap(_lane(k), sl, 0.5)): ok = false
+		if ok:
+			kept.append(sl)
+			continue
+		var b: RefCounted = s.body
+		b.place(s.home, _upwind() + rng.randf_range(-0.3, 0.3))
+		s.prev = b.transform()
+		s.cur = s.prev
+		s.erase("anchor")
+		_let_go(s)
+		s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(s.role))
 
 ## The harbour's own boats and small traders lie alongside its quays: each
 ## check one anchored ship (fishing boats first, then the small craft) is sent
@@ -874,7 +949,9 @@ func _check_berths() -> void:
 ## `now` puts her there at once, made fast (at spawn).
 func fill_quays(now: bool) -> int:
 	if harbours == null: return 0
-	if now: _slot_cache.clear()
+	if now:
+		_slot_cache.clear()
+		_recheck_quays()
 	var at_quay := count_order("berth")
 	var order := ["fishing", "merchant", "yacht", "navy"]
 	var looks := 0
@@ -987,7 +1064,7 @@ func _berth_step(s: Dictionary, _dt: float) -> void:
 ## a sim hull swinging in a swell let her surge ~10 m, and a fender is not
 ## modelled, so the hold is on her velocity, not a force.
 func _hold(b: RefCounted, at: Vector3, heading: float, dt: float) -> void:
-	var p: Vector3 = b.pos
+	var p: Vector3 = b.origin()       # her hull's middle, not her centre of mass
 	var want := Vector3((at.x - p.x) * 0.25, 0.0, (at.z - p.z) * 0.25).limit_length(0.6)
 	var k := clampf(dt * 4.0, 0.0, 1.0)
 	var v: Vector3 = b.vel
