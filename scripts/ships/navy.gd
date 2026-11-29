@@ -249,6 +249,9 @@ func add_vessel(kind: String, at: Vector3, heading: float) -> Dictionary:
 	wake.name = model.name + "Wake"
 	wake.water = water
 	wake.beam = hull.beam
+	wake.sea_rest = sea_y
+	var sea_obj: Variant = look.get("water") if look != null else null
+	if sea_obj != null and sea_obj.get("material") is ShaderMaterial: wake.sea_material = sea_obj.material
 	add_child(wake)
 	var s := {"body": body, "model": model, "wake": wake, "order": {"kind": "stop"}, "id": ships.size(),
 		"kind": kind, "role": String(sp.get("role", "navy")), "home": at, "t_next": 60.0,
@@ -397,7 +400,9 @@ func _eye_at() -> Vector3:
 func _upwind() -> float:
 	return atan2(wind.x, wind.z)
 
+var _frame_n := 0
 func _process(delta: float) -> void:
+	_frame_n += 1
 	var t := Engine.get_physics_interpolation_fraction()
 	var near := {}
 	var nd := INF
@@ -410,13 +415,18 @@ func _process(delta: float) -> void:
 		var model: Node3D = s.model
 		model.transform = xf
 		var b: RefCounted = s.body
-		model.set_steam(absf(b.throttle))
-		if model.has_method("set_rig"): model.set_rig(b.sail_set, wind, b.rudder)
-		model.set_flags(stance_of(s), wind - (b.vel as Vector3))
 		var d := e.distance_to(xf.origin) if eye != null else 0.0
+		# Smoke, sails and bunting: every frame close to, every third frame
+		# (each ship on her own) past 600 m, and the flags not at all past
+		# 2.5 km, where they are a pixel.
+		if d < 600.0 or (_frame_n + int(s.id)) % 3 == 0:
+			model.set_steam(absf(b.throttle))
+			if model.has_method("set_rig"): model.set_rig(b.sail_set, wind, b.rudder)
+			if d < 2500.0: model.set_flags(stance_of(s), wind - (b.vel as Vector3))
 		if d < 5000.0 or eye == null:
 			var bow := xf * Vector3(0.0, 0.0, -b.hull.half_length_fwd(0.0))
 			var stern := xf * Vector3(0.0, 0.0, b.hull.half_length_aft(0.0) - minf(3.0, b.hull.length * 0.05))
+			s.wake.refresh = d < 1200.0
 			(s.wake as Node).track(delta, bow, stern, xf.basis.x, b.speed_ahead())
 		if eye != null and d < nd and absf(b.speed_ahead()) > 0.5:
 			nd = d

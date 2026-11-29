@@ -20,6 +20,18 @@ const REDRAW := 3
 
 var water: Callable
 var beam := 22.0
+## The sea's own material (EndlessSea), whose FFT heave, harbour lee and
+## heave reach the foam's vertices follow on the GPU (`sea_rest` its level).
+var sea_material: ShaderMaterial
+var sea_rest := 0.0
+## Points whose swell height is read afresh a redraw (round the wake in turn,
+## so the foam keeps riding the swell as it runs on under her), while the
+## eye is near (`refresh`, set by the navy). A sea read can cost ~0.3 ms
+## where the swell has no native kernel, so only a couple.
+const REFRESH := 2
+var refresh := false
+var _rr := 0
+const SEA_KEYS := ["sea_fft", "fft_maps", "fft_sizes", "fft_strength", "fft_heave", "fft_patch", "body_reach", "lee_map", "lee_at", "sea_body"]
 var _pts: Array[Dictionary] = []   # {bow, stern, side, t, speed, h_bow, h_stern}
 var _now := 0.0
 var _since := 0.0
@@ -73,10 +85,22 @@ func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 	# Each point's height is read once, when it is laid (the sea's height_at
 	# is ~0.3 ms a call in GDScript; the foam rides LIFT over it), and the
 	# head's every eighth frame.
-	var fresh := false
+	if sea_material != null and (_frame % 120 == 0 or not _drawn):
+		var m := material_override as ShaderMaterial
+		for k: String in SEA_KEYS: m.set_shader_parameter(k, sea_material.get_shader_parameter(k))
+		m.set_shader_parameter("sea_rest", sea_rest)
+		m.set_shader_parameter("lift", LIFT)
 	for p: Dictionary in _pts:
 		if not p.has("hs"):
 			p.hs = _h(p.stern)
+	# The swell runs on under the laid foam: a few points read afresh a
+	# redraw (their arm heights are dropped, to be read where the arms now lie).
+	for k in (mini(REFRESH, _pts.size()) if refresh else 0):
+		_rr = (_rr + 1) % _pts.size()
+		var q: Dictionary = _pts[_rr]
+		q.hs = _h(q.stern)
+		q.erase("ha-1")
+		q.erase("ha1")
 	if _frame % 8 == 0 or is_nan(_head_h): _head_h = _h(Vector2(stern.x, stern.z))
 	# The churned water behind her.
 	var strip: Array = []
@@ -113,7 +137,7 @@ func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 			var w := 0.9 + age * 0.12
 			var a := clampf(1.0 - age / ARM_LIFE, 0.0, 1.0) * clampf(float(p.speed) / 5.0, 0.0, 1.0) * 0.5
 			var s: Vector2 = p.side
-			var y := _h(c) if fresh or not p.has("ha%d" % int(sgn)) else float(p["ha%d" % int(sgn)])
+			var y := _h(c) if not p.has("ha%d" % int(sgn)) else float(p["ha%d" % int(sgn)])
 			p["ha%d" % int(sgn)] = y
 			var col := Color(0.0, age / ARM_LIFE, 1.0, a)
 			strip_a.append([col, Vector2(d * 0.08, 0.0), Vector3(c.x - s.x * w, y, c.y - s.y * w)])
