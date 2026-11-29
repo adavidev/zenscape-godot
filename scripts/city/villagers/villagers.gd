@@ -215,7 +215,7 @@ func step(days: float) -> void:
 		if a < 0:
 			if queued[i] == 0 and day >= recheck[i]: _queue(i)
 			continue
-		if a <= Defs.GO_FUEL:
+		if Defs.is_go(a):
 			_walk(i, speed * (Defs.CHILD_SLOW if age[i] < Defs.ADULT_AGE else 1.0), night, days)
 		else:
 			_tick_action(i, a, days, day)
@@ -335,6 +335,7 @@ func _arrive(i: int) -> void:
 			inside[i] = target_ref[i]
 		Defs.GO_LAMP: bit = Defs.AT_LAMP
 		Defs.GO_SQUARE: bit = Defs.AT_SQUARE
+		Defs.GO_DOCK: bit = Defs.AT_DOCK
 	loc[i] = bit
 	_advance(i)
 
@@ -411,7 +412,21 @@ func _begin(i: int) -> void:
 			if room(home[i]) <= 0 or partner[i] < 0:
 				_fail(i)
 				return
-	if a > Defs.GO_FUEL and act_t[i] <= 0.0: _finish(i)
+		Defs.GO_DOCK:
+			var dk := _dock_here(i)
+			_go(i, _door(dk), dk)
+		Defs.RIDE_HOME, Defs.RIDE_WORK:
+			# Wait at this dock for a ship to the dock nearest home (or work).
+			var fleet := _fleet()
+			var want := home[i] if a == Defs.RIDE_HOME else job[i]
+			var from := _dock_here(i)
+			var to := _dock_by(want)
+			if fleet == null or want == 0 or from == 0 or to == 0 or to == from or not fleet.book(i, from, to):
+				_fail(i)
+				return
+			act_t[i] = Defs.RIDE_WAIT
+			return
+	if not Defs.is_go(a) and act_t[i] <= 0.0: _finish(i)
 
 func _join_square(i: int) -> void:
 	var n := node[i]
@@ -438,6 +453,19 @@ func _go(i: int, to: int, ref: int) -> void:
 	prog[i] = 0.0
 
 func _tick_action(i: int, a: int, days: float, _day: float) -> void:
+	if a == Defs.RIDE_HOME or a == Defs.RIDE_WORK:
+		# Aboard, the ship lands them (land); waiting, they give up in time.
+		var fleet := _fleet()
+		# Docks and ships keep stores: a hungry rider eats while they wait or fly.
+		if hunger[i] >= Defs.RIDE_EAT_AT and float(sim.goods.get("food", 0.0)) >= Defs.MEAL_FOOD:
+			sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+			hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
+		if fleet != null and fleet.is_aboard(i): return
+		act_t[i] -= days
+		if act_t[i] <= 0.0 or fleet == null:
+			if fleet != null: fleet.unbook(i)
+			_fail(i)
+		return
 	match a:
 		Defs.SLEEP: energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * days, 1.0)
 		Defs.SLEEP_ROUGH: energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * Defs.ROUGH_SHARE * days, 1.0)
@@ -514,6 +542,7 @@ func _think_some(day: float) -> void:
 ## cheap test a busy villager runs every RECHECK before a full think.
 func _urgent(i: int, day: float, night: bool) -> bool:
 	var g := goal[i]
+	if act[i] == Defs.RIDE_HOME or act[i] == Defs.RIDE_WORK: return false
 	if g == Defs.G_HEALTH: return false
 	if health[i] < 0.5: return true
 	if g == Defs.G_FOOD: return false
@@ -585,7 +614,7 @@ func _drop(i: int) -> void:
 	var a := act[i]
 	if a == Defs.GO_LAMP and target_ref[i] >= 0 and target_ref[i] < lamp_claim.size():
 		if lamp_claim[target_ref[i]] == i + 1: lamp_claim[target_ref[i]] = 0
-	if a <= Defs.GO_FUEL:
+	if Defs.is_go(a):
 		# Stop on the nearer end of the step.
 		if next[i] >= 0 and prog[i] > 0.5: node[i] = next[i]
 		next[i] = -1
@@ -599,10 +628,11 @@ func _facts(i: int, day: float) -> int:
 	if energy[i] > 0.6 and not Defs.is_night(day): s |= Defs.RESTED
 	if health[i] > 0.8: s |= Defs.HEALTHY
 	if social[i] > 0.6: s |= Defs.SOCIAL
-	if home[i] != 0:
+	# A home or job on another island is only "had" once there (ride_home/work).
+	if home[i] != 0 and not _away(i, home[i]):
 		s |= Defs.HAS_HOME
 		if room(home[i]) > 0 and (partner[i] < 0 or home[partner[i]] == home[i]): s |= Defs.ROOM
-	if job[i] != 0: s |= Defs.HAS_JOB
+	if job[i] != 0 and not _away(i, job[i]): s |= Defs.HAS_JOB
 	if partner[i] >= 0: s |= Defs.PARTNERED
 	return s
 
@@ -623,6 +653,19 @@ func _avail(i: int, day: float) -> int:
 	if partner[i] < 0 or _room_max < 3 + kids[i]: off |= (1 << Defs.MOVE_HOUSE)
 	if not adult or partner[i] < 0 or kids[i] >= Defs.MAX_CHILDREN or child_cd[i] > 0.0 or not _food_rich: off |= (1 << Defs.HAVE_CHILD)
 	if home[i] != 0: off |= (1 << Defs.SLEEP_ROUGH)
+	# Airships: a ride only to a home or job on another island with a dock
+	# there, from a dock on this one.
+	var ride_home := false
+	var ride_work := false
+	if _fleet() != null and _fleet().docks().size() >= 2:
+		ride_home = home[i] != 0 and _away(i, home[i]) and _dock_by(home[i]) != 0
+		ride_work = adult and job[i] != 0 and _away(i, job[i]) and _dock_by(job[i]) != 0
+	if (ride_home or ride_work) and _dock_here(i) == 0:
+		ride_home = false
+		ride_work = false
+	if not ride_home: off |= (1 << Defs.RIDE_HOME)
+	if not ride_work: off |= (1 << Defs.RIDE_WORK)
+	if not ride_home and not ride_work: off |= (1 << Defs.GO_DOCK)
 	return m & ~off
 
 ## Utility of every goal: health first, then food and sleep, home, lamps,
@@ -706,6 +749,69 @@ func _cell(i: int) -> Vector2i:
 		if not b.is_empty(): return b.door
 	return graph.cell_of(node[i]) if node[i] >= 0 else Vector2i.ZERO
 
+## --- Airships (sim meta "airships", scripts/city/airships/airships.gd) ------
+
+func _fleet() -> RefCounted:
+	return sim.get_meta("airships") if sim.has_meta("airships") else null
+
+## The walkable island villager `i` stands on.
+func island_here(i: int) -> int:
+	if inside[i] != 0: return graph.island_of(_door(inside[i]))
+	return graph.island_of(node[i])
+
+## Whether building `bid` is on another island than villager `i` (a cut-off
+## island with no dock counts as here, so nothing changes without airships).
+func _away(i: int, bid: int) -> bool:
+	# Cheap way out first: no airships, or fewer than two docks.
+	var fleet := _fleet()
+	if fleet == null or fleet.docks().size() < 2: return false
+	return _apart(island_here(i), graph.island_of(_door(bid)))
+
+## Whether two walkable islands are apart with a dock on each (else 'apart'
+## means nothing: a villager can't get there either way).
+func _apart(here: int, there: int) -> bool:
+	if here < 0 or there < 0 or here == there: return false
+	var fleet := _fleet()
+	return fleet != null and fleet.has_dock_on(here) and fleet.has_dock_on(there)
+
+## The dock on villager `i`'s island nearest them, 0 none.
+func _dock_here(i: int) -> int:
+	var fleet := _fleet()
+	if fleet == null: return 0
+	return fleet.dock_on(island_here(i), _cell(i))
+
+## The dock on building `bid`'s island nearest it, 0 none.
+func _dock_by(bid: int) -> int:
+	var fleet := _fleet()
+	if fleet == null or not sim.buildings.has(bid): return 0
+	return fleet.dock_on(graph.island_of(_door(bid)), sim.buildings[bid].door)
+
+## A ship (airships.gd) takes villager `i` aboard as its crew, from the dock
+## they work at: off work, out of sight till it lands them back (land).
+func board(i: int, dock: int) -> void:
+	if alive[i] == 0: return
+	if act[i] == Defs.WORK: present[job[i]] = maxi(int(present.get(job[i], 0)) - 1, 0)
+	act[i] = Defs.RIDE_WORK
+	act_t[i] = Defs.RIDE_WAIT
+	plans[i] = PackedInt32Array([Defs.RIDE_WORK])
+	step_i[i] = 0
+	goal[i] = Defs.G_WORK
+	inside[i] = dock
+	next[i] = -1
+	prog[i] = 0.0
+
+## A ship sets villager `i` down at dock `dock`; their plan goes on from there.
+func land(i: int, dock: int) -> void:
+	if alive[i] == 0: return
+	var d := _door(dock)
+	if d >= 0: node[i] = d
+	inside[i] = 0
+	next[i] = -1
+	prog[i] = 0.0
+	loc[i] = Defs.AT_DOCK
+	if act[i] == Defs.RIDE_HOME or act[i] == Defs.RIDE_WORK: _finish(i)
+	else: _queue(i)
+
 func _take_fuel() -> bool:
 	if float(sim.goods.get("oil", 0.0)) >= Defs.LAMP_OIL:
 		sim.goods.oil = float(sim.goods.oil) - Defs.LAMP_OIL
@@ -726,6 +832,7 @@ func _free_house(n: int, i: int) -> int:
 		if int(Types.kind(b.kind).residents) <= 0 or room(int(b.id)) < n: continue
 		if _door(int(b.id)) < 0: continue
 		var d := Vector2(b.door - here).length_squared()
+		if _away(i, int(b.id)): d *= Defs.AWAY_PENALTY
 		if d < bd:
 			bd = d
 			best = int(b.id)
@@ -969,6 +1076,8 @@ func _grow(n: int) -> void:
 func _remove(i: int, why: String) -> void:
 	if alive[i] == 0: return
 	_drop(i)
+	var fleet := _fleet()
+	if fleet != null: fleet.forget(i)
 	if home[i] != 0: _occupants[home[i]] = maxi(int(_occupants.get(home[i], 1)) - 1, 0)
 	if job[i] != 0: _workers[job[i]] = maxi(int(_workers.get(job[i], 1)) - 1, 0)
 	var p := partner[i]
@@ -1035,7 +1144,10 @@ func _assign_jobs() -> void:
 		if alive[i] != 0 and job[i] == 0 and age[i] >= Defs.ADULT_AGE: idle.append(i)
 	if idle.is_empty(): return
 	var idle_at: Array[Vector2i] = []
-	for k in idle: idle_at.append(_cell(k))
+	var idle_isl: Array[int] = []
+	for k in idle:
+		idle_at.append(_cell(k))
+		idle_isl.append(island_here(k))
 	var ids: Array = sim.buildings.keys()
 	ids.sort()
 	# Kinds in JOB_ORDER (food first); each place takes the idle adults who
@@ -1045,19 +1157,23 @@ func _assign_jobs() -> void:
 			var b: Dictionary = sim.buildings[id]
 			if b.kind != kind: continue
 			var free: int = int(Types.kind(kind).jobs) - int(_workers.get(id, 0))
+			var b_isl: int = graph.island_of(_door(id)) if free > 0 else -1
 			while free > 0 and not idle.is_empty():
 				var pick := 0
 				var bd := INF
 				for k in idle.size():
 					var d := Vector2(idle_at[k] - b.door).length_squared()
+					if _apart(idle_isl[k], b_isl): d *= Defs.AWAY_PENALTY
 					if d < bd:
 						bd = d
 						pick = k
 				var who := idle[pick]
 				idle[pick] = idle[idle.size() - 1]
 				idle_at[pick] = idle_at[idle.size() - 1]
+				idle_isl[pick] = idle_isl[idle.size() - 1]
 				idle.resize(idle.size() - 1)
 				idle_at.resize(idle.size())
+				idle_isl.resize(idle.size())
 				job[who] = id
 				_workers[id] = int(_workers.get(id, 0)) + 1
 				free -= 1
@@ -1106,7 +1222,7 @@ func _rebuild_graph() -> void:
 		node[i] = n
 		next[i] = -1
 		prog[i] = 0.0
-		if act[i] >= 0 and act[i] <= Defs.GO_FUEL:
+		if act[i] >= 0 and Defs.is_go(act[i]):
 			_drop(i)
 			_queue(i)
 		if node[i] < 0 and act[i] >= 0: _drop(i)

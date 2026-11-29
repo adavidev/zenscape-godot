@@ -108,7 +108,7 @@ func _block(b: Dictionary) -> Transform3D:
 			var h: float = map.height_at(Vector2i(x, y))
 			top = maxf(top, h)
 			low = minf(low, h)
-	var floors := 2.0 if b.kind == "house" else (0.25 if b.kind in ["farm", "olive_grove"] else 1.5)
+	var floors := 2.0 if b.kind == "house" else (0.25 if b.kind in ["farm", "olive_grove", "airship_dock"] else 1.5)
 	var size := Vector3(rect.size.x * map.cell_size * 0.9, floors * level_height + (top - low), rect.size.y * map.cell_size * 0.9)
 	var a: Vector3 = map.world_at(rect.position)
 	var centre := a + Vector3((rect.size.x - 1) * map.cell_size * 0.5, 0.0, (rect.size.y - 1) * map.cell_size * 0.5)

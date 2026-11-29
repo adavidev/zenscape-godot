@@ -20,6 +20,11 @@ extends Node3D
 ## 6 quarry, 7 olive grove, 8 press, 9 market, 0 chapel), R turns it, left
 ## click builds (hold to lay road), right click or Esc drops the tool, X then
 ## click demolishes. Space pauses, +/- the sim speed, F1 the frame numbers.
+## H places an airship dock (scripts/city/airships/): its crew build an
+## airship from wood, ride villagers between the islands and run trade. B
+## over a dock orders another ship. G takes the helm of the nearest moored
+## airship (scripts/city/airships/airship_pilot.gd; G again moors it at a
+## dock in reach, or lets it fly itself home).
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
@@ -44,6 +49,9 @@ const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
 const FlyMode = preload("res://scripts/city/fly_mode.gd")
 const IslandCover = preload("res://scripts/city/island_cover.gd")
+const Airships = preload("res://scripts/city/airships/airships.gd")
+const AirshipView = preload("res://scripts/city/airships/airship_view.gd")
+const AirshipPilot = preload("res://scripts/city/airships/airship_pilot.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -51,6 +59,7 @@ const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
 const HOTKEYS := {
 	KEY_1: "street", KEY_T: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
 	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
+	KEY_H: "airship_dock",
 }
 
 var map: RefCounted
@@ -77,6 +86,11 @@ var _laying := false
 var _last_cell := Vector2i(-1, -1)
 var fly: Node3D
 var _village_i := -1
+## The airships (scripts/city/airships/), their view and the helm.
+var fleet: RefCounted
+var helm: Node3D
+var _flash := ""
+var _flash_t := 0.0
 
 func _ready() -> void:
 	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
@@ -112,6 +126,12 @@ func _ready() -> void:
 	cover = IslandCover.new()
 	add_child(cover)
 	cover.setup(map, sim, streets, look, land != null)
+	fleet = Airships.new(sim)
+	sim.set_meta("airships", fleet)
+	var av := AirshipView.new()
+	av.name = "Airships"
+	add_child(av)
+	av.setup(fleet)
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
@@ -119,6 +139,10 @@ func _ready() -> void:
 	fly.name = "Fly"
 	add_child(fly)
 	fly.setup(map)
+	helm = AirshipPilot.new()
+	helm.name = "Helm"
+	add_child(helm)
+	helm.setup(map)
 	_build_hud()
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
@@ -248,10 +272,45 @@ func starter_town() -> void:
 			if not sim.place(k, Vector2i(int(p.rect.x), int(p.rect.y))).is_empty():
 				i += 1
 				break
+	starter_docks()
+
+## An airship dock on every island that has a village, beside its town.
+func starter_docks() -> void:
+	var g := preload("res://scripts/city/villagers/walk_graph.gd").new(sim)
+	var done := {}
+	var spots: Array = []
+	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	if spots.is_empty():
+		for b: Dictionary in sim.buildings.values(): spots.append(b.door)
+	for at: Vector2i in spots:
+		var isl: int = g.island_of(g.nearest(at, 30))
+		if isl < 0 or done.has(isl): continue
+		var dock := _place_near("airship_dock", at, 40)
+		if not dock.is_empty():
+			done[isl] = true
+			# Its road must join the island's: the dock's door is on a road already.
+
+## Places `kind` at the first spot that fits on rings round `at`, out to `reach` cells.
+func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
+	for r in range(0, reach):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r: continue
+				for rot in 4:
+					var b: Dictionary = sim.place(kind, at + Vector2i(dx, dy), rot)
+					if not b.is_empty(): return b
+	return {}
 
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_G and not _flying():
+			_toggle_helm()
+			return
+		if _at_helm():
+			if e.physical_keycode == KEY_ESCAPE: _toggle_helm()
+			elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
+			return
 		if e.physical_keycode == KEY_F:
 			_toggle_fly()
 			return
@@ -262,8 +321,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.physical_keycode == KEY_TAB:
 			_next_village()
 			return
-	if _flying(): return
+	if _flying() or _at_helm(): return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_B:
+			_order_ship()
+			return
 		if HOTKEYS.has(e.physical_keycode):
 			tool = HOTKEYS[e.physical_keycode]
 			demolishing = false
@@ -339,7 +401,8 @@ func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
-	var eye: Camera3D = fly.camera if _flying() else cam
+	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else cam)
+	_flash_t = maxf(_flash_t - delta, 0.0)
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
 	if land != null: land.step(eye.global_position)
 	if cover != null: cover.step(eye)
@@ -348,6 +411,49 @@ func _process(delta: float) -> void:
 
 func _flying() -> bool:
 	return fly != null and fly.active
+
+func _at_helm() -> bool:
+	return helm != null and helm.active
+
+## G: the helm of the nearest moored airship to the city camera, or (at the
+## helm) let go: moored at a dock in reach, else it flies itself to the nearest.
+func _toggle_helm() -> void:
+	if helm == null or fleet == null: return
+	if not _at_helm():
+		var s: Dictionary = fleet.nearest_free(cam.pivot, 260.0)
+		if s.is_empty():
+			_say("No airship near: build a dock (H), and its crew build one from wood" if fleet.docks().is_empty() else "No free airship near here (they're out flying, or still being built)")
+			return
+		fleet.take_helm(s)
+		tool = ""
+		demolishing = false
+		drawing.clear()
+		view.hide_ghost()
+		street_view.hide_preview()
+		helm.begin(s)
+		return
+	var s: Dictionary = helm.ship
+	var got: Array = helm.end()
+	fleet.leave_helm(s)
+	_say("Moored" if s.state == "moored" else "Let go: she flies herself to the nearest dock")
+	cam.yaw = float(got[1])
+	cam.look_at_point(got[0])
+	cam.current = true
+
+## B over a dock: order one more airship there.
+func _order_ship() -> void:
+	var vp := get_viewport()
+	var c: Variant = _cell_under(vp.get_mouse_position()) if vp != null else null
+	var b: Dictionary = sim.building_at(c) if c != null else {}
+	if b.is_empty() or b.kind != "airship_dock":
+		_say("Point at an airship dock and press B to order another airship")
+		return
+	if fleet.order(int(b.id)): _say("Airship ordered (%d wood, %d coin when the crew lay the hull)" % [int(fleet.SHIP_COST.wood), int(fleet.SHIP_COST.coin)])
+	else: _say("That dock has enough orders")
+
+func _say(t: String) -> void:
+	_flash = t
+	_flash_t = 3.5
 
 ## F: up in the little plane from over the city camera's pivot, or back down
 ## to the city view under wherever the plane is.
@@ -374,6 +480,14 @@ func _next_village() -> void:
 	cam.glide_to(map.world_at(Vector2i(int(v.x), int(v.y))), 220.0)
 
 func _update_ghost() -> void:
+	if _at_helm():
+		_tip.text = "At the helm  ·  W/S ahead and astern, A/D turn, Space rise, Shift sink, hold Ctrl for full speed, right mouse looks  ·  %d m/s  ·  G or Esc lets go (moors at a dock in reach)" % roundi(absf(helm.speed))
+		if _flash_t > 0.0: _tip.text = _flash + "  ·  " + _tip.text
+		return
+	if _flash_t > 0.0 and tool == "":
+		_tip.text = _flash
+		view.hide_ghost()
+		return
 	if _flying():
 		_tip.text = "Flying  ·  W/S pitch, A/D turn, Space boost, Shift brake, Q/E lean (double tap rolls), right mouse looks  ·  F or Esc lands"
 		return
@@ -399,7 +513,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  ·  X demolish  ·  Tab next village  ·  F fly"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:
@@ -424,6 +538,10 @@ func _update_hud() -> void:
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
+	if fleet != null and not fleet.docks().is_empty():
+		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
+			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
+			fleet.docks().size(), fleet.waiting.size(), fleet.riders_flown, fleet.trade_runs, int(fleet.coin_earned)]
 	if _numbers.visible:
 		_numbers.text = "%d fps  %.1f ms\n%d buildings\ndraw calls %d\nprims %d" % [
 			Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), sim.buildings.size(),

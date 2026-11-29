@@ -17,7 +17,7 @@ const Defs = preload("res://scripts/city/villagers/villager_defs.gd")
 const MAX_DEPTH := 6
 const MAX_NODES := 512
 
-## (goal, start, avail) packed -> PackedInt32Array of action ids ([] = none).
+## Vector3i(goal, start, avail) -> PackedInt32Array of action ids ([] = none).
 var _cache: Dictionary = {}
 var searches := 0
 var hits := 0
@@ -32,7 +32,7 @@ func cache_size() -> int:
 ## using only actions whose bit is set in `avail`. Empty when the goal holds
 ## already or cannot be reached (check `reachable` to tell them apart).
 func plan(goal: int, start: int, avail: int) -> PackedInt32Array:
-	var key := (goal << 40) | ((avail & 0xFFFFF) << 20) | (start & 0xFFFFF)
+	var key := Vector3i(goal, start, avail)
 	var got: Variant = _cache.get(key)
 	if got != null:
 		hits += 1
