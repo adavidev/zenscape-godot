@@ -84,8 +84,8 @@ func _make_materials(livery: Dictionary) -> void:
 	_mats.deck = _std(Color(0.62, 0.5, 0.35), 0.9)
 	(_mats.deck as StandardMaterial3D).albedo_texture = _plank_texture()
 	(_mats.deck as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mats.white = _std(Color(0.86, 0.85, 0.79), 0.65)
-	_mats.buff = _std(Color(0.80, 0.62, 0.36), 0.7)
+	_mats.white = _std(Color(0.93, 0.92, 0.87), 0.65)
+	_mats.buff = _std(Color(0.92, 0.74, 0.47), 0.7)
 	_mats.black = _std(Color(0.05, 0.05, 0.055), 0.6, 0.2)
 	_mats.hullside = _plates(Color(0.065, 0.065, 0.07), false)
 	_mats.gun = _std(Color(0.16, 0.17, 0.18), 0.4, 0.6)

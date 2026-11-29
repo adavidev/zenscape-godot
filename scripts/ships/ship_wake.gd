@@ -10,10 +10,10 @@ extends MeshInstance3D
 
 const SHADER := preload("res://shaders/ship_foam.gdshader")
 const EVERY := 0.35
-const LIFE := 30.0
+const LIFE := 24.0
 const ARM_LIFE := 22.0
 const KELVIN := 0.3536     ## tan(19.47 deg)
-const LIFT := 0.25
+const LIFT := 0.45
 
 var water: Callable
 var beam := 22.0
@@ -63,8 +63,8 @@ func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 	for i in run.size():
 		var p: Dictionary = run[i]
 		var age := _now - float(p.t)
-		var w := beam * 0.35 + age * (0.8 + 0.15 * float(p.speed))
-		var a := clampf(1.0 - age / LIFE, 0.0, 1.0) * clampf(float(p.speed) / 6.0, 0.0, 1.0)
+		var w := beam * 0.3 + age * (0.25 + 0.05 * float(p.speed))
+		var a := clampf(1.0 - age / LIFE, 0.0, 1.0) * clampf(float(p.speed) / 6.0, 0.0, 1.0) * 0.7
 		if i > 0: dist += (run[i].stern as Vector2).distance_to(run[i - 1].stern)
 		var c: Vector2 = p.stern
 		var s: Vector2 = p.side
@@ -87,8 +87,8 @@ func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
 			var c: Vector2 = (p.bow as Vector2) + (p.side as Vector2) * sgn * off
 			if prev.is_finite(): d += c.distance_to(prev)
 			prev = c
-			var w := 1.2 + age * 0.25
-			var a := clampf(1.0 - age / ARM_LIFE, 0.0, 1.0) * clampf(float(p.speed) / 5.0, 0.0, 1.0) * 0.8
+			var w := 0.9 + age * 0.12
+			var a := clampf(1.0 - age / ARM_LIFE, 0.0, 1.0) * clampf(float(p.speed) / 5.0, 0.0, 1.0) * 0.5
 			var s: Vector2 = p.side
 			var y := _h(c) if fresh or not p.has("ha%d" % int(sgn)) else float(p["ha%d" % int(sgn)])
 			p["ha%d" % int(sgn)] = y
