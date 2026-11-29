@@ -20,6 +20,8 @@ export const ARCHIPELAGO_LAYOUTS = ['satellites', 'chain', 'arc', 'ring', 'scatt
 // islands across a channel with islets in it (Brac and Hvar, the Hvar channel).
 export const ADRIATIC_LAYOUTS = ['dalmatian', 'kornati', 'channels'];
 // Smaller land climbs more gently, or it is all cliff.
+// The harbour's water (m below the sea): off the quays, and the channel out.
+const BERTH_DEPTH = 4.0, CHANNEL_DEPTH = 8.5, CHANNEL_WIDTH = 30;
 // The land's height, a share of the shapes' own (the islands sit low in the sea).
 const LAND_SCALE = 0.62;
 const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8, adriatic: 0.62 };
@@ -534,6 +536,40 @@ export function generateIsland(opts = {}) {
       if (Math.hypot(x - cxp, y - cyp) < r && height[i] > 0 && height[i] < 2.5 && seaDist[i] <= 3) {
         terrain[i] = T.harbor; height[i] = Math.max(1.2, Math.min(height[i], 2.0));
       }
+    }
+    // Dredged for the boats (the ships thread's berthing rules): the water
+    // off the quays at least BERTH_DEPTH deep out to about 30 m, easing back
+    // to the sea bed's own by 75 m, and a channel CHANNEL_WIDTH wide from the
+    // cove out to CHANNEL_DEPTH water, its sides falling gently.
+    const quay = bfsFrom((i) => terrain[i] === T.harbor);
+    const cell = cellSize;
+    for (let i = 0; i < n; i++) {
+      if (height[i] > 0) continue;
+      const m = quay[i] * cell;
+      if (m > 75) continue;
+      const want = -BERTH_DEPTH * (1 - smooth(30, 75, m));
+      if (height[i] > want) height[i] = want;
+    }
+    // The channel: from the cove's middle straight out along the cove's
+    // bearing until the natural sea is deep enough.
+    const dirx = Math.cos(coveAngle), diry = Math.sin(coveAngle);
+    const half = CHANNEL_WIDTH / 2 / cell, edge = 8 / cell * 2;
+    let reach = 0;
+    for (let t = 0; t < W; t++) {
+      const x = Math.round(cxp + dirx * t), y = Math.round(cyp + diry * t);
+      if (x < 0 || y < 0 || x >= W || y >= H) break;
+      reach = t;
+      if (height[y * W + x] < -CHANNEL_DEPTH - 1 && t > r) break;
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (height[i] > 0) continue;
+      const px = x - cxp, py = y - cyp, along = px * dirx + py * diry;
+      if (along < 0 || along > reach + edge) continue;
+      const off = Math.abs(-px * diry + py * dirx);
+      const k = (1 - smooth(half, half + edge, off)) * (1 - smooth(reach, reach + edge, along));
+      const want = -CHANNEL_DEPTH * k;
+      if (k > 0 && height[i] > want) height[i] = want;
     }
     computeSlope();
   }
