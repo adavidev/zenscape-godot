@@ -743,6 +743,7 @@ func berth_slots(hull: RefCounted) -> Array:
 				for along: Vector3 in [t, -t]:
 					var sl := {"centre": centre, "along": along, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "beam": hull.beam, "run": run_in(hull)}
 					if _clashes(sl, out): continue
+					if _quay_share(centre, along, face, hull) < 0.6: continue
 					if _fits(centre, along, hull):
 						out.append(sl)
 						found = true
@@ -763,6 +764,20 @@ func berth_slots(hull: RefCounted) -> Array:
 				out.append(sl)
 				break
 	return out
+
+## How much of her length alongside has a quay face beside her (works a
+## couple of metres off her side, toward `-face`), not a beach or open water:
+## a hull shifted along the face must not end up lying along the shore.
+func _quay_share(c: Vector3, along: Vector3, face: Vector3, hull: RefCounted) -> float:
+	var n := 0
+	var hit := 0
+	var f: float = -hull.length * 0.5 + 1.0
+	while f <= hull.length * 0.5 - 1.0:
+		var p: Vector3 = c + along * f - face * (float(hull.beam) * 0.5 + 2.0)
+		n += 1
+		if harbours.blocks(p.x, p.z): hit += 1
+		f += 2.0
+	return float(hit) / maxf(n, 1)
 
 ## Whether slot `a` would put her within 1.5 m of a hull in any of `others`
 ## (their berths as rectangles, her length along `along`, her beam across).
@@ -805,7 +820,11 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted, ahead := 4.0) -> bool:
 	while f <= top:
 		for x: float in [-w, 0.0, w]:
 			var p := c + along * f + n * x
-			if not passable(p.x, p.z, need): return false
+			if not passable(p.x, p.z, need) or _rubble_near(p.x, p.z): return false
+		# Two metres off either side is still her depth: not lying along a beach.
+		for x: float in [-w - 1.7, w + 1.7]:
+			var p := c + along * f + n * x
+			if depth_at(p.x, p.z) < maxf(float(hull.draught), 1.0): return false
 		f += 2.0
 	var d := half
 	var run := run_in(hull)
@@ -815,6 +834,30 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted, ahead := 4.0) -> bool:
 			if not passable(p.x, p.z, need + 0.5): return false
 		d += 3.0
 	return true
+
+## Within ~7 m of a breakwater (mole or head): its armour blocks and rubble
+## slope spill two cells past the piece's own cell, and a head carries the
+## lighthouse. No berth lies against one.
+const RUBBLE_PROBE := [Vector2.ZERO, Vector2(3.5, 0), Vector2(-3.5, 0), Vector2(0, 3.5), Vector2(0, -3.5),
+	Vector2(7, 0), Vector2(-7, 0), Vector2(0, 7), Vector2(0, -7), Vector2(5, 5), Vector2(-5, 5), Vector2(5, -5), Vector2(-5, -5)]
+var _rubble_memo := {}       # cell -> near rubble, per berth survey
+var _rubble_at := -1.0
+func _rubble_near(x: float, z: float) -> bool:
+	if harbours == null: return false
+	if _rubble_at != clock:
+		_rubble_memo.clear()
+		_rubble_at = clock
+	var cell: Vector2i = harbours.map.cell_at(Vector3(x, 0.0, z))
+	if _rubble_memo.has(cell): return _rubble_memo[cell]
+	var c: Vector3 = harbours.map.world_at(cell)
+	var near := false
+	for o: Vector2 in RUBBLE_PROBE:
+		var k: int = harbours.kind_at(harbours.map.cell_at(Vector3(c.x + o.x, 0.0, c.z + o.y)))
+		if k == harbours.K.MOLE or k == harbours.K.HEAD:
+			near = true
+			break
+	_rubble_memo[cell] = near
+	return near
 
 ## How far out along a berth's line a hull lines up for it (m).
 ## A boat (under 25 m) is warped and swept in and turns in her length, so
