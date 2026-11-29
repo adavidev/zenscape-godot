@@ -19,7 +19,7 @@ const EASE := 2.5
 const PROP_SPIN := 22.0   ## rad/s flying
 
 var fleet: RefCounted
-var _ships: Dictionary = {}     # ship id -> {root, body, env, gear: [], frame, props: [], last_h, last_y, roll, pitch, frame_k}
+var _ships: Dictionary = {}     # ship id -> {root, body, env, gear: [], frame, props: [], last_h, last_y, roll, pitch, frame_k, livery}
 var _docks: Dictionary = {}     # dock id -> MeshInstance3D
 var _t := 0.0
 
@@ -49,18 +49,20 @@ func _make_ship(id: int) -> Dictionary:
 	body.name = "Body"
 	root.add_child(body)
 	var env := _mesh(body, "Envelope", Kit.envelope())
-	# Its own cloth: a palette and a pattern, a little sun-worn.
+	# Its livery: the cloth, fins, car and ensign of one of the period's
+	# dresses, a little sun-worn.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(["airship", id])
-	var tones: Array = Kit.PALETTES[rng.randi() % Kit.PALETTES.size()]
-	env.set_instance_shader_parameter(&"tone_a", tones[0])
-	env.set_instance_shader_parameter(&"tone_b", tones[1])
-	env.set_instance_shader_parameter(&"tone_c", tones[2])
-	env.set_instance_shader_parameter(&"pattern", float([0, 0, 1, 3][rng.randi() % 4]))
+	var lv := rng.randi() % Kit.LIVERIES.size()
+	var L: Dictionary = Kit.LIVERIES[lv]
+	env.set_instance_shader_parameter(&"tone_a", L.cloth[0])
+	env.set_instance_shader_parameter(&"tone_b", L.cloth[1])
+	env.set_instance_shader_parameter(&"tone_c", L.cloth[2])
+	env.set_instance_shader_parameter(&"pattern", float(L.pattern))
 	env.set_instance_shader_parameter(&"seed", rng.randf() * 50.0)
-	env.set_instance_shader_parameter(&"wear", rng.randf_range(0.35, 0.7))
-	var gear: Array = [_mesh(body, "Rigging", Kit.rigging()), _mesh(body, "Fins", Kit.fins())]
-	var gondola := _mesh(body, "Gondola", Kit.gondola())
+	env.set_instance_shader_parameter(&"wear", rng.randf_range(0.3, 0.6))
+	var gear: Array = [_mesh(body, "Rigging", Kit.rigging(lv)), _mesh(body, "Fins", Kit.fins(lv))]
+	var gondola := _mesh(body, "Gondola", Kit.gondola(lv))
 	var props: Array = []
 	for side: float in [-1.0, 1.0]:
 		var p := _mesh(body, "Prop", Kit.propeller())
@@ -71,7 +73,7 @@ func _make_ship(id: int) -> Dictionary:
 	frame.name = "Frame"
 	body.add_child(frame)
 	return {"root": root, "body": body, "env": env, "gear": gear, "gondola": gondola, "frame": frame, "props": props,
-		"last_h": INF, "last_y": 0.0, "roll": 0.0, "pitch": 0.0, "frame_k": -1, "phase": rng.randf() * TAU}
+		"last_h": INF, "last_y": 0.0, "roll": 0.0, "pitch": 0.0, "frame_k": -1, "phase": rng.randf() * TAU, "livery": String(L.name)}
 
 func _mesh(parent: Node3D, n: String, m: Mesh) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()

@@ -1,7 +1,11 @@
 extends RefCounted
 ## Code-built art for the airships and their docks, at true scale (metres):
-## a small Mediterranean dirigible of about 32 m, like the early Santos-Dumont
-## and Forlanini ships. The envelope wears the hot air balloons' cloth
+## a small dirigible of about 32 m of the pre-dreadnought years (c.1895-1910),
+## after Santos-Dumont's No. 6, the Lebaudy "Jaune" and Patrie and Forlanini's
+## Leonardo da Vinci: a doped or varnished envelope, a launch-like car of
+## varnished teak or riveted nickel steel with brass fittings, one engine
+## amidships driving two wooden propellers on steel outriggers, its exhaust
+## turned down and away from the gas. Each ship wears a livery (LIVERIES). The envelope wears the hot air balloons' cloth
 ## (shaders/balloon_canvas.gdshader: gores, panel seams and stitches, patches,
 ## sun fade, the same palettes as instance uniforms), and the timber, rope and
 ## iron are painted by the balloons' gear shader (balloon_gear.gdshader, the
@@ -13,10 +17,11 @@ extends RefCounted
 ##
 ##   envelope()   gored canvas, cream and terracotta, with seam lines,
 ##                a load band and the catenary rigging down to the gondola
-##   gondola()    a caique-like hull (white, blue sheer strake, red bottom),
-##                deck, cabin with a tiled roof, rails, rudder, outriggers
-##   fins()       four spar-framed canvas fins and an elevator
-##   propeller()  a three-bladed wooden propeller (spun by the view)
+##   gondola(l)   a launch-like car in livery l: boot-topping, topsides, a
+##                gilt or painted line, teak deck, brass rails, a saloon with
+##                portholes and an awning, engine house, outriggers, ensign
+##   fins(l)      four spar-framed canvas fins in livery l
+##   propeller()  a two-bladed varnished propeller, brass-sheathed tips
 ##   frame()      the ribs and stringers of an envelope on the stocks
 ##   dock()       a timber deck on stilts with a lattice mooring tower,
 ##                rails, crates, barrels and a windsock
@@ -72,16 +77,42 @@ static func cloth() -> ShaderMaterial:
 	_cache.cloth = m
 	return m
 
-## Gores (panels) along the envelope, and the canvas palettes ships take
-## (the balloons' muted cloth and a few Mediterranean dyes).
+## Gores (panels) along the envelope.
 const CLOTH_GORES := 22
-const PALETTES: Array = [
-	[Color("b5552f"), Color("e6dcc2"), Color("2f4f74")],
-	[Color("e6dcc2"), Color("a8442c"), Color("c99a3e")],
-	[Color("2f5f86"), Color("e9e1cb"), Color("b5552f")],
-	[Color("98793c"), Color("683828"), Color("aca084")],
-	[Color("5c2a25"), Color("ac9d7f"), Color("2f383b")],
-	[Color("e2d6b8"), Color("4f6f5a"), Color("b0623a")],
+const VARNISH := Color(0.55, 0.34, 0.17)
+const NICKEL := Color(0.56, 0.58, 0.58)
+const GILT := Color(0.80, 0.64, 0.30)
+
+## The liveries of the period, each a ship's whole dress: the envelope's cloth
+## (three tones and a canvas pattern; near-equal tones read as one dyed cloth),
+## the fins' two stripes, the car's hull, boot-topping (the waterline band a
+## launch carries), its line, the saloon, whether the hull is riveted steel,
+## and the ensign's two colours. Sourced from the ships of 1898-1910.
+const LIVERIES: Array = [
+	# Lebaudy's lead-chromate yellow cotton, sky-blue surfaces, a nickel-steel car.
+	{"name": "Chromate", "cloth": [Color("c99a2e"), Color("d2a638"), Color("b98b2a")], "pattern": 0,
+		"fin": [Color("8fb4d0"), Color("c99a2e")], "hull": NICKEL, "boot": Color("3c4043"), "line": Color("8fb4d0"),
+		"house": Color("8a8f90"), "steel": true, "flag": [Color("2f4f86"), Color("e8e2d2")]},
+	# Santos-Dumont's varnished silk, honey-gold, over a varnished pine car.
+	{"name": "Varnished silk", "cloth": [Color("c79e62"), Color("d4ae74"), Color("b48e56")], "pattern": 0,
+		"fin": [Color("d4ae74"), Color("b48e56")], "hull": VARNISH, "boot": Color("4a2c14"), "line": GILT,
+		"house": Color("8d5c2e"), "steel": false, "flag": [Color("2f7a4a"), Color("e3c33e")]},
+	# A navy's grey doped cotton, a black car with a gilt line and a red boot.
+	{"name": "Navy", "cloth": [Color("9ca1a0"), Color("aeb1ac"), Color("8b9091")], "pattern": 0,
+		"fin": [Color("aeb1ac"), Color("a8342a")], "hull": Color("26292b"), "boot": Color("7a2a20"), "line": GILT,
+		"house": Color("e6e0d0"), "steel": true, "flag": [Color("2f6b3c"), Color("b8322a")]},
+	# A packet company: cream and red gores, a black hull, white saloon.
+	{"name": "Packet line", "cloth": [Color("e3d8bc"), Color("a94a2c"), Color("3a3430")], "pattern": 0,
+		"fin": [Color("e3d8bc"), Color("a94a2c")], "hull": Color("1f2224"), "boot": Color("8a2c22"), "line": Color("e6e0d0"),
+		"house": Color("e6e0d0"), "steel": true, "flag": [Color("a94a2c"), Color("e6e0d0")]},
+	# A merchant's rubberised ochre cotton in oxblood hoops, a teak car.
+	{"name": "Merchant", "cloth": [Color("a8773a"), Color("6a3226"), Color("aca084")], "pattern": 1,
+		"fin": [Color("a8773a"), Color("6a3226")], "hull": Color("7a5230"), "boot": Color("33261b"), "line": Color("e3d8bc"),
+		"house": VARNISH, "steel": false, "flag": [Color("6a3226"), Color("e3c33e")]},
+	# The island mail: blue and cream hoops, a white car, gilt line.
+	{"name": "Island mail", "cloth": [Color("2f4f74"), Color("e3d8bc"), Color("2f4f74")], "pattern": 1,
+		"fin": [Color("e3d8bc"), Color("2f4f74")], "hull": Color("e6e1d3"), "boot": Color("2f4f74"), "line": GILT,
+		"house": VARNISH, "steel": false, "flag": [Color("2f4f74"), Color("e6e0d0")]},
 ]
 
 ## The envelope's radius at `t` (0 nose .. 1 tail): a blunt nose, a long
@@ -133,8 +164,10 @@ static func envelope() -> ArrayMesh:
 
 ## The rope and timber on the envelope: the load band, its rigging down to
 ## the gondola, the nose battens and a pennant (material()).
-static func rigging() -> ArrayMesh:
-	if _cache.has("rigging"): return _cache.rigging
+static func rigging(livery := 0) -> ArrayMesh:
+	var key := "rigging%d" % livery
+	if _cache.has(key): return _cache[key]
+	var flag: Array = LIVERIES[livery].flag
 	var st := _begin()
 	# The load band (a rope girdle) and its rigging down to the gondola rails.
 	for k in 7:
@@ -163,13 +196,16 @@ static func rigging() -> ArrayMesh:
 	# A pennant on a staff on the top.
 	var top := _ring(0.5, -PI * 0.5)
 	_beam(st, top, top + Vector3(0, 1.6, 0), 0.05, OAK_DARK)
-	_tri(st, top + Vector3(0, 1.6, 0), top + Vector3(0, 1.0, 0), top + Vector3(0, 1.3, 1.8), AEGEAN)
+	_tri(st, top + Vector3(0, 1.6, 0), top + Vector3(0, 1.3, 0), top + Vector3(0, 1.45, 1.8), flag[0])
+	_tri(st, top + Vector3(0, 1.3, 0), top + Vector3(0, 1.0, 0), top + Vector3(0, 1.3, 1.8), flag[1])
 	var m := _end(st)
-	_cache.rigging = m
+	_cache[key] = m
 	return m
 
-static func fins() -> ArrayMesh:
-	if _cache.has("fins"): return _cache.fins
+static func fins(livery := 0) -> ArrayMesh:
+	var key := "fins%d" % livery
+	if _cache.has(key): return _cache[key]
+	var stripe: Array = LIVERIES[livery].fin
 	var st := _begin()
 	var t0 := 0.78
 	var t1 := 0.97
@@ -185,17 +221,24 @@ static func fins() -> ArrayMesh:
 		for s in n:
 			var u0 := float(s) / n
 			var u1 := float(s + 1) / n
-			var c := CREAM if s % 2 == 0 else TERRACOTTA
+			var c: Color = stripe[s % 2]
 			_quad(st, root0.lerp(root1, u0), tip0.lerp(tip1, u0), tip0.lerp(tip1, u1), root0.lerp(root1, u1), c)
 			_beam(st, root0.lerp(root1, u0), tip0.lerp(tip1, u0), 0.06, OAK_DARK)
 		_beam(st, root1, tip1, 0.06, OAK_DARK)
 		_beam(st, tip0, tip1, 0.07, OAK_DARK)
 	var m := _end(st)
-	_cache.fins = m
+	_cache[key] = m
 	return m
 
-static func gondola() -> ArrayMesh:
-	if _cache.has("gondola"): return _cache.gondola
+static func gondola(livery := 0) -> ArrayMesh:
+	var key := "gondola%d" % livery
+	if _cache.has(key): return _cache[key]
+	var L: Dictionary = LIVERIES[livery]
+	var hull: Color = L.hull
+	var boot: Color = L.boot
+	var line: Color = L.line
+	var house: Color = L.house
+	var steel := bool(L.steel)
 	var st := _begin()
 	var n := 18
 	var arc := 10
@@ -203,7 +246,7 @@ static func gondola() -> ArrayMesh:
 	for i in n + 1:
 		var u := float(i) / n
 		var z := GONDOLA_Z - GONDOLA_LEN * 0.5 + u * GONDOLA_LEN
-		# A caique: full in the middle, fine at the bow, a little transom aft.
+		# A steam launch's lines: a fine bow, full amidships, a rounded counter aft.
 		var w := GONDOLA_HALF * pow(sin(clampf(u * 1.06, 0.0, 1.0) * PI), 0.55)
 		w = maxf(w, 0.08 if u < 0.5 else 0.35)
 		var sheer := 0.25 * pow(abs(u - 0.5) * 2.0, 2.0)
@@ -214,80 +257,109 @@ static func gondola() -> ArrayMesh:
 		secs.append(row)
 	for i in n:
 		for j in arc:
-			# Red bottom, white topsides, a blue sheer strake.
+			# Boot-topping below, topsides, the line at the sheer.
 			var mid := absf(float(j) / arc - 0.5) * 2.0
-			var c := ANTIFOUL if mid < 0.35 else (HULL_WHITE if mid < 0.8 else AEGEAN)
-			if i % 3 == 0 and mid >= 0.35 and mid < 0.8: c = c.darkened(0.05)
+			var c := boot if mid < 0.35 else (hull if mid < 0.82 else line)
+			# Riveted plates show their seams; planked hulls their strakes.
+			if steel and i % 3 == 0 and mid >= 0.35 and mid < 0.82: c = c.darkened(0.12)
+			elif not steel and j % 2 == 0 and mid >= 0.35 and mid < 0.82: c = c.darkened(0.06)
 			_quad(st, secs[i][j], secs[i + 1][j], secs[i + 1][j + 1], secs[i][j + 1], c)
-	# Deck planks.
+	# Teak deck, laid fore and aft.
 	for i in n:
 		var l0: Vector3 = secs[i][arc]
 		var r0: Vector3 = secs[i][0]
 		var l1: Vector3 = secs[i + 1][arc]
 		var r1: Vector3 = secs[i + 1][0]
 		_quad(st, l0, l1, r1, r0, DECK if i % 2 == 0 else DECK.darkened(0.08))
-	# Gunwale rails on stanchions.
+	# Brass handrails on iron stanchions.
 	for side: int in [0, arc]:
 		for i in n:
 			var a: Vector3 = secs[i][side]
 			var b: Vector3 = secs[i + 1][side]
-			_beam(st, a + Vector3.UP * 0.9, b + Vector3.UP * 0.9, 0.05, OAK)
-			if i % 2 == 0: _beam(st, a, a + Vector3.UP * 0.9, 0.04, OAK)
-	# The cabin: whitewashed, blue door and shutters, a terracotta roof.
-	var c0 := Vector3(-0.9, GONDOLA_DECK, GONDOLA_Z - 2.2)
-	var c1 := Vector3(0.9, GONDOLA_DECK + 1.75, GONDOLA_Z + 1.2)
-	_box(st, c0, c1, HULL_WHITE)
-	_box(st, Vector3(-0.35, GONDOLA_DECK, c1.z), Vector3(0.35, GONDOLA_DECK + 1.5, c1.z + 0.03), AEGEAN)
-	for z: float in [GONDOLA_Z - 1.6, GONDOLA_Z - 0.3]:
+			_beam(st, a + Vector3.UP * 0.9, b + Vector3.UP * 0.9, 0.04, BRASS)
+			if i % 2 == 0: _beam(st, a, a + Vector3.UP * 0.9, 0.03, IRON)
+	# The saloon: panelled sides with a row of brass-rimmed ports, a canvas
+	# awning over a cambered roof, a skylight.
+	var c0 := Vector3(-0.9, GONDOLA_DECK, GONDOLA_Z - 2.4)
+	var c1 := Vector3(0.9, GONDOLA_DECK + 1.6, GONDOLA_Z + 1.0)
+	_box(st, c0, c1, house)
+	_box(st, Vector3(-0.92, GONDOLA_DECK, c0.z), Vector3(0.92, GONDOLA_DECK + 0.45, c1.z), house.darkened(0.25))
+	_box(st, Vector3(-0.3, GONDOLA_DECK, c1.z), Vector3(0.3, GONDOLA_DECK + 1.45, c1.z + 0.03), VARNISH.darkened(0.2))
+	for k in 4:
+		var z := c0.z + 0.5 + k * 0.85
 		for x: float in [-0.92, 0.92]:
-			_box(st, Vector3(x - 0.02, GONDOLA_DECK + 0.8, z), Vector3(x + 0.02, GONDOLA_DECK + 1.35, z + 0.7), AEGEAN)
-	var ridge := GONDOLA_DECK + 2.35
-	_quad(st, Vector3(-1.1, c1.y, c0.z - 0.2), Vector3(0, ridge, c0.z - 0.2), Vector3(0, ridge, c1.z + 0.2), Vector3(-1.1, c1.y, c1.z + 0.2), TILE)
-	_quad(st, Vector3(1.1, c1.y, c0.z - 0.2), Vector3(1.1, c1.y, c1.z + 0.2), Vector3(0, ridge, c1.z + 0.2), Vector3(0, ridge, c0.z - 0.2), TILE)
-	for z: float in [c0.z - 0.2, c1.z + 0.2]:
-		_tri(st, Vector3(-1.1, c1.y, z), Vector3(1.1, c1.y, z), Vector3(0, ridge, z), HULL_WHITE)
-	# Tile courses.
+			_box(st, Vector3(x - 0.02, GONDOLA_DECK + 0.9, z), Vector3(x + 0.02, GONDOLA_DECK + 1.25, z + 0.35), BRASS)
+			_box(st, Vector3(x - 0.03, GONDOLA_DECK + 0.95, z + 0.05), Vector3(x + 0.03, GONDOLA_DECK + 1.2, z + 0.3), Color(0.16, 0.2, 0.22))
+	var ridge := c1.y + 0.35
 	for k in 6:
-		var f := float(k) / 6
-		for side: float in [-1.0, 1.0]:
-			var p := Vector3(side * 1.1 * (1.0 - f), c1.y + (ridge - c1.y) * f, 0)
-			_beam(st, Vector3(p.x, p.y + 0.03, c0.z - 0.2), Vector3(p.x, p.y + 0.03, c1.z + 0.2), 0.04, TILE.darkened(0.15))
-	# Rudder aft, on its post.
+		var f0 := float(k) / 6
+		var f1 := float(k + 1) / 6
+		var x0 := lerpf(-1.05, 1.05, f0)
+		var x1 := lerpf(-1.05, 1.05, f1)
+		var y0 := c1.y + (ridge - c1.y) * sin(f0 * PI)
+		var y1 := c1.y + (ridge - c1.y) * sin(f1 * PI)
+		_quad(st, Vector3(x0, y0, c1.z + 0.25), Vector3(x1, y1, c1.z + 0.25), Vector3(x1, y1, c0.z - 0.25), Vector3(x0, y0, c0.z - 0.25), CREAM if k % 2 == 0 else CREAM.darkened(0.07))
+	for z: float in [c0.z - 0.25, c1.z + 0.25]:
+		_beam(st, Vector3(-1.05, c1.y, z), Vector3(1.05, c1.y, z), 0.05, line)
+	_box(st, Vector3(-0.3, ridge - 0.05, GONDOLA_Z - 1.4), Vector3(0.3, ridge + 0.18, GONDOLA_Z - 0.2), BRASS.darkened(0.2))
+	# The engine house aft: riveted plate, a brass radiator, the exhaust led
+	# down and astern, away from the gas.
+	var e0 := Vector3(-0.7, GONDOLA_DECK, GONDOLA_Z + 1.4)
+	var e1 := Vector3(0.7, GONDOLA_DECK + 1.1, GONDOLA_Z + 2.9)
+	_box(st, e0, e1, IRON.lightened(0.15))
+	for k in 4:
+		var z := e0.z + 0.1 + k * 0.42
+		_beam(st, Vector3(-0.72, GONDOLA_DECK + 0.05, z), Vector3(-0.72, e1.y - 0.05, z), 0.02, IRON)
+		_beam(st, Vector3(0.72, GONDOLA_DECK + 0.05, z), Vector3(0.72, e1.y - 0.05, z), 0.02, IRON)
+	_box(st, Vector3(-0.5, GONDOLA_DECK + 0.25, e0.z - 0.06), Vector3(0.5, e1.y - 0.15, e0.z), BRASS)
+	var ex := Vector3(0.45, GONDOLA_DECK + 0.6, e1.z)
+	_beam(st, ex, Vector3(0.9, GONDOLA_KEEL - 0.2, e1.z + 1.6), 0.07, IRON)
+	# Rudder aft, on its post, in the fins' colour.
+	var fin: Array = L.fin
 	var stern := GONDOLA_Z + GONDOLA_LEN * 0.5
-	_beam(st, Vector3(0, GONDOLA_KEEL + 0.2, stern), Vector3(0, GONDOLA_DECK + 1.6, stern), 0.07, OAK_DARK)
-	_quad(st, Vector3(0, GONDOLA_KEEL + 0.3, stern), Vector3(0, GONDOLA_DECK + 1.5, stern), Vector3(0, GONDOLA_DECK + 1.3, stern + 1.3), Vector3(0, GONDOLA_KEEL + 0.6, stern + 1.1), AEGEAN)
-	# Outriggers to the two engine pods, braced to the deck.
+	_beam(st, Vector3(0, GONDOLA_KEEL + 0.2, stern), Vector3(0, GONDOLA_DECK + 1.6, stern), 0.06, IRON)
+	_quad(st, Vector3(0, GONDOLA_KEEL + 0.3, stern), Vector3(0, GONDOLA_DECK + 1.5, stern), Vector3(0, GONDOLA_DECK + 1.3, stern + 1.3), Vector3(0, GONDOLA_KEEL + 0.6, stern + 1.1), fin[0])
+	# Steel-tube outriggers to the propeller bearings, braced to the deck,
+	# and the shafts' chain casings back to the engine.
 	for side: float in [-1.0, 1.0]:
 		var hub := Vector3(PROP_AT.x * side, PROP_AT.y, PROP_AT.z)
 		var root := Vector3(side * GONDOLA_HALF * 0.8, GONDOLA_DECK + 0.2, hub.z)
-		_beam(st, root, hub, 0.09, OAK_DARK)
-		_beam(st, root + Vector3(0, 0, -1.2), hub, 0.06, OAK_DARK)
-		_beam(st, root + Vector3(0, -0.8, 0), hub, 0.06, OAK_DARK)
-		_box(st, hub + Vector3(-0.3, -0.3, -1.3), hub + Vector3(0.3, 0.3, -0.1), IRON)
-	# A coil of rope, a barrel and a lantern on deck.
-	_cyl(st, Vector3(0, GONDOLA_DECK, GONDOLA_Z - 3.4), 0.35, 0.5, OAK, 10)
-	_cyl(st, Vector3(0.5, GONDOLA_DECK, GONDOLA_Z + 2.6), 0.32, 0.25, ROPE, 10)
-	_beam(st, Vector3(0, GONDOLA_DECK, GONDOLA_Z - GONDOLA_LEN * 0.5 + 0.3), Vector3(0, GONDOLA_DECK + 1.2, GONDOLA_Z - GONDOLA_LEN * 0.5 - 0.6), 0.06, OAK_DARK)
+		_beam(st, root, hub, 0.06, NICKEL.darkened(0.2))
+		_beam(st, root + Vector3(0, 0, -1.2), hub, 0.04, NICKEL.darkened(0.2))
+		_beam(st, root + Vector3(0, -0.8, 0), hub, 0.04, NICKEL.darkened(0.2))
+		_beam(st, Vector3(side * 0.7, GONDOLA_DECK + 0.7, hub.z), hub + Vector3(0, 0, -0.3), 0.08, IRON)
+		_cyl(st, hub + Vector3(0, 0, -0.55), 0.16, 0.45, BRASS, 8, Vector3.BACK)
+	# The ensign at the stern staff, a coil of rope, a water cask, a brass
+	# lantern at the bow.
+	var flag: Array = L.flag
+	var staff := Vector3(0, GONDOLA_DECK + 0.25, stern - 0.3)
+	_beam(st, staff, staff + Vector3(0, 1.9, 0.3), 0.03, VARNISH)
+	var fp := staff + Vector3(0, 1.85, 0.3)
+	_quad(st, fp, fp + Vector3(0, -0.3, 0), fp + Vector3(0, -0.3, 1.0), fp + Vector3(0, 0, 1.0), flag[0])
+	_quad(st, fp + Vector3(0, -0.3, 0), fp + Vector3(0, -0.6, 0), fp + Vector3(0, -0.6, 1.0), fp + Vector3(0, -0.3, 1.0), flag[1])
+	_cyl(st, Vector3(0, GONDOLA_DECK, GONDOLA_Z - 3.4), 0.3, 0.55, VARNISH, 10)
+	_cyl(st, Vector3(-0.5, GONDOLA_DECK, GONDOLA_Z + 3.3), 0.3, 0.22, ROPE, 10)
+	_beam(st, Vector3(0, GONDOLA_DECK, GONDOLA_Z - GONDOLA_LEN * 0.5 + 0.3), Vector3(0, GONDOLA_DECK + 1.2, GONDOLA_Z - GONDOLA_LEN * 0.5 - 0.6), 0.05, BRASS)
 	_box(st, Vector3(-0.12, GONDOLA_DECK + 1.05, GONDOLA_Z - GONDOLA_LEN * 0.5 - 0.7), Vector3(0.12, GONDOLA_DECK + 1.35, GONDOLA_Z - GONDOLA_LEN * 0.5 - 0.46), BRASS)
 	var m := _end(st)
-	_cache.gondola = m
+	_cache[key] = m
 	return m
 
 static func propeller() -> ArrayMesh:
 	if _cache.has("prop"): return _cache.prop
 	var st := _begin()
-	_cyl(st, Vector3(0, 0, -0.12), 0.14, 0.3, BRASS, 8, Vector3.BACK)
-	for k in 3:
-		var a := TAU * k / 3
+	_cyl(st, Vector3(0, 0, -0.12), 0.13, 0.3, BRASS, 8, Vector3.BACK)
+	for k in 2:
+		var a := PI * k
 		var d := Vector3(cos(a), sin(a), 0)
 		var side := Vector3(-sin(a), cos(a), 0)
 		var root := d * 0.12
 		var tip := d * PROP_RADIUS
-		var w0 := 0.11
-		var w1 := 0.07
-		# A little twist: the blade's chord leans back toward the tip.
-		_quad(st, root - side * w0, tip - side * w1 + Vector3(0, 0, 0.05), tip + side * w1 - Vector3(0, 0, 0.05), root + side * w0, OAK if k != 0 else OAK.darkened(0.1))
-		_quad(st, tip - side * w1, tip + side * w1, tip + side * w1 + d * 0.06, tip - side * w1 + d * 0.06, BRASS)
+		# Laminated walnut, broadest two-thirds out, a little twist.
+		var midp := d * PROP_RADIUS * 0.65
+		_quad(st, root - side * 0.08, midp - side * 0.16 + Vector3(0, 0, 0.04), midp + side * 0.16 - Vector3(0, 0, 0.04), root + side * 0.08, VARNISH)
+		_quad(st, midp - side * 0.16 + Vector3(0, 0, 0.04), tip - side * 0.09 + Vector3(0, 0, 0.06), tip + side * 0.09 - Vector3(0, 0, 0.06), midp + side * 0.16 - Vector3(0, 0, 0.04), VARNISH.darkened(0.08))
+		_quad(st, tip - side * 0.09, tip + side * 0.09, tip + side * 0.09 + d * 0.08, tip - side * 0.09 + d * 0.08, BRASS)
 	var m := _end(st)
 	_cache.prop = m
 	return m

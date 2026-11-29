@@ -307,26 +307,31 @@ func _ensure_food(ring: Array[Vector2i]) -> void:
 	if sim.count("farm") + sim.count("fishery") > 0: return
 	for kind: String in ["farm", "fishery"]:
 		for i in mini(ring.size(), 30000):
-			var c: Vector2i = town_centre + ring[i]
-			if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): continue
-			for r in 4:
-				var f: Dictionary = sim.fit(kind, c, r)
-				if String(f.why) != "needs a road": continue
-				var rect: Rect2i = f.rect
-				var mid := rect.get_center()
-				for e: Vector2i in [Vector2i(mid.x, rect.end.y), Vector2i(mid.x, rect.position.y - 1), Vector2i(rect.end.x, mid.y), Vector2i(rect.position.x - 1, mid.y)]:
-					var from := _nearest_road(e, 80)
-					if from.x < 0 or rect.has_point(from): continue
-					var plan: Dictionary = streets.plan(PackedVector3Array([map.world_at(from), map.world_at(e)]))
-					if String(plan.why) != "": continue
-					var crosses := false
-					for k: Vector2i in plan.cells:
-						if rect.has_point(k): crosses = true
-					if crosses: continue
-					streets.add(PackedVector3Array([map.world_at(from), map.world_at(e)]))
-					if not sim.place(kind, c, r).is_empty():
-						print("island city: the starter town's %s got its own lane (%d m)" % [kind, roundi(float(plan.length))])
-						return
+			if _lane_to(kind, town_centre + ring[i]): return
+
+## Places `kind` at `c` if the spot only lacks a road, after laying a short
+## street to it from the nearest road. True when it went down.
+func _lane_to(kind: String, c: Vector2i) -> bool:
+	if not map.inside(c) or sim.occupied[map.index(c)] != 0 or sim.road_at(c): return false
+	for r in 4:
+		var f: Dictionary = sim.fit(kind, c, r)
+		if String(f.why) != "needs a road": continue
+		var rect: Rect2i = f.rect
+		var mid := rect.get_center()
+		for e: Vector2i in [Vector2i(mid.x, rect.end.y), Vector2i(mid.x, rect.position.y - 1), Vector2i(rect.end.x, mid.y), Vector2i(rect.position.x - 1, mid.y)]:
+			var from := _nearest_road(e, 80)
+			if from.x < 0 or rect.has_point(from): continue
+			var plan: Dictionary = streets.plan(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+			if String(plan.why) != "": continue
+			var crosses := false
+			for k: Vector2i in plan.cells:
+				if rect.has_point(k): crosses = true
+			if crosses: continue
+			streets.add(PackedVector3Array([map.world_at(from), map.world_at(e)]))
+			if not sim.place(kind, c, r).is_empty():
+				print("island city: the starter %s got its own lane (%d m)" % [kind, roundi(float(plan.length))])
+				return true
+	return false
 
 ## The nearest road cell within `radius` of `c`, or (-1, -1).
 func _nearest_road(c: Vector2i, radius: int) -> Vector2i:
@@ -387,10 +392,17 @@ func starter_docks() -> void:
 	for at: Vector2i in spots:
 		var isl: int = g.island_of(g.nearest(at, 30))
 		if isl < 0 or done.has(isl): continue
-		var dock := _place_near("airship_dock", at, 40)
-		if not dock.is_empty():
+		if not _place_near("airship_dock", at, 40).is_empty() or _lane_near("airship_dock", at, 40):
 			done[isl] = true
-			# Its road must join the island's: the dock's door is on a road already.
+
+## Like _place_near, but for a spot that only lacks a road: it gets a lane.
+func _lane_near(kind: String, at: Vector2i, reach: int) -> bool:
+	for r in range(0, reach):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r: continue
+				if _lane_to(kind, at + Vector2i(dx, dy)): return true
+	return false
 
 ## Places `kind` at the first spot that fits on rings round `at`, out to `reach` cells.
 func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
