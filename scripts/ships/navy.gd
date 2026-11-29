@@ -1289,16 +1289,27 @@ func fill_quays(now: bool) -> int:
 			s.order = {"kind": "berth", "slot": slot, "phase": "approach", "until": clock + stay}
 			at_quay += 1
 			placed += 1
-			if now:
+			# Out of the eye's sight, at her anchorage and at the quay, she
+			# is simply there: the long sail in is for the one who watches.
+			if now or (_unseen(s.body.pos) and _unseen(slot.centre)):
 				var b: RefCounted = s.body
 				var t: Vector3 = slot.along
 				b.place(slot.centre, atan2(-t.x, -t.z))
 				s.prev = b.transform()
 				s.cur = s.prev
 				s.order.phase = "moored"
+				if not now: return placed
 			else:
 				return placed
 	return placed
+
+## Whether the eye can't see `p`: out of its view, or a long way off.
+func _unseen(p: Vector3) -> bool:
+	if eye == null: return false
+	if _eye_at().distance_to(p) > 1200.0: return true
+	var cam := eye as Camera3D
+	if cam == null or not cam.is_inside_tree(): return false
+	return not cam.is_position_in_frustum(p + Vector3.UP * 4.0)
 
 ## One step of coming alongside (approach, run in, moored), and leaving. A
 ## ship with no engine is swept or towed in (a push ahead, `_drive`).
