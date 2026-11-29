@@ -134,7 +134,10 @@ func from_hull(hull: RefCounted, kg := 0.4, roll_k := 0.38, pitch_k := 0.26) -> 
 func _water_points(along: float, mid_z: float, width: float) -> void:
 	# Bow, stern, amidships and out on the beam: a curve along her (the swell
 	# can be shorter than a big hull) and a slope across.
-	_sp = PackedVector3Array([Vector3(0.0, 0.0, mid_z - along * 0.42), Vector3(0.0, 0.0, mid_z + along * 0.42), Vector3(0.0, 0.0, mid_z), Vector3(width * 0.45, 0.0, mid_z)])
+	# On a boat the points stand off her a little (9 m along, 6 m across), so
+	# a read a moment old can't make a steep slope out of a short baseline.
+	var a := maxf(along * 0.42, 9.0)
+	_sp = PackedVector3Array([Vector3(0.0, 0.0, mid_z - a), Vector3(0.0, 0.0, mid_z + a), Vector3(0.0, 0.0, mid_z), Vector3(maxf(width * 0.45, 6.0), 0.0, mid_z)])
 	_sv.resize(4); _sr.resize(4); _sxz.resize(4); _st.resize(4)
 	_sv.fill(0.0); _sr.fill(0.0)
 	_st.fill(-1.0)
@@ -155,7 +158,7 @@ func refresh(k: int, water: Callable) -> void:
 	var wp := transform() * _sp[k]
 	var h := float(water.call(wp.x, wp.z))
 	if _st[k] >= 0.0 and clock - _st[k] > 1e-3:
-		_sr[k] = clampf((h - _sv[k]) / (clock - _st[k]), -3.0, 3.0)
+		_sr[k] = clampf((h - _sv[k]) / (clock - _st[k]), -1.5, 1.5)
 	_sv[k] = h
 	_sxz[k] = Vector2(wp.x, wp.z)
 	_st[k] = clock
@@ -183,7 +186,7 @@ var _h := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 ## Per column, its weights on the four samples (bow, stern, mid; beam slope).
 var _cw := PackedVector4Array()
 func _fit_plane() -> void:
-	for k in 4: _h[k] = _sv[k] + _sr[k] * clampf(clock - _st[k], 0.0, 2.0)
+	for k in 4: _h[k] = _sv[k] + _sr[k] * clampf(clock - _st[k], 0.0, 0.6)
 
 func basis() -> Basis:
 	return Basis(rot)

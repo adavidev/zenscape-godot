@@ -88,6 +88,7 @@ func setup(island_map: RefCounted, engine_look: Node3D = null) -> void:
 	else:
 		water = func(_x: float, _z: float) -> float: return map.sea_y
 	ground = func(x: float, z: float) -> float: return map.ground_y(x, z)
+	_wind(true)
 
 func setup_sea(sea: Callable, bed: Callable, rest_y := 0.0) -> void:
 	water = sea
@@ -329,12 +330,17 @@ func _lod() -> void:
 		else: ev = 4
 		s.every = ev
 
-func _wind() -> void:
-	if look == null or _tick % 60 != 1: return
+## The breeze over the roads follows the look's wind slowly (half a degree a
+## second): the look's own direction swings with where the camera is, and a
+## fleet at anchor swinging with every camera move drags round its anchors.
+func _wind(now := false) -> void:
+	if look == null or (not now and _tick % 60 != 1): return
 	var wd = look.get("wind_direction")
-	if wd is Vector2 and (wd as Vector2).length() > 0.1:
-		var w := (wd as Vector2).normalized()
-		wind = Vector3(w.x, 0.0, w.y) * WIND_SPEED
+	if not (wd is Vector2) or (wd as Vector2).length() < 0.1: return
+	var want := atan2((wd as Vector2).y, (wd as Vector2).x)
+	var cur := atan2(wind.z, wind.x)
+	var a := want if now else rotate_toward(cur, want, deg_to_rad(0.5))
+	wind = Vector3(cos(a), 0.0, sin(a)) * WIND_SPEED
 
 func _eye_at() -> Vector3:
 	if eye == null: return Vector3.ZERO
@@ -725,7 +731,7 @@ func berth_slots(hull: RefCounted) -> Array:
 		centre.y = sea_y
 		var near := false
 		for o: Dictionary in out:
-			if (o.centre as Vector3).distance_to(centre) < hull.length + 15.0: near = true
+			if (o.centre as Vector3).distance_to(centre) < hull.length + minf(15.0, hull.length * 0.3 + 3.0): near = true
 		if near: continue
 		var t := Vector3(-face.z, 0.0, face.x)
 		for along: Vector3 in [t, -t]:
@@ -734,28 +740,32 @@ func berth_slots(hull: RefCounted) -> Array:
 				break
 	return out
 
-## The hull fits alongside at `c` heading `along`, and the run-in to it is clear.
+## The hull fits alongside at `c` heading `along`, and the run-in to it is
+## clear: probed every 2 m along her and a metre past her sides (a pier is
+## one 3 m cell wide, so a coarser probe could lay her across one).
 func _fits(c: Vector3, along: Vector3, hull: RefCounted) -> bool:
 	var n := Vector3(-along.z, 0.0, along.x)
-	var need: float = hull.draught + 1.5
-	var half: float = hull.length * 0.5 + 6.0
+	var need: float = hull.draught + 1.0
+	var half: float = hull.length * 0.5 + 2.0
+	var w: float = hull.beam * 0.5 + 0.5
 	var f := -half
 	while f <= half:
-		for x: float in [-hull.beam * 0.5, 0.0, hull.beam * 0.5]:
+		for x: float in [-w, 0.0, w]:
 			var p := c + along * f + n * x
 			if not passable(p.x, p.z, need): return false
-		f += 10.0
+		f += 2.0
 	var d := half
-	while d <= run_in(hull):
-		for x: float in [-hull.beam * 0.55, hull.beam * 0.55]:
+	var run := run_in(hull)
+	while d <= run:
+		for x: float in [-w, w]:
 			var p := c - along * d + n * x
-			if not passable(p.x, p.z, need + 1.0): return false
-		d += 20.0
+			if not passable(p.x, p.z, need + 0.5): return false
+		d += 3.0
 	return true
 
 ## How far out along a berth's line a hull lines up for it (m).
 static func run_in(hull: RefCounted) -> float:
-	return clampf(float(hull.length) * 4.0, 70.0, RUN_IN)
+	return clampf(float(hull.length) * 2.5, 30.0, RUN_IN)
 
 ## berth_slots for a kind, kept for BERTH_EVERY s (the quays change slowly).
 func _slots_of(s: Dictionary) -> Array:
@@ -779,7 +789,7 @@ func _free_slot(hull: RefCounted, slots: Array = []) -> Dictionary:
 		for s in ships:
 			if String(s.order.get("kind", "")) != "berth": continue
 			var other: Dictionary = s.order.slot
-			if (other.centre as Vector3).distance_to(sl.centre) < (float(other.length) + hull.length) * 0.5 + 15.0: taken = true
+			if (other.centre as Vector3).distance_to(sl.centre) < (float(other.length) + hull.length) * 0.5 + minf(15.0, (float(other.length) + hull.length) * 0.15 + 3.0): taken = true
 		if taken: continue
 		var d := (sl.centre as Vector3).distance_to(_roads)
 		if d < bd:
@@ -963,7 +973,9 @@ func count_order(kind: String) -> int:
 
 func summary() -> String:
 	var at := count_order("anchor")
-	var side := count_order("berth")
+	var side := 0
+	for s in ships:
+		if String(s.order.get("kind", "")) == "berth" and String(s.order.get("phase", "")) == "moored": side += 1
 	var fish := count_order("fish")
 	return "Ships %d: %d at anchor, %d at the quays, %d under way%s" % [ships.size(), at, side,
 		ships.size() - at - side - fish, (", %d fishing" % fish) if fish > 0 else ""]
