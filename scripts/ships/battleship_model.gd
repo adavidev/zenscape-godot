@@ -351,7 +351,7 @@ func navy_flags(stern: Vector3, jack_at: Vector3, peak: Vector3, heads: Array, m
 		var h: Vector3 = heads[i]
 		_flag(E, Vector2(4.0, 2.0) * k, h + Vector3(0.0, -0.9 if i == main else 0.0, 0.0), ["battle"])
 	_flag(FlagKit.battle_flag(), Vector2(1.8, 1.3) * k, yardarm, ["battle"])
-	flag_set.append({"node": FlagKit.ball(self, ball, 0.6 * k), "stances": ["moored"]})
+	flag_set.append({"node": FlagKit.ball(self, ball, 0.9 * k), "stances": ["moored"]})
 	set_flags("moored", Vector3(-5.0, 0.0, 0.0))
 
 func _flag(tex: Texture2D, size: Vector2, at: Vector3, stances: Array) -> MeshInstance3D:

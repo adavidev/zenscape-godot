@@ -37,6 +37,7 @@ const Warship = preload("res://scripts/ships/warship.gd")
 const HullForm = preload("res://scripts/ships/hull_form.gd")
 const Types = preload("res://scripts/ships/ship_types.gd")
 const Model = preload("res://scripts/ships/battleship_model.gd")
+const Sailors = preload("res://scripts/ships/sailors.gd")
 const VesselModel = preload("res://scripts/ships/vessel_model.gd")
 const Wake = preload("res://scripts/ships/ship_wake.gd")
 
@@ -78,6 +79,7 @@ var _patrol := {}
 var _roads := Vector3.ZERO
 var _names := {}
 var _slot_cache := {}
+var sailors: Node3D             # the men-of-war's working parties (sailors.gd)
 var rescued := 0                 # ships refloated by _rescue (stranded, capsized)
 
 func setup(island_map: RefCounted, engine_look: Node3D = null) -> void:
@@ -157,6 +159,11 @@ func spawn_fleet(near: Vector3, fleet: Array = Types.FLEET, seed_v := 1890) -> i
 			s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(sp.role))
 			placed += 1
 	fill_quays(true)
+	if sailors == null:
+		sailors = Sailors.new()
+		sailors.name = "Sailors"
+		add_child(sailors)
+		sailors.setup(self)
 	return placed
 
 ## The first battleships' squadron as before (tests, studies): `count` in
@@ -407,6 +414,7 @@ func _process(delta: float) -> void:
 			nd = d
 			near = s
 	_sea_wake(near)
+	if sailors != null: sailors.step(delta)
 
 ## What her flags show: "battle" (a man-of-war on patrol, or cleared for
 ## action at the helm), "moored" (at anchor, alongside, or lying stopped),
