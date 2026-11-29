@@ -142,7 +142,7 @@ const PIER_STEP := 8
 ## The breakwater's two arms come off the shore this far either side of the
 ## anchor, and close the basin this far out past the furthest shore.
 const FLANK := 17
-const BASIN := [11, 9, 7]
+const BASIN := [15, 12, 9, 7]
 ## The mouth: between these offsets along the shore (on the far arm's side).
 const MOUTH := [7, 11]
 
@@ -263,17 +263,19 @@ static func plan(anchor: Vector2i, stage: int, depth: Callable, fixed: Callable,
 static func _layout(anchor: Vector2i, depth: Callable, size: Vector2i) -> Dictionary:
 	var inside := func(c: Vector2i) -> bool: return c.x >= 1 and c.y >= 1 and c.x < size.x - 1 and c.y < size.y - 1
 	var wet := func(c: Vector2i) -> bool: return inside.call(c) and float(depth.call(c)) > 0.0
-	# Out to sea: the way with the most open water in a fan before the anchor.
+	# Out to sea: square to the shore at the anchor, the way the water
+	# round it lies (the sum of the wet cells' offsets), not along a channel.
+	var pull := Vector2.ZERO
+	for dy in range(-8, 9):
+		for dx in range(-8, 9):
+			if dx * dx + dy * dy > 64: continue
+			if wet.call(anchor + Vector2i(dx, dy)): pull += Vector2(dx, dy)
 	var nd := 0
-	var most := -1
+	var most := -INF
 	for d in 4:
-		var sea := 0
-		var side := DIRS[(d + 1) % 4]
-		for k in range(1, 22):
-			for j in range(-10, 11):
-				if wet.call(anchor + DIRS[d] * k + side * j): sea += 1
-		if sea > most:
-			most = sea
+		var dot := pull.dot(Vector2(DIRS[d]))
+		if dot > most:
+			most = dot
 			nd = d
 	var td := (nd + 1) % 4
 	var nv := DIRS[nd]
@@ -312,15 +314,25 @@ static func _layout(anchor: Vector2i, depth: Callable, size: Vector2i) -> Dictio
 	for u in range(-FLANK, FLANK + 1):
 		if shore.has(u): far_shore = maxi(far_shore, int(shore[u]))
 	var front := -1
+	# Measured from the shore round the anchor (the median line), so a
+	# coast that runs off at a slant doesn't push the front out of reach.
+	var mid_lines: Array = []
+	for u in range(-SPAN[1], SPAN[1] + 1):
+		if shore.has(u): mid_lines.append(int(shore[u]))
+	mid_lines.sort()
+	var base: int = int(mid_lines[mid_lines.size() / 2]) if not mid_lines.is_empty() else far_shore
 	for b: int in BASIN:
-		var v := far_shore + b
+		var v := base + b
 		var good := 0
+		var dry := 0
 		var cnt := 0
 		for u in range(-FLANK, FLANK + 1):
 			cnt += 1
 			var dd := float(depth.call(at.call(u, v)))
 			if dd > 0.0 and dd < DEEPEST[Kind.MOLE]: good += 1
-		if float(good) >= cnt * 0.6:
+			elif dd <= 0.0: dry += 1
+		# Most of the line buildable water, the rest land it can rest on.
+		if float(good) >= cnt * 0.4 and float(good + dry) >= cnt * 0.8:
 			front = v
 			break
 	# The arms as paths from their roots on the shore: up the flank, then
@@ -404,7 +416,11 @@ static func _layout(anchor: Vector2i, depth: Callable, size: Vector2i) -> Dictio
 		if st > 3: continue
 		var v0: int = int(quay_end.get(u, int(shore[u]) - 1))
 		var length: int = PIER_LEN[st]
-		var limit := front - 6 if front > 0 and absi(u) < FLANK else v0 + length
+		var limit := front - 5 if front > 0 and absi(u) < FLANK else v0 + length
+		# Across a channel, a pier takes at most a third of the way over.
+		var open := 0
+		while open < 40 and wet.call(at.call(u, v0 + 1 + open)): open += 1
+		if open < 40: limit = mini(limit, v0 + open / 3)
 		var tip := v0
 		for v in range(v0 + 1, mini(v0 + length, limit) + 1):
 			var dd := float(depth.call(at.call(u, v)))
