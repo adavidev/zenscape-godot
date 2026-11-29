@@ -189,6 +189,7 @@ func _ready() -> void:
 	hv.name = "Harbours"
 	add_child(hv)
 	hv.setup(harbours, look.water if look != null else null)
+	if "--no-harbour-view" in args: hv.visible = false   # debug: hide the harbour pieces, keep the land
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
