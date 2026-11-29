@@ -732,6 +732,107 @@ func _clear_course(b: RefCounted, want: float) -> float:
 			return best
 	return want
 
+## A way through the water from `from` to `to` for a hull, round shoals,
+## land and the works: waypoints on a 16 m grid (A*), the straight line if
+## it is clear, empty if there is no way.
+const ROUTE_CELL := 16.0
+func water_route(from: Vector3, to: Vector3, hull: RefCounted, me: Dictionary = {}, margin := 400.0, cell := ROUTE_CELL) -> PackedVector3Array:
+	var ROUTE_CELL := cell
+	var need: float = float(hull.draught) + 1.0
+	if _line_clear(from, to, need): return PackedVector3Array([to])
+	var lo := Vector2(minf(from.x, to.x), minf(from.z, to.z)) - Vector2.ONE * margin
+	var hi := Vector2(maxf(from.x, to.x), maxf(from.z, to.z)) + Vector2.ONE * margin
+	var g := AStarGrid2D.new()
+	g.region = Rect2i(0, 0, ceili((hi.x - lo.x) / ROUTE_CELL), ceili((hi.y - lo.y) / ROUTE_CELL))
+	g.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	g.update()
+	var a := Vector2i(roundi((from.x - lo.x) / ROUTE_CELL), roundi((from.z - lo.y) / ROUTE_CELL))
+	var z := Vector2i(roundi((to.x - lo.x) / ROUTE_CELL), roundi((to.z - lo.y) / ROUTE_CELL))
+	for x in g.region.size.x:
+		for y in g.region.size.y:
+			var c := Vector2i(x, y)
+			if (c - a).length_squared() <= 2 or (c - z).length_squared() <= 2: continue
+			var wx := lo.x + x * ROUTE_CELL
+			var wz := lo.y + y * ROUTE_CELL
+			# Shoal water is a long way round, not a wall: a harbour's
+			# basin may be shallow all the way out.
+			var dw := depth_at(wx, wz)
+			if dw < float(hull.draught) + 0.2 or (harbours != null and harbours.blocks(wx, wz)): g.set_point_solid(c)
+			elif dw < need: g.set_point_weight_scale(c, 12.0)
+			elif dw < need + 1.5: g.set_point_weight_scale(c, 3.0)
+	# Ships lying at anchor or alongside are kept clear of too.
+	for o in ships:
+		if o == me or not String(o.order.get("kind", "")) in ["anchor", "berth"]: continue
+		var op: Vector3 = o.body.pos
+		var rr: float = float(o.body.hull.length) * 0.5 + 12.0
+		var oc := Vector2i(roundi((op.x - lo.x) / ROUTE_CELL), roundi((op.z - lo.y) / ROUTE_CELL))
+		var k := ceili(rr / ROUTE_CELL)
+		for dx in range(-k, k + 1):
+			for dy in range(-k, k + 1):
+				var c := oc + Vector2i(dx, dy)
+				if not g.is_in_boundsv(c) or (c - a).length_squared() <= 9 or (c - z).length_squared() <= 9: continue
+				if Vector2(dx, dy).length() * ROUTE_CELL <= rr: g.set_point_solid(c)
+	var cells := g.get_id_path(a, z)
+	if cells.is_empty() and not me.is_empty(): return water_route(from, to, hull)
+	if cells.is_empty(): return PackedVector3Array()
+	var pts := PackedVector3Array()
+	for c in cells: pts.append(Vector3(lo.x + c.x * ROUTE_CELL, sea_y, lo.y + c.y * ROUTE_CELL))
+	pts[pts.size() - 1] = to
+	# Corners only: drop each point the line from the last kept one clears.
+	var out := PackedVector3Array()
+	var from_p := from
+	var i := 0
+	while i < pts.size():
+		var j := pts.size() - 1
+		while j > i and not _line_clear(from_p, pts[j], need): j -= 1
+		out.append(pts[j])
+		from_p = pts[j]
+		i = j + 1
+	return out
+
+func _line_clear(a: Vector3, b: Vector3, need: float) -> bool:
+	var d := Vector2(b.x - a.x, b.z - a.z)
+	var n := maxi(ceili(d.length() / 8.0), 1)
+	for k in range(1, n + 1):
+		var t := float(k) / n
+		if not passable(a.x + d.x * t, a.z + d.y * t, need): return false
+	return true
+
+## Follows o.route toward its last point: true while there are corners
+## left to round (and she was steered for the next), false on the last leg.
+func _follow_route(s: Dictionary, goal: Vector3, dt: float) -> bool:
+	var o: Dictionary = s.order
+	var b: RefCounted = s.body
+	var p: Vector3 = b.pos
+	# A fresh route at first, when the goal has moved, or when she has sat
+	# stuck a while, on the ground or against another ship (from where she
+	# now lies).
+	var stuck: bool = absf(b.speed_ahead()) < 0.3
+	o.stuck_t = float(o.get("stuck_t", 0.0)) + dt if stuck else 0.0
+	var old: Vector3 = o.get("route_goal", Vector3.INF)
+	if not o.has("route") or old.distance_to(goal) > 30.0 or float(o.stuck_t) > 15.0:
+		var r0 := water_route(p, goal, b.hull, s)
+		# Round the far side of an island: a wider, coarser look.
+		if r0.is_empty(): r0 = water_route(p, goal, b.hull, s, 1600.0, 32.0)
+		o.route = r0
+		o.route_goal = goal
+		o.stuck_t = 0.0
+		if r0.is_empty():
+			# No way in by water from where she lies: she gives it up and
+			# isn't sent again for a while.
+			s.no_quay_until = clock + 900.0
+			_home(s)
+			return true
+	var r: PackedVector3Array = o.route
+	while r.size() > 1 and Vector2(r[0].x - p.x, r[0].z - p.z).length() < maxf(float(b.hull.length), 30.0):
+		r.remove_at(0)
+	o.route = r
+	if r.size() <= 1: return false
+	var to := Vector3(r[0].x - p.x, 0.0, r[0].z - p.z)
+	_steer_to(s.body, _clear_course(b, atan2(-to.x, -to.z)))
+	_drive(b, 2)
+	return true
+
 ## Half ahead, easing to slow when close astern of the next ship on patrol.
 func _keep_station(s: Dictionary) -> int:
 	var b: RefCounted = s.body
@@ -1009,6 +1110,22 @@ func _berth_tick(dt: float) -> void:
 	if _berth_t <= 0.0:
 		_berth_t = BERTH_EVERY
 		fill_quays(false)
+		_quay_log()
+
+## A line a minute while no boat lies alongside: the slots each kind has
+## found, and what is still being surveyed (grep "quays:").
+var _quay_log_t := 60.0
+func _quay_log() -> void:
+	_quay_log_t -= BERTH_EVERY
+	if _quay_log_t > 0.0 or count_order("berth") > 0: return
+	_quay_log_t = 60.0
+	var found := {}
+	for k: String in _slot_cache: found[k] = (_slot_cache[k][1] as Array).size()
+	var waiting := 0
+	for s in ships:
+		if String(s.role) != "navy" and String(s.order.get("kind", "")) == "anchor": waiting += 1
+	print("quays: none alongside at %.0f s; slots by kind %s; surveying %s, queued %s; %d faces at 3 m; %d craft at anchor" % [clock, str(found),
+		String(_survey.get("kind", "-")), str(_queued.keys()), harbours.berths(3.0).size(), waiting])
 
 ## Why she can't carry on as she is ("" if she can): driven up on the land
 ## or onto the works, over on her beam ends, or lost to bad numbers.
@@ -1154,6 +1271,7 @@ func fill_quays(now: bool) -> int:
 			if String(s.role) != role or String(s.order.get("kind", "")) != "anchor": continue
 			if role == "navy" or (role != "fishing" and float(s.body.hull.length) > 40.0 and not s.body.has_engine()): continue
 			if not now and float(s.t_next) < 45.0: continue
+			if clock < float(s.get("no_quay_until", -1.0)): continue
 			# The slots are worked out per kind: a few kinds a check, not all.
 			looks += 1
 			if not now and looks > 2: return placed
@@ -1191,14 +1309,23 @@ func _berth_step(s: Dictionary, _dt: float) -> void:
 	b.sail_order = 0.0
 	match String(o.phase):
 		"approach" when L < 40.0:
-			# A boat turns short: make for the run-in's start, then run in.
+			# A boat turns short: make for the run-in's start (round the
+			# shoals), then run in.
 			var start := c - t * run
+			if not o.has("since"): o.since = clock
+			if _follow_route(s, start, _dt):
+				if clock - float(o.since) > 600.0: _home(s)
+				return
 			var to := Vector3(start.x - p.x, 0.0, start.z - p.z)
 			_steer_to(b, _clear_course(b, atan2(-to.x, -to.z)))
 			_drive(b, 2 if to.length() > run * 2.0 else 1)
 			if to.length() < maxf(L * 1.5, 25.0): o.phase = "run_in"
 			if not o.has("since"): o.since = clock
 			if clock - float(o.since) > 600.0: _home(s)     # cannot get in
+		"approach" when _follow_route(s, c - t * (run + 60.0), _dt):
+			# Out of sight of her berth's line: round the shoals to it first.
+			if not o.has("since"): o.since = clock
+			if clock - float(o.since) > 420.0: _home(s)
 		"approach":
 			# Get onto the berth's line well out, heading in along it: follow
 			# the line from behind; if she is past the run-in's start facing

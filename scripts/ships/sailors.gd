@@ -208,13 +208,16 @@ func _new_run(s: Dictionary, land: Dictionary) -> Dictionary:
 	bn.add_child(hull)
 	var fun := MeshInstance3D.new()
 	var fc := CylinderMesh.new()
-	fc.top_radius = 0.22
-	fc.bottom_radius = 0.25
-	fc.height = 2.4
+	fc.top_radius = 0.3
+	fc.bottom_radius = 0.34
+	fc.height = 2.6
 	fc.radial_segments = 8
-	fc.material = _mat(Color(0.72, 0.55, 0.22))
+	var brass := _mat(Color(0.9, 0.68, 0.24))
+	brass.metallic = 0.7
+	brass.roughness = 0.35
+	fc.material = brass
 	fun.mesh = fc
-	fun.position = Vector3(0.0, 1.9, 0.4)
+	fun.position = Vector3(0.0, 2.0, 0.4)
 	bn.add_child(fun)
 	add_child(bn)
 	r.boat.node = bn
