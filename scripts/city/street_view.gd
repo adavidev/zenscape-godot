@@ -3,8 +3,11 @@ extends Node3D
 ## on the ground, stone steps where it is stairs), lamps as two MultiMeshes
 ## (posts, and heads that glow when lit) with a small pool of real lights on
 ## the lit lamps nearest the camera. Also draws the street being drawn.
+## Each street is paved in its island style's way (street_styles.gd): flags,
+## kalderimi, rissëu or basalt setts, stone by stone.
 
 const Net = preload("res://scripts/city/street_net.gd")
+const Styles = preload("res://scripts/city/street_styles.gd")
 const PAVE := Color(0.80, 0.76, 0.68)
 const STEP := Color(0.86, 0.83, 0.76)
 const LIGHTS := 12
@@ -75,7 +78,7 @@ func rebuild() -> void:
 		var s: Dictionary = net.streets[id]
 		var mi := MeshInstance3D.new()
 		mi.name = "Street%d" % id
-		mi.mesh = street_mesh(s.path, s.stairs, PAVE, STEP)
+		mi.mesh = paved_mesh(s.path, s.stairs, String(s.get("style", Styles.DEFAULT)), int(id))
 		mi.material_override = _pave_mat
 		add_child(mi)
 		_streets[id] = mi
@@ -132,11 +135,75 @@ static func street_mesh(path: PackedVector3Array, stairs: PackedByteArray, pave:
 	st.generate_normals()
 	return st.commit()
 
-static func _steps(st: SurfaceTool, a: Vector3, b: Vector3, across: Vector3, lift: float, col: Color) -> void:
+## A street paved stone by stone in `style` (street_styles.gd): a joint bed,
+## stones inset over it in courses (staggered as laid), kerbs on the edges, and
+## on stairs treads with their own nosing and risers.
+static func paved_mesh(path: PackedVector3Array, stairs: PackedByteArray, style: String, seed: int, lift := 0.06) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sty: Dictionary = Styles.of(style)
+	var half := Net.WIDTH * 0.5
+	var tile: Vector2 = sty.tile
+	var joint: float = sty.joint
+	var kerb: float = sty.kerb
+	var inner := half - kerb
+	var cols := maxi(1, roundi(inner * 2.0 / tile.y))
+	var cw := inner * 2.0 / cols
+	var u := 0.0
+	for i in path.size() - 1:
+		var a := path[i]
+		var b := path[i + 1]
+		var dir := Vector3(b.x - a.x, 0.0, b.z - a.z)
+		var run := dir.length()
+		if run < 0.001: continue
+		dir /= run
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var across := side * half
+		if stairs[i] != 0:
+			_steps(st, a, b, across, lift, sty.tread, sty.riser, sty.nose)
+			u += run
+			continue
+		var a2 := a - (b - a) * (0.1 / run)
+		var up := Vector3.UP * lift
+		_quad(st, a2 - across + up, a2 + across + up, b + across + up, b - across + up, sty.bed)
+		if kerb > 0.0:
+			var k_up := Vector3.UP * (lift + 0.03)
+			var kin := side * inner
+			_quad(st, a2 - across + k_up, a2 - kin + k_up, b - kin + k_up, b - across + k_up, sty.kerb_col)
+			_quad(st, a2 + kin + k_up, a2 + across + k_up, b + across + k_up, b + kin + k_up, sty.kerb_col)
+		# The stones of this stretch, course by course.
+		var s_up := Vector3.UP * (lift + 0.015)
+		var u0 := u - 0.1
+		var u1 := u + run
+		for j in cols:
+			var va := -inner + j * cw
+			var vb := va + cw
+			var shift := Styles._hash(j, 0, seed) * tile.x * float(sty.jitter) + (tile.x * 0.5 if j % 2 == 1 else 0.0)
+			var n0 := floori((u0 - shift) / tile.x)
+			var n1 := floori((u1 - shift) / tile.x)
+			for n in range(n0, n1 + 1):
+				var ta := n * tile.x + shift
+				var tb := ta + tile.x
+				var ca := maxf(ta + joint * 0.5, u0)
+				var cb := minf(tb - joint * 0.5, u1)
+				if cb <= ca: continue
+				var col := Styles.stone(sty, n, j, cols, seed)
+				# Along the slope, not level from `a`, or the stones sink under the bed.
+				var pa := a + (b - a) * ((ca - u) / run)
+				var pb := a + (b - a) * ((cb - u) / run)
+				var sa := side * (va + joint * 0.5)
+				var sb := side * (vb - joint * 0.5)
+				_quad(st, pa + sa + s_up, pa + sb + s_up, pb + sb + s_up, pb + sa + s_up, col)
+		u += run
+	st.generate_normals()
+	return st.commit()
+
+static func _steps(st: SurfaceTool, a: Vector3, b: Vector3, across: Vector3, lift: float, col: Color, riser := Color(0, 0, 0, 0), nose := Color(0, 0, 0, 0)) -> void:
 	var rise := b.y - a.y
 	var n := maxi(1, roundi(absf(rise) / Net.STEP_RISE))
 	var flat := Vector3(b.x - a.x, 0.0, b.z - a.z)
-	var down := col.darkened(0.25)
+	var down := col.darkened(0.25) if riser.a == 0.0 else riser
+	var edge_col := col if nose.a == 0.0 else nose
 	for k in n:
 		var t0 := float(k) / n
 		var t1 := float(k + 1) / n
@@ -145,6 +212,14 @@ static func _steps(st: SurfaceTool, a: Vector3, b: Vector3, across: Vector3, lif
 		var p0 := Vector3(a.x, y, a.z) + flat * t0
 		var p1 := Vector3(a.x, y, a.z) + flat * t1
 		_quad(st, p0 - across, p0 + across, p1 + across, p1 - across, col)
+		# The tread's nosing: a strip along its front edge in its own stone.
+		if edge_col != col:
+			var front := p1 if rise > 0.0 else p0
+			var back := p0 if rise > 0.0 else p1
+			var f2 := front.lerp(back, minf(0.12 / maxf(front.distance_to(back), 0.01), 0.5)) + Vector3.UP * 0.005
+			var f1 := front + Vector3.UP * 0.005
+			if rise > 0.0: _quad(st, f2 - across, f2 + across, f1 + across, f1 - across, edge_col)
+			else: _quad(st, f1 - across, f1 + across, f2 + across, f2 - across, edge_col)
 		# The riser down to the step below (or up from it, going down).
 		var below := y - absf(rise) / n
 		var edge := p0 if rise > 0.0 else p1

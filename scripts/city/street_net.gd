@@ -11,7 +11,8 @@ extends RefCounted
 ##   street  {id, points: PackedVector3Array (the clicked points),
 ##            path: PackedVector3Array (samples every SAMPLE m on the ground),
 ##            stairs: PackedByteArray (1 where the sample's segment is a stair),
-##            length: float m, cells: Array[Vector2i]}
+##            length: float m, cells: Array[Vector2i], style: String (the
+##            island style it is paved in, street_styles.gd)}
 ##   lamp    {id, cell: Vector2i (the road cell it stands by), pos: Vector3
 ##            (the post's foot), street, side: -1|1, lit: bool}
 ## Lamps live in `sim.lamps` (an Array of those) with `sim.lamps_changed`, and
@@ -128,9 +129,11 @@ func add(points: PackedVector3Array) -> Dictionary:
 	sim.goods.stone = float(sim.goods.get("stone", 0.0)) - float(p.cost.stone)
 	var id := _next_street
 	_next_street += 1
-	var s := {"id": id, "points": points, "path": p.path, "stairs": p.stairs, "length": p.length, "cells": p.cells}
+	var s := {"id": id, "points": points, "path": p.path, "stairs": p.stairs, "length": p.length, "cells": p.cells,
+		"style": preload("res://scripts/city/street_styles.gd").style_for(map, p.cells)}
 	streets[id] = s
-	for c: Vector2i in p.cells: sim.roads[map.index(c)] = 1
+	# 2: a street's cell (city_view draws its own road blocks only under 1).
+	for c: Vector2i in p.cells: sim.roads[map.index(c)] = 2
 	_mark_stairs(s, 1)
 	_place_lamps(s)
 	sim.lamps_changed.emit()

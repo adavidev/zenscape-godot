@@ -298,6 +298,46 @@ func starter_town() -> void:
 			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
 	_ensure_food(ring)
 	starter_docks()
+	_pave_lanes()
+
+## The island's own mule paths round each village, paved as streets in the
+## village's style (street_styles.gd), so a town opens on its own lanes: the
+## longest run of path cells from near the village, walked cell to cell.
+func _pave_lanes() -> void:
+	var spots: Array[Vector2i] = [town_centre]
+	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	var paved := 0
+	for at: Vector2i in spots:
+		var start := _nearest_road(at, 20)
+		if start.x < 0 or not map.inside(start) or map.road[map.index(start)] == 0: continue
+		# Walk the path both ways from `start`, never back on itself, up to 70 cells.
+		var line: Array[Vector2i] = [start]
+		var seen := {start: true}
+		for way in 2:
+			var c := start
+			var run: Array[Vector2i] = []
+			for n in 70:
+				var next := Vector2i(-1, -1)
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+					var k := c + d
+					if map.inside(k) and map.road[map.index(k)] != 0 and not seen.has(k) and sim.building_at(k).is_empty():
+						next = k
+						break
+				if next.x < 0: break
+				seen[next] = true
+				run.append(next)
+				c = next
+			if way == 0:
+				run.reverse()
+				line = run + line
+			else:
+				line += run
+		if line.size() < 8: continue
+		var pts := PackedVector3Array()
+		for i in range(0, line.size(), 4): pts.append(map.world_at(line[i]))
+		pts.append(map.world_at(line[-1]))
+		if not streets.add(pts).is_empty(): paved += 1
+	if paved > 0: print("island city: %d village lanes paved" % paved)
 
 ## A town with no farm or fishery starves, and on steep islands neither may
 ## fit beside a road. Then the nearest spot that only lacks a road gets a short

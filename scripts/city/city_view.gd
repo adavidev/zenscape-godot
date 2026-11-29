@@ -68,7 +68,7 @@ func rebuild() -> void:
 	# Roads.
 	var cells: Array[Vector2i] = []
 	for i in sim.roads.size():
-		if sim.roads[i] != 0: cells.append(Vector2i(i % map.width, i / map.width))
+		if sim.roads[i] == 1: cells.append(Vector2i(i % map.width, i / map.width))
 	_roads.multimesh.instance_count = cells.size()
 	for n in cells.size():
 		_roads.multimesh.set_instance_transform(n, Transform3D(Basis(), map.world_at(cells[n]) + Vector3.UP * 0.06))
