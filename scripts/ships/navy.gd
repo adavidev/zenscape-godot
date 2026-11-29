@@ -737,23 +737,22 @@ func _clear_course(b: RefCounted, want: float) -> float:
 ## it is clear, empty if there is no way.
 const ROUTE_CELL := 16.0
 func water_route(from: Vector3, to: Vector3, hull: RefCounted, me: Dictionary = {}, margin := 400.0, cell := ROUTE_CELL) -> PackedVector3Array:
-	var ROUTE_CELL := cell
 	var need: float = float(hull.draught) + 1.0
 	if _line_clear(from, to, need): return PackedVector3Array([to])
 	var lo := Vector2(minf(from.x, to.x), minf(from.z, to.z)) - Vector2.ONE * margin
 	var hi := Vector2(maxf(from.x, to.x), maxf(from.z, to.z)) + Vector2.ONE * margin
 	var g := AStarGrid2D.new()
-	g.region = Rect2i(0, 0, ceili((hi.x - lo.x) / ROUTE_CELL), ceili((hi.y - lo.y) / ROUTE_CELL))
+	g.region = Rect2i(0, 0, ceili((hi.x - lo.x) / cell), ceili((hi.y - lo.y) / cell))
 	g.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	g.update()
-	var a := Vector2i(roundi((from.x - lo.x) / ROUTE_CELL), roundi((from.z - lo.y) / ROUTE_CELL))
-	var z := Vector2i(roundi((to.x - lo.x) / ROUTE_CELL), roundi((to.z - lo.y) / ROUTE_CELL))
+	var a := Vector2i(roundi((from.x - lo.x) / cell), roundi((from.z - lo.y) / cell))
+	var z := Vector2i(roundi((to.x - lo.x) / cell), roundi((to.z - lo.y) / cell))
 	for x in g.region.size.x:
 		for y in g.region.size.y:
 			var c := Vector2i(x, y)
 			if (c - a).length_squared() <= 2 or (c - z).length_squared() <= 2: continue
-			var wx := lo.x + x * ROUTE_CELL
-			var wz := lo.y + y * ROUTE_CELL
+			var wx := lo.x + x * cell
+			var wz := lo.y + y * cell
 			# Shoal water is a long way round, not a wall: a harbour's
 			# basin may be shallow all the way out.
 			var dw := depth_at(wx, wz)
@@ -765,18 +764,18 @@ func water_route(from: Vector3, to: Vector3, hull: RefCounted, me: Dictionary = 
 		if o == me or not String(o.order.get("kind", "")) in ["anchor", "berth"]: continue
 		var op: Vector3 = o.body.pos
 		var rr: float = float(o.body.hull.length) * 0.5 + 12.0
-		var oc := Vector2i(roundi((op.x - lo.x) / ROUTE_CELL), roundi((op.z - lo.y) / ROUTE_CELL))
-		var k := ceili(rr / ROUTE_CELL)
+		var oc := Vector2i(roundi((op.x - lo.x) / cell), roundi((op.z - lo.y) / cell))
+		var k := ceili(rr / cell)
 		for dx in range(-k, k + 1):
 			for dy in range(-k, k + 1):
 				var c := oc + Vector2i(dx, dy)
 				if not g.is_in_boundsv(c) or (c - a).length_squared() <= 9 or (c - z).length_squared() <= 9: continue
-				if Vector2(dx, dy).length() * ROUTE_CELL <= rr: g.set_point_solid(c)
+				if Vector2(dx, dy).length() * cell <= rr: g.set_point_solid(c)
 	var cells := g.get_id_path(a, z)
 	if cells.is_empty() and not me.is_empty(): return water_route(from, to, hull)
 	if cells.is_empty(): return PackedVector3Array()
 	var pts := PackedVector3Array()
-	for c in cells: pts.append(Vector3(lo.x + c.x * ROUTE_CELL, sea_y, lo.y + c.y * ROUTE_CELL))
+	for c in cells: pts.append(Vector3(lo.x + c.x * cell, sea_y, lo.y + c.y * cell))
 	pts[pts.size() - 1] = to
 	# Corners only: drop each point the line from the last kept one clears.
 	var out := PackedVector3Array()
