@@ -203,6 +203,13 @@ func _build_world(plain: bool) -> void:
 		look = preload("res://scripts/endless/endless_look.gd").new()
 		add_child(look)
 		look.setup(map.seed)
+		# The flight's sun shadows reach 900 m in four splits: from the city
+		# camera every tree is drawn into all four (about 2.5M extra triangles a
+		# frame on the M5 Air). Two splits, reaching only as far as the view
+		# needs (_fit_shadows), unless --city-shadows=flight.
+		if look.sun != null and not "--city-shadows=flight" in LaunchArgs.user_args():
+			look.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_fit_shadow = true
 	else:
 		var sun := DirectionalLight3D.new()
 		sun.rotation_degrees = Vector3(-50, 35, 0)
@@ -698,6 +705,7 @@ func _process(delta: float) -> void:
 	if cover != null: cover.step(eye)
 	_update_ghost()
 	_pace(delta)
+	if _fit_shadow: _fit_shadows(eye)
 	# The HUD's counts walk the villagers, fleet and harbours (~6 ms at day 25),
 	# so it is redrawn four times a second, not every frame.
 	_hud_t -= delta
@@ -946,6 +954,14 @@ func _update_ghost() -> void:
 	var n: int = sim.nature_count(tool, f.door if tool == "woodcutter" and (f.door as Vector2i).x >= 0 else (f.get("rect", Rect2i(c, Vector2i.ONE)) as Rect2i).get_center())
 	if n >= 0: near = "  ·  %d %s in reach" % [n, {"woodcutter": "trees", "olive_grove": "olive trees", "farm": "wheat fields"}[tool]]
 	_tip.text = "%s (%s)%s%s  ·  R turn, right click to stop" % [tool.capitalize(), ", ".join(parts), near, "" if String(f.why) == "" else "  ·  " + String(f.why)]
+
+var _fit_shadow := false
+## The sun's shadows reach a little past what the camera looks at (its
+## distance to the pivot, or the plane's chase), 160 to 650 m.
+func _fit_shadows(eye: Camera3D) -> void:
+	var reach := 300.0
+	if eye == cam: reach = cam.global_position.distance_to(cam.pivot) * 1.5 + 60.0
+	look.sun.directional_shadow_max_distance = clampf(reach, 160.0, 650.0)
 
 ## Keeps the last minute's hitches (frames over HITCH_MS) and the worst frame,
 ## and logs them every 30 s so a run can be checked for stutter from its log.
