@@ -44,17 +44,17 @@ func _init() -> void:
 	# carpet gone to straw: gold on top, an olive undertone at the root.
 	(paint.ground as Dictionary).merge({"rock_tint":Vector3(1.18,1.06,0.88),
 		"carpet_tone_top":Vector3(1.04,0.89,0.86),"carpet_tone_low":Vector3(1.02,0.87,0.86),
-		"carpet_under_tone":Vector3(1.0,0.88,0.84),"carpet_hue":Vector3(0.74,0.63,0.32),
+		"carpet_under_tone":Vector3(1.0,0.88,0.84),"carpet_hue":Vector3(0.98,0.84,0.40),
 		"grass_swell":GrassSheen.swell()},true)
 	var far: Dictionary = paint.get("far",{})
-	far.merge({"root_colour":Vector3(0.15,0.16,0.11),"tip_colour":Vector3(0.42,0.44,0.28),"grass_swell":GrassSheen.swell()},true)
+	far.merge({"root_colour":Vector3(0.15,0.16,0.11),"tip_colour":Vector3(0.52,0.46,0.26),"grass_swell":GrassSheen.swell()},true)
 	paint["far"] = far
 	# The wind's pale straw undersides, and the long slow swells across it.
 	paint["silver_colour"] = Vector3(0.70,0.64,0.48)
 	paint["sheen_pace"] = GrassSheen.pace()
 	var globals: Dictionary = paint.get("globals",{})
 	globals.merge({"zs_grass_lean":GrassSheen.swell().x*GrassSheen.swell().y,"zs_autumn":0.0,
-		"zs_season":Vector4(0.0,0.0,0.7,0.5),"zs_palette_grass":Vector3(0.97,1.0,0.86)},true)
+		"zs_season":Vector4(0.0,0.0,0.9,0.5),"zs_palette_grass":Vector3(0.97,1.0,0.86)},true)
 	paint["globals"] = globals
 	layers = {"trees":false,"grass":true,"birds":true,"fish":true,"tunnels":0.0,"arches":0.0,"splits":0.0,"stacks":0.0,
 		"halls":0.0,"balloons":false,"whale":false,"peak":false,"traffic":0}
