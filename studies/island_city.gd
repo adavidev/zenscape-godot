@@ -138,6 +138,7 @@ func _ready() -> void:
 		elif a == "--perf-tour":
 			_tour_every = 7.0
 			_perf_tour = true
+		elif a == "--perf-pan": _pan_on = true
 		elif a.begins_with("--perf-strip="):
 			_tour_every = 7.0
 			_perf_tour = true
@@ -740,10 +741,16 @@ func _process(delta: float) -> void:
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	_flash_t = maxf(_flash_t - delta, 0.0)
+	if _pan_on: _pan_move(delta)
+	var t0 := Time.get_ticks_usec()
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
+	var t1 := Time.get_ticks_usec()
 	if land != null: land.step(eye.global_position)
+	var t2 := Time.get_ticks_usec()
 	if cover != null: cover.step(eye)
+	var t3 := Time.get_ticks_usec()
 	_update_ghost()
+	if _pan_on: _pan_log(delta, [t1 - t0, t2 - t1, t3 - t2])
 	_pace(delta)
 	if _fit_shadow: _fit_shadows(eye)
 	# The HUD's counts walk the villagers, fleet and harbours (~6 ms at day 25),
@@ -789,6 +796,55 @@ func _perf_note(what: String) -> void:
 		vp.get_visible_rect().size.x, vp.get_visible_rect().size.y, roundi(vp.scaling_3d_scale * 100.0), vp.scaling_3d_mode,
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+
+## --perf-pan: after 10 s the camera pans at PAN_SPEED round a PAN_RADIUS m
+## circle about the town (boom 160), as a player sweeping the map does, and
+## each second logs the frames (mean, worst, how many over 50 ms) and the
+## worst ms of this frame's look, land and cover steps and of the whole
+## process and physics passes, with the land chunks committed, to find what
+## a moving camera hitches on.
+const PAN_SPEED := 60.0
+const PAN_RADIUS := 700.0
+var _pan_on := false
+var _pan_t := 0.0
+var _pan_centre := Vector3.INF
+var _pan_log_t := 0.0
+var _pan_ms: Array[float] = []
+var _pan_worst := [0.0, 0.0, 0.0, 0.0, 0.0]
+var _pan_built := 0
+func _pan_move(delta: float) -> void:
+	if Time.get_ticks_msec() < 10000: return
+	if _pan_centre == Vector3.INF:
+		_pan_centre = map.world_at(town_centre)
+		cam._boom_to = 160.0
+		cam._tilt = 0.6
+		print("island city pan: from ", _pan_centre)
+	_pan_t += delta
+	var a := _pan_t * PAN_SPEED / PAN_RADIUS
+	cam.pivot = _pan_centre + Vector3(cos(a) - 1.0, 0.0, sin(a)) * PAN_RADIUS
+
+func _pan_log(delta: float, steps: Array) -> void:
+	if _pan_centre == Vector3.INF: return
+	_pan_ms.append(delta * 1000.0)
+	for i in 3: _pan_worst[i] = maxf(_pan_worst[i], float(steps[i]) / 1000.0)
+	_pan_worst[3] = maxf(_pan_worst[3], Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+	_pan_worst[4] = maxf(_pan_worst[4], Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+	_pan_log_t += delta
+	if _pan_log_t < 1.0: return
+	_pan_log_t = 0.0
+	var sum := 0.0
+	var worst := 0.0
+	var slow := 0
+	for m in _pan_ms:
+		sum += m
+		worst = maxf(worst, m)
+		if m > 50.0: slow += 1
+	var built := int(land.stats.committed) if land != null else 0
+	print("island city pan: t %.0f  mean %.1f ms  worst %.0f  over50 %d  |  worst look %.1f land %.1f cover %.1f process %.1f physics %.1f  |  land chunks +%d  3D %d%%" % [_pan_t, sum / _pan_ms.size(), worst, slow,
+		_pan_worst[0], _pan_worst[1], _pan_worst[2], _pan_worst[3], _pan_worst[4], built - _pan_built, roundi(get_viewport().scaling_3d_scale * 100.0)])
+	_pan_built = built
+	_pan_ms.clear()
+	_pan_worst = [0.0, 0.0, 0.0, 0.0, 0.0]
 
 ## --perf-strip=town|sea|ship: the perf tour held on one view, with one part of
 ## the scene turned off at each stop (every child of the city and of the look
