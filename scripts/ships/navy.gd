@@ -40,6 +40,7 @@ const Model = preload("res://scripts/ships/battleship_model.gd")
 const Sailors = preload("res://scripts/ships/sailors.gd")
 const VesselModel = preload("res://scripts/ships/vessel_model.gd")
 const Wake = preload("res://scripts/ships/ship_wake.gd")
+const LinerAir = preload("res://scripts/ships/liner_air.gd")
 
 const SHOAL := 14.0              ## m of water a battleship wants under her
 const BERTH_EVERY := 8.0
@@ -251,9 +252,16 @@ func add_vessel(kind: String, at: Vector3, heading: float) -> Dictionary:
 	add_child(wake)
 	var s := {"body": body, "model": model, "wake": wake, "order": {"kind": "stop"}, "id": ships.size(),
 		"kind": kind, "role": String(sp.get("role", "navy")), "home": at, "t_next": 60.0,
-		"prev": body.transform(), "cur": body.transform(), "every": 1, "stepped": 0, "sk": 0}
+		"prev": body.transform(), "cur": body.transform(), "every": 1, "stepped": 0, "sk": 0, "spec": sp}
 	model.transform = s.cur
 	ships.append(s)
+	if sp.has("planes"):
+		# Her seaplanes and the derrick that works them (liner_air.gd).
+		var air := LinerAir.new()
+		air.name = model.name + "Air"
+		add_child(air)
+		air.setup(self, s)
+		s.air = air
 	return s
 
 ## Back-compatible: a battleship (index picks her name and bands).
@@ -1427,5 +1435,20 @@ func summary() -> String:
 	for s in ships:
 		if String(s.order.get("kind", "")) == "berth" and String(s.order.get("phase", "")) == "moored": side += 1
 	var fish := count_order("fish")
-	return "Ships %d: %d at anchor, %d at the quays, %d under way%s" % [ships.size(), at, side,
-		ships.size() - at - side - fish, (", %d fishing" % fish) if fish > 0 else ""]
+	var air := ""
+	for sh in ships:
+		if sh.has("air"): air += "\n%s's seaplanes: %s   L launches or recalls them" % [String(sh.body.name), (sh.air as Node).status()]
+	return "Ships %d: %d at anchor, %d at the quays, %d under way%s%s" % [ships.size(), at, side,
+		ships.size() - at - side - fish, (", %d fishing" % fish) if fish > 0 else "", air]
+
+## The ship with seaplanes aboard (liner_air.gd) nearest `to`, {} none.
+func nearest_flight(to: Vector3) -> Dictionary:
+	var best := {}
+	var bd := INF
+	for s in ships:
+		if not s.has("air"): continue
+		var d := (s.body.pos as Vector3).distance_to(to)
+		if d < bd:
+			bd = d
+			best = s
+	return best

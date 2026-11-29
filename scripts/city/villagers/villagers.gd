@@ -960,6 +960,8 @@ func _cell(i: int) -> Vector2i:
 ## --- Airships (sim meta "airships", scripts/city/airships/airships.gd) ------
 
 func _fleet() -> RefCounted:
+	# Airships and seaplanes as one (scripts/city/transit.gd) when both are hooked.
+	if sim.has_meta("transit"): return sim.get_meta("transit")
 	return sim.get_meta("airships") if sim.has_meta("airships") else null
 
 ## The walkable island villager `i` stands on.

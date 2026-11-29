@@ -50,6 +50,24 @@ const TYPES := {
 		"liveries": [{"top": BLACK, "boot": WHITE, "bottom": RED, "house": WHITE, "funnel": Color(0.86, 0.66, 0.36), "band": BLACK, "name": "Lloyd Austriaco"},
 			{"top": Color(0.12, 0.14, 0.2), "boot": WHITE, "bottom": RED, "house": WHITE, "funnel": Color(0.75, 0.15, 0.1), "band": BLACK, "name": "Navigazione Generale"}],
 		"names": ["SS Adria", "SS Medusa", "SS Teodo", "SS Liburnia"]},
+	# A cruising liner of the 1900s (after the first steamers built for
+	# pleasure cruising, c.1900: a yacht's clipper bow and white paint on a
+	# liner's hull), and, after the cross-channel steamers taken up as
+	# seaplane carriers in 1914, a pair of folding-wing Short-type seaplanes
+	# on her after deck for her defence, hoisted out by the derrick on her
+	# mainmast (liner_air.gd: L launches them, they patrol round her, land
+	# alongside and are hoisted back in).
+	"liner": {"kind": "liner", "role": "yacht", "kg": -0.6, "resist": 1.0, "top_speed": 9.5, "rudder": 22.0, "upperworks": 9.0,
+		"hull": {"length": 112.0, "beam": 14.0, "draught": 6.0, "freeboard": 6.4, "sheer_fwd": 2.2, "sheer_aft": 0.8, "ram": 0.0, "counter": 5.5,
+			"bow_fine": 2.0, "stern_fine": 3.0, "bilge": 3.4, "tumblehome": 0.02, "bow_rake": 8.0, "keel_rise": 0.35},
+		"rig": {"masts": [{"f": 36.0, "h": 26.0, "rig": "pole"}, {"f": -22.0, "h": 24.0, "rig": "pole"}],
+			"funnels": [{"f": 13.0, "h": 13.0, "r": 1.9, "rake": 0.1}, {"f": -1.0, "h": 13.0, "r": 1.9, "rake": 0.1}],
+			"houses": [{"f": 6.0, "l": 44.0, "w": 11.0, "h": 2.6}, {"f": 8.0, "l": 34.0, "w": 10.0, "h": 2.4, "y": 2.6},
+				{"f": 23.0, "l": 5.0, "w": 13.4, "h": 2.2, "y": 5.0}],
+			"boats": 6, "bowsprit": 4.0},
+		"planes": {"kind": "floatplane", "slots": [-28.0, -41.0], "mast": -22.0},
+		"liveries": [{"top": WHITE, "boot": Color(0.78, 0.62, 0.24), "bottom": RED, "house": WHITE, "funnel": Color(0.86, 0.66, 0.36), "band": BLACK, "name": "Riviera cruising line"}],
+		"names": ["SS Principessa Iolanda", "SS Aurora"]},
 	"steam_yacht": {"kind": "steam_yacht", "role": "yacht", "kg": -0.7, "resist": 1.0, "top_speed": 7.0, "rudder": 6.0, "upperworks": 3.0,
 		"hull": {"length": 56.0, "beam": 8.0, "draught": 3.6, "freeboard": 3.0, "sheer_fwd": 1.6, "sheer_aft": 0.5, "ram": 0.0, "counter": 5.0,
 			"bow_fine": 1.8, "stern_fine": 2.4, "bilge": 2.5, "tumblehome": 0.0, "bow_rake": 6.0, "keel_rise": 0.3},
@@ -121,7 +139,7 @@ const TYPES := {
 }
 
 ## The harbour's company: how many of each, largest first.
-const FLEET := [["battleship", 3], ["ironclad", 1], ["packet", 2], ["barque", 1], ["steam_yacht", 1], ["brig", 1], ["schooner", 1],
+const FLEET := [["battleship", 3], ["ironclad", 1], ["liner", 1], ["packet", 2], ["barque", 1], ["steam_yacht", 1], ["brig", 1], ["schooner", 1],
 	["cutter", 1], ["trabaccolo", 2], ["bragozzo", 3], ["fishing", 4]]
 
 static func spec(kind: String) -> Dictionary:

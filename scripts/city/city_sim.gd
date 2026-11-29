@@ -51,7 +51,7 @@ const FELL_WOOD := 3.5
 ## Docks first: two hands each, and a dock is a deliberate build.
 ## "site" is every building still going up (Types.BUILD_CREW builders each).
 ## The harbour works come after the food, so the harbour grows from the start.
-const JOB_ORDER := ["airship_dock", "farm", "fishery", "site", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
+const JOB_ORDER := ["airship_dock", "seaplane_slip", "farm", "fishery", "site", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
 	map = island
@@ -236,6 +236,13 @@ func place(kind: String, at: Vector2i, rotation := 0, site := false) -> Dictiona
 	placed.emit(b)
 	return b
 
+## A road cell laid where a placed road couldn't go (a track down a steep
+## shore to a slipway): free, and as a player road otherwise.
+func lay_track(c: Vector2i) -> void:
+	if not map.inside(c) or road_at(c): return
+	roads[map.index(c)] = 1
+	placed.emit({"id": 0, "kind": Types.ROAD, "rect": Rect2i(c, Vector2i.ONE), "rotation": 0, "door": c, "edge": "", "crew": 0})
+
 ## Takes down what stands at `c` (a building or a player road); half the cost back.
 func demolish(c: Vector2i) -> bool:
 	if not map.inside(c): return false
@@ -292,6 +299,7 @@ func step(days: float) -> void:
 	_growth = clampf(_growth, -1.0, 1.0)
 	_assign()
 	if has_meta("airships"): get_meta("airships").step(days, 1.0)
+	if has_meta("seaplanes"): get_meta("seaplanes").step(days, 1.0)
 	if has_meta("harbours"): get_meta("harbours").step(days)
 
 ## The day with villagers: they move, eat meal by meal and set each
@@ -302,6 +310,7 @@ func _step_villagers(days: float) -> void:
 	var scale: float = villagers.shift_scale()
 	_work_all(days * scale)
 	if has_meta("airships"): get_meta("airships").step(days, scale)
+	if has_meta("seaplanes"): get_meta("seaplanes").step(days, scale)
 	if has_meta("harbours"): get_meta("harbours").step(days)
 	var fed: float = villagers.fed_share()
 	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)

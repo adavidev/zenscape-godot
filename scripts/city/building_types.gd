@@ -78,6 +78,18 @@ const KINDS := {
 		"makes": {}, "eats": {}, "needs": "", "near": "", "max_slope": 26.0,
 		"wfc": "", "color": Color(0.62, 0.48, 0.34),
 	},
+	# A seaplane station (scripts/city/seaplanes/seaplanes.gd: a seaplane is
+	# 16 wood and 6 coin for the engine): a timber shed and a slipway down to
+	# the water, buoys off it; its crew build and fly the seaplanes.
+	"seaplane_slip": {
+		"size": [3, 2], "cost": {"wood": 20, "stone": 6}, "residents": 0, "jobs": 2,
+		"makes": {}, "eats": {}, "needs": "", "near": "sea", "max_slope": 30.0,
+		# On a cliff coast the shed stands on the clifftop and the slip runs
+		# down the face to the water; the shed is timber on piles, so it takes
+		# a steep shore.
+		"near_reach": 8,
+		"wfc": "", "color": Color(0.58, 0.50, 0.40),
+	},
 	# The harbour works yard (scripts/city/harbour/harbours.gd): its crew
 	# build the harbour out into the sea round by round (quays, timber
 	# jetties, slipways, rubble breakwaters) and reinforce it with cement.
