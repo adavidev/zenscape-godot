@@ -48,6 +48,9 @@ const RUN_IN := 330.0
 const QUAY_SHIPS := 8
 ## Sea reads a physics step for the whole fleet.
 const SAMPLE_BUDGET := 10
+## ...and at most this long (µs) a step: a read of the swing is ~0.5 ms on
+## the Mac, and ten a step were 5 ms of every physics step.
+const SAMPLE_USEC := 900
 ## The breeze (m/s) when the look gives only its direction.
 const WIND_SPEED := 6.5
 ## How deep each role likes to lie (m of water, at most).
@@ -67,6 +70,7 @@ var wind := Vector3(-WIND_SPEED, 0.0, 0.0)
 var clock := 0.0
 var rng := RandomNumberGenerator.new()
 var _berth_t := 0.0
+var _near_cursor := 0
 var _tick := 0
 var _cursor := 0
 ## The patrol circle (centre, radius) found at spawn, and the roads' middle.
@@ -272,10 +276,7 @@ func _physics_process(dt: float) -> void:
 	_tick += 1
 	clock += dt
 	_wind()
-	_berth_t -= dt
-	if _berth_t <= 0.0:
-		_berth_t = BERTH_EVERY
-		_check_berths()
+	_berth_tick(dt)
 	if _tick % 30 == 0: _lod()
 	_sample()
 	var due: Array[Dictionary] = []
@@ -297,19 +298,26 @@ func _physics_process(dt: float) -> void:
 ## near ones), the rest of the budget round the whole fleet.
 func _sample() -> void:
 	if ships.is_empty(): return
-	var left := SAMPLE_BUDGET
-	for s in ships:
-		if left <= SAMPLE_BUDGET / 2: break
+	var t0 := Time.get_ticks_usec()
+	var done := 0
+	# Near hulls first (one read each, from where the last step left off),
+	# then round the fleet, until the budget's reads or time are spent; at
+	# least two reads a step. Hulls extrapolate between reads (0.6 s at most).
+	var n := ships.size()
+	for k in n:
+		if done >= SAMPLE_BUDGET / 2 or (done >= 2 and Time.get_ticks_usec() - t0 > SAMPLE_USEC / 2): break
+		_near_cursor = (_near_cursor + 1) % n
+		var s: Dictionary = ships[_near_cursor]
 		if int(s.every) != 1: continue
-		var b: RefCounted = s.body
-		b.refresh(int(s.sk), water)
+		(s.body as RefCounted).refresh(int(s.sk), water)
 		s.sk = (int(s.sk) + 1) % 4
-		left -= 1
-	var n := ships.size() * 4
-	for i in left:
-		_cursor = (_cursor + 1) % n
+		done += 1
+	var m := n * 4
+	while done < SAMPLE_BUDGET and (done < 2 or Time.get_ticks_usec() - t0 < SAMPLE_USEC):
+		_cursor = (_cursor + 1) % m
 		var b: RefCounted = ships[_cursor / 4].body
 		b.refresh(_cursor % 4, water)
+		done += 1
 
 ## How often each hull is stepped, by her distance from the eye.
 func _lod() -> void:
@@ -725,7 +733,14 @@ func _contacts(due: Array[Dictionary]) -> void:
 func berth_slots(hull: RefCounted) -> Array:
 	var out: Array = []
 	if harbours == null: return out
+	_rubble_memo.clear()
 	for bt: Dictionary in harbours.berths(hull.draught + 2.0):
+		_berth_slot(bt, hull, out)
+	return out
+
+## The slot (if any) a hull takes at one quay face `bt`, added to `out`.
+func _berth_slot(bt: Dictionary, hull: RefCounted, out: Array) -> void:
+	if true:
 		var face: Vector3 = bt.face
 		var base: Vector3 = (bt.pos as Vector3) + face * (hull.beam * 0.5 + 1.2)
 		base.y = sea_y
@@ -750,7 +765,7 @@ func berth_slots(hull: RefCounted) -> Array:
 						break
 			shift += 1.5
 		# A ship (over 25 m) lies alongside or not at all.
-		if found or hull.length > 25.0: continue
+		if found or hull.length > 25.0: return
 		# Else bows-to, Mediterranean fashion: her stem 2.5 m off the
 		# quay (a plank ashore), square to it, the run-in straight out to sea. The stepped
 		# quays of a crowded harbour have faces a cell or two long, too short
@@ -764,7 +779,6 @@ func berth_slots(hull: RefCounted) -> Array:
 			if _fits(centre, -face, hull, 1.5):
 				out.append(sl)
 				break
-	return out
 
 ## How much of her length alongside has a quay face beside her (works a
 ## couple of metres off her side, toward `-face`), not a beach or open water:
@@ -842,12 +856,8 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted, ahead := 4.0) -> bool:
 const RUBBLE_PROBE := [Vector2.ZERO, Vector2(3.5, 0), Vector2(-3.5, 0), Vector2(0, 3.5), Vector2(0, -3.5),
 	Vector2(7, 0), Vector2(-7, 0), Vector2(0, 7), Vector2(0, -7), Vector2(5, 5), Vector2(-5, 5), Vector2(5, -5), Vector2(-5, -5)]
 var _rubble_memo := {}       # cell -> near rubble, per berth survey
-var _rubble_at := -1.0
 func _rubble_near(x: float, z: float) -> bool:
 	if harbours == null: return false
-	if _rubble_at != clock:
-		_rubble_memo.clear()
-		_rubble_at = clock
 	var cell: Vector2i = harbours.map.cell_at(Vector3(x, 0.0, z))
 	if _rubble_memo.has(cell): return _rubble_memo[cell]
 	var c: Vector3 = harbours.map.world_at(cell)
@@ -870,17 +880,44 @@ static func run_in(hull: RefCounted) -> float:
 	return clampf(L * 2.5, 30.0, RUN_IN)
 
 ## berth_slots for a kind, kept for BERTH_EVERY s (the quays change slowly).
-func _slots_of(s: Dictionary) -> Array:
+## Out of date, a survey is queued and the old slots serve till it is done;
+## none yet, she waits for it (`now`: worked out on the spot, at load).
+func _slots_of(s: Dictionary, now := false) -> Array:
 	var k := String(s.kind)
 	var c: Array = _slot_cache.get(k, [])
-	if c.is_empty() or clock - float(c[0]) > BERTH_EVERY:
+	if now and (c.is_empty() or clock - float(c[0]) > BERTH_EVERY):
 		c = [clock, berth_slots(s.body.hull)]
 		_slot_cache[k] = c
-	return c[1]
+	elif c.is_empty() or clock - float(c[0]) > BERTH_EVERY:
+		if not _queued.has(k): _queued[k] = s.body.hull
+	return c[1] if not c.is_empty() else []
+
+## Berth surveys under way, a few quay faces a step (SURVEY_USEC).
+const SURVEY_USEC := 700
+var _queued := {}          # kind -> hull, waiting for a survey
+var _survey := {}          # {kind, hull, list, i, out}
+func _survey_step() -> void:
+	if _survey.is_empty():
+		if _queued.is_empty(): return
+		var k: String = _queued.keys()[0]
+		var hull: RefCounted = _queued[k]
+		_queued.erase(k)
+		_rubble_memo.clear()
+		_survey = {"kind": k, "hull": hull, "list": harbours.berths(float(hull.draught) + 2.0), "i": 0, "out": []}
+	var t0 := Time.get_ticks_usec()
+	var list: Array = _survey.list
+	while int(_survey.i) < list.size():
+		_berth_slot(list[int(_survey.i)], _survey.hull, _survey.out)
+		_survey.i = int(_survey.i) + 1
+		if Time.get_ticks_usec() - t0 > SURVEY_USEC: return
+	_slot_cache[String(_survey.kind)] = [clock, _survey.out]
+	_survey = {}
 
 ## A free slot for a ship nearest the roads, not near one another ship holds.
-func _free_slot_for(s: Dictionary) -> Dictionary:
-	return _free_slot(s.body.hull, _slots_of(s))
+func _free_slot_for(s: Dictionary, now := false) -> Dictionary:
+	var slots := _slots_of(s, now)
+	if slots.is_empty(): return {}
+	return _free_slot(s.body.hull, slots)
 
 func _free_slot(hull: RefCounted, slots: Array = []) -> Dictionary:
 	var best := {}
@@ -902,29 +939,49 @@ func _free_slot(hull: RefCounted, slots: Array = []) -> Dictionary:
 	return best
 
 ## Ships berthing at a quay that has gone (rebuilt, or works planned) go home.
+##
+## Spread over the steps, so no one step pays for the harbour: each ship's
+## berth or anchorage is re-checked once every BERTH_EVERY s on a step of
+## her own, berth surveys run under a time budget a step (_survey_step), and
+## the quays are filled once a period from the surveys at hand.
+func _berth_tick(dt: float) -> void:
+	if harbours == null: return
+	_survey_step()
+	var period := maxi(int(BERTH_EVERY * Engine.physics_ticks_per_second), 1)
+	for i in ships.size():
+		if (_tick + i * 37) % period != 0: continue
+		var s: Dictionary = ships[i]
+		var o: Dictionary = s.order
+		var k := String(o.get("kind", ""))
+		if k == "berth":
+			if String(o.phase) != "unmoor" and not _berth_holds(s): _home(s)
+		else:
+			_recheck_roads(false, i)
+	_berth_t -= dt
+	if _berth_t <= 0.0:
+		_berth_t = BERTH_EVERY
+		fill_quays(false)
+
+## Every held berth re-checked at once (at load, after the opening days).
 func _check_berths() -> void:
 	if harbours == null: return
 	for s in ships:
 		var o: Dictionary = s.order
 		if String(o.get("kind", "")) != "berth" or String(o.phase) == "unmoor": continue
 		if not _berth_holds(s): _home(s)
-	_recheck_roads(false)
 	fill_quays(false)
 
 ## Anchorages the harbour has grown over (a pier, mole or planned works in
 ## a ship's swing, or her spot itself): she takes a fresh spot in the roads,
 ## at once (`now`, at load) or under way.
-var _roads_round := 0
-func _recheck_roads(now: bool) -> void:
+func _recheck_roads(now: bool, only := -1) -> void:
 	var spots: Array = []
 	for s in ships:
 		if s.has("swing"): spots.append([s.home, float(s.swing)])
-	_roads_round += 1
 	for i in ships.size():
 		var s: Dictionary = ships[i]
 		if not s.has("swing"): continue
-		# A quarter of the fleet a check (each swing is ~60 probes).
-		if not now and i % 4 != _roads_round % 4: continue
+		if only >= 0 and i != only: continue
 		var k := String(s.order.get("kind", ""))
 		if k == "berth" or k == "helm": continue
 		var h: Vector3 = s.home
@@ -960,9 +1017,19 @@ func _recheck_roads(now: bool) -> void:
 func _berth_holds(s: Dictionary) -> bool:
 	var o: Dictionary = s.order
 	if not _fits(o.slot.centre, o.slot.along, s.body.hull, 1.5 if o.slot.get("bows", false) else 4.0): return false
-	for bt: Dictionary in harbours.berths(float(s.body.hull.draught) + 2.0):
-		if "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y] == String(o.slot.key): return true
-	return false
+	return _berth_keys().has(String(o.slot.key))
+
+## The quay faces standing now, by key (any depth: a berth's water does not
+## shoal), worked out at most once a second.
+var _keys := {}
+var _keys_at := -INF
+func _berth_keys() -> Dictionary:
+	if clock - _keys_at > 1.0 or _keys_at > clock:
+		_keys.clear()
+		for bt: Dictionary in harbours.berths(0.0):
+			_keys["%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y]] = true
+		_keys_at = clock
+	return _keys
 
 ## Boats put alongside at spawn, before the city's opening days were run,
 ## whose berths those days built over (or that now lie across another's):
@@ -1009,7 +1076,7 @@ func fill_quays(now: bool) -> int:
 			# The slots are worked out per kind: a few kinds a check, not all.
 			looks += 1
 			if not now and looks > 2: return placed
-			var slot := _free_slot_for(s)
+			var slot := _free_slot_for(s, now)
 			if slot.is_empty(): continue
 			s.erase("anchor")
 			var stay := rng.randf_range(600.0, 1500.0) if role == "fishing" else rng.randf_range(300.0, 700.0)
