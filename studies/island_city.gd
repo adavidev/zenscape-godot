@@ -219,6 +219,9 @@ func _ready() -> void:
 	if not "--no-lights" in args:
 		lights = BuildingLights.new(sim)
 		view.lights = lights.lights
+		# Rooms light by the sky's hour, so dusk on screen is dusk in town.
+		if look != null and look.get("celestial") != null:
+			lights.hour = func() -> float: return float(look.celestial.phase)
 	_sky_town = "--sky=town" in args and look != null and look.get("cycle") != null
 	_build_camera()
 	fly = FlyMode.new()
@@ -1442,9 +1445,10 @@ func _light_step() -> void:
 		dark = 1.0 if Hours.lamp_hours(float(sim.day)) else 0.0
 	view.set_glow(dark)
 
-## The town's hour as a clock face (the day starts at midnight).
+## The hour on screen as a clock face (the sky's, else the town's).
 func _clock_text() -> String:
-	var m := int(fposmod(float(sim.day), 1.0) * 24.0 * 60.0)
+	var h: float = lights.now() if lights != null else fposmod(float(sim.day), 1.0)
+	var m := int(h * 24.0 * 60.0)
 	return "%02d:%02d" % [m / 60, m % 60]
 
 func _update_hud() -> void:
@@ -1459,7 +1463,7 @@ func _update_hud() -> void:
 	if lights != null:
 		var shut: Array = []
 		for k: String in ["market", "chapel", "fishery"]:
-			if sim.count(k) > 0: shut.append("%s %s" % [k.capitalize(), "open" if Hours.is_open(k, float(sim.day)) else "shut"])
+			if sim.count(k) > 0: shut.append("%s %s" % [k.capitalize(), "open" if Hours.is_open(k, lights.now()) else "shut"])
 		_hud.text += "\nLit rooms %d   %s" % [lights.lit_count(), "   ".join(shut)]
 	if villagers != null and villagers.council != null:
 		var c: RefCounted = villagers.council

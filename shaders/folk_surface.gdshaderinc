@@ -114,15 +114,20 @@ uniform sampler2D zs_palette : filter_nearest, repeat_disable;
 // the night's share of the glow (the game sets it from the sky's light).
 uniform float window_glow = 0.0;
 uniform vec3 window_colour : source_color = vec3(1.0, 0.66, 0.32);
-varying float v_glow;
-varying float v_seed;
+// Worked out a vertex (a pane is flat), so a fragment only adds it.
+varying vec3 v_glow_rgb;
+varying float v_glow_dim;
 #endif
 void vertex() {
 	local = VERTEX;
 #ifdef ZS_WINDOW_GLOW
 	float zs_x = INSTANCE_CUSTOM.a * 8.0;
-	v_glow = round((zs_x - floor(zs_x + 0.05)) * 5.0) * step(0.5, UV.x);
-	v_seed = fract(sin(dot(MODEL_MATRIX[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	// Oil lamps and candles: warm, a slow waver a window.
+	float zs_k = round((zs_x - floor(zs_x + 0.05)) * 5.0) / 3.0 * step(0.5, UV.x) * window_glow;
+	float zs_seed = fract(sin(dot(MODEL_MATRIX[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	float zs_waver = 0.9 + 0.1 * sin(TIME * (1.3 + zs_seed * 2.1) + zs_seed * 40.0);
+	v_glow_rgb = window_colour * vec3(1.0, 0.85 + 0.15 * zs_k, 0.7 + 0.3 * zs_k) * zs_k * zs_waver * 2.6;
+	v_glow_dim = 0.6 * min(zs_k * 3.0, 1.0);
 #endif
 #ifdef ZS_PALETTE
 	int zs_row = int(round(COLOR.r * 255.0)) + int(round(COLOR.g * 255.0)) * 256;
@@ -324,14 +329,8 @@ void fragment() {
 	EMISSION *= dim_fill;
 #endif
 #ifdef ZS_WINDOW_GLOW
-	if (v_glow > 0.0 && window_glow > 0.0) {
-		// Oil lamps and candles: warm, a slow waver a window.
-		float k = v_glow / 3.0;
-		float waver = 0.9 + 0.1 * sin(TIME * (1.3 + v_seed * 2.1) + v_seed * 40.0);
-		vec3 lamp = mix(window_colour * vec3(1.0, 0.85, 0.7), window_colour, k);
-		ALBEDO *= 1.0 - 0.6 * clamp(window_glow, 0.0, 1.0);
-		EMISSION += lamp * k * window_glow * waver * 2.6;
-	}
+	ALBEDO *= 1.0 - v_glow_dim;
+	EMISSION += v_glow_rgb;
 #endif
 }
 #endif

@@ -49,21 +49,28 @@ static func on_shift(kind: String, day: float) -> bool:
 	return h >= s.x and h < s.y
 
 static func lamp_hours(day: float) -> bool:
-	var h := Defs.hour(day)
+	return lamp_at(Defs.hour(day))
+
+## The lamp hours at hour `h` (0..1).
+static func lamp_at(h: float) -> bool:
 	return h >= LAMPS_FROM or h < LAMPS_TO
+
+## In `kind`'s shift at hour `h`, give or take `slack` either side.
+static func on_shift_at(kind: String, h: float, slack := 0.0) -> bool:
+	var s := shift(kind)
+	return h >= s.x - slack and h < s.y + slack
 
 static func rule(kind: String) -> String:
 	return LIGHT.get(kind, "open")
 
-## Whether `kind` is open now, for the HUD and the light rules: in its shift
+## Whether `kind` is open at hour `h`, for the HUD: in its shift
 ## (the chapel at its services, the harbour and kiln always).
-static func is_open(kind: String, day: float) -> bool:
-	var h := Defs.hour(day)
+static func is_open(kind: String, h: float) -> bool:
 	match rule(kind):
 		"home": return false
 		"chapel": return _in(h, MATINS) or _in(h, VESPERS)
 		"watch", "kiln": return true
-	return on_shift(kind, day)
+	return on_shift_at(kind, h)
 
 static func _in(h: float, span: Vector2) -> bool:
 	return h >= span.x and h < span.y
