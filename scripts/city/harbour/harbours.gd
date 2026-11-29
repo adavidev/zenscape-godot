@@ -420,7 +420,7 @@ func _plan_round(h: Dictionary) -> void:
 	var reach: int = REACHES[r]
 	var anchor: Vector2i = h.anchor
 	var hid := int(h.id)
-	var seed := int(hash([map.seed, hid, r]) & 0x7fffffff)
+	var seed := int(hash([map.seed, hid]) & 0x7fffffff)
 	# Snapshots, so the worker reads nothing that changes under it.
 	var heights: PackedFloat32Array = map.heights
 	var w: int = map.width
@@ -435,7 +435,7 @@ func _plan_round(h: Dictionary) -> void:
 		if heights[i] > 0.0: return Plan.LAND
 		return int(pieces[i]) - 1
 	var job := func() -> void:
-		var got := Plan.plan(anchor, reach, depth, fixed, seed, Vector2i(w, hh))
+		var got := Plan.plan(anchor, r, depth, fixed, seed, Vector2i(w, hh))
 		_plan_out = {"harbour": hid, "round": r, "reach": reach, "got": got}
 	h.round = r
 	h.planned_day = float(sim.day)
@@ -525,7 +525,7 @@ func _start_calm() -> void:
 	var discs: Array = []
 	for h: Dictionary in harbours.values():
 		if int(h.reach) <= 0: continue
-		discs.append([h.anchor, int(h.reach) + 6])
+		discs.append([h.anchor, maxi(int(h.reach), 26) + 6])
 		for c: Vector2i in h.cells:
 			var i: int = map.index(c)
 			var k := Plan.kind_of(int(piece[i]) - 1)
