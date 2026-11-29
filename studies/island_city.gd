@@ -138,6 +138,10 @@ func _ready() -> void:
 		elif a == "--perf-tour":
 			_tour_every = 7.0
 			_perf_tour = true
+		elif a.begins_with("--perf-strip="):
+			_tour_every = 7.0
+			_perf_tour = true
+			_strip_view = a.get_slice("=", 1)
 		elif a.begins_with("--tour="): _tour_every = maxf(float(a.get_slice("=", 1)), 3.0)
 		elif a.begins_with("--shots="):
 			_tour_dir = a.get_slice("=", 1)
@@ -735,6 +739,7 @@ var _tour_dir := ""
 var _perf_tour := false
 var _perf_ms: Array[float] = []
 func _perf_stops() -> Array:
+	if _strip_view != "": return _strip_stops()
 	var out: Array = [{"what": "town", "at": cam.pivot, "boom": 260.0, "tilt": cam._tilt},
 		{"what": "far", "at": cam.pivot, "boom": 1500.0, "tilt": 1.1}]
 	if navy != null:
@@ -757,6 +762,80 @@ func _perf_note(what: String) -> void:
 		vp.get_visible_rect().size.x, vp.get_visible_rect().size.y, roundi(vp.scaling_3d_scale * 100.0), vp.scaling_3d_mode,
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
+
+## --perf-strip=town|sea|ship: the perf tour held on one view, with one part of
+## the scene turned off at each stop (every child of the city and of the look
+## hidden in turn, then the sky, fog, sun shadows and sky reflections), to
+## find what that view's frame costs on a GPU whose timestamps read zero.
+var _strip_view := ""
+var _strip_undo := Callable()
+func _strip_stops() -> Array:
+	var at: Vector3 = cam.pivot
+	var boom := 260.0
+	var tilt: float = cam._tilt
+	if _strip_view == "sea":
+		at = cam.pivot + Vector3(0, 0, 600)
+		boom = 40.0
+		tilt = 0.25
+	elif _strip_view == "ship" and navy != null and navy.ships.size() > 2:
+		at = navy.ships[2].body.pos
+		boom = 50.0
+		tilt = 0.35
+	var out: Array = [{"what": "strip base", "strip": ""}]
+	for n: Node in get_children():
+		if n is Node3D and (n as Node3D).visible: out.append({"what": "strip node " + String(n.name), "strip": n})
+	if look != null:
+		for n: Node in look.get_children():
+			if n is Node3D and (n as Node3D).visible: out.append({"what": "strip look/" + String(n.name), "strip": n})
+		if look.lighting != null:
+			for n: Node in look.lighting.get_children():
+				if n is Node3D and (n as Node3D).visible: out.append({"what": "strip lighting/" + String(n.name), "strip": n})
+		for k: String in ["sky", "fog", "shadows", "reflections", "everything"]:
+			out.append({"what": "strip " + k, "strip": k})
+	out.append({"what": "strip base again", "strip": ""})
+	for o: Dictionary in out:
+		o["at"] = at
+		o["boom"] = boom
+		o["tilt"] = tilt
+	return out
+
+func _strip(what: Variant) -> void:
+	if _strip_undo.is_valid(): _strip_undo.call()
+	_strip_undo = Callable()
+	if what is Node3D:
+		var n := what as Node3D
+		n.visible = false
+		_strip_undo = func() -> void: n.visible = true
+		return
+	if look == null or String(what) == "": return
+	var env: Environment = look.environment
+	match String(what):
+		"sky":
+			var m := env.background_mode
+			var c := env.background_color
+			env.background_color = Color(0.62, 0.78, 0.92)
+			env.background_mode = Environment.BG_COLOR
+			_strip_undo = func() -> void:
+				env.background_mode = m
+				env.background_color = c
+		"fog":
+			env.fog_enabled = false
+			_strip_undo = func() -> void: env.fog_enabled = true
+		"shadows":
+			look.sun.shadow_enabled = false
+			_strip_undo = func() -> void: look.sun.shadow_enabled = true
+		"reflections":
+			var r := env.reflected_light_source
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+			_strip_undo = func() -> void: env.reflected_light_source = r
+		"everything":
+			var hidden: Array[Node3D] = []
+			for n: Node in get_children():
+				if n is Node3D and (n as Node3D).visible and n != cam and n != look:
+					(n as Node3D).visible = false
+					hidden.append(n)
+			_strip_undo = func() -> void:
+				for n: Node3D in hidden: n.visible = true
 
 func _tour_stops() -> Array:
 	if _perf_tour: return _perf_stops()
@@ -814,6 +893,7 @@ func _tour_step(delta: float) -> void:
 	_tour_i += 1
 	_tour_t = _tour_every
 	var stop: Dictionary = _tour[_tour_i]
+	if stop.has("strip"): _strip(stop.strip)
 	var at: Vector3 = stop.get("at", Vector3.ZERO)
 	if stop.has("ship") and fleet.ships.size() > int(stop.ship):
 		at = fleet.ships[int(stop.ship)].pos
