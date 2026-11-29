@@ -15,9 +15,16 @@ var _prop: MeshInstance3D
 var _disc: MeshInstance3D
 var _spin := 0.0
 
+## Beyond this she isn't drawn (a 17 m span is a few pixels there), and her
+## propeller and its disc stop at a fraction of it; none of her small parts
+## throw shadows.
+const FAR := 2600.0
+const PROP_FAR := 400.0
+
 func build(plane_kind: String, livery := 0) -> void:
 	kind = plane_kind
-	var parts: Dictionary = Kit.floatplane(livery) if kind == "floatplane" else Kit.flying_boat(livery)
+	var lv := posmod(livery, Kit.LIVERIES.size())     # the kit caches a mesh set per livery
+	var parts: Dictionary = Kit.floatplane(lv) if kind == "floatplane" else Kit.flying_boat(lv)
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	body.mesh = parts.body
@@ -37,7 +44,16 @@ func build(plane_kind: String, livery := 0) -> void:
 	_disc.rotation.x = PI * 0.5
 	_disc.visible = false
 	add_child(_disc)
+	_range(body, FAR, true)
+	_range(_prop, PROP_FAR, false)
+	_range(_disc, PROP_FAR, false)
 	set_fold(fold)
+
+static func _range(mi: GeometryInstance3D, far: float, shadow: bool) -> void:
+	mi.visibility_range_end = far
+	mi.visibility_range_end_margin = far * 0.05
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	if not shadow: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 ## A wing on a pivot at its hinge: the mesh is built in place, so it sits
 ## back by the hinge under the pivot.
@@ -49,6 +65,7 @@ func _pivot(n: String, mesh: Mesh, hinge: Vector3) -> Node3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.position = -hinge
+	_range(mi, FAR, true)
 	p.add_child(mi)
 	return p
 

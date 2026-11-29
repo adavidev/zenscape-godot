@@ -1,11 +1,11 @@
 extends RefCounted
 ## A budget for reading the sea (EndlessSea.height_at costs ~0.3 ms a call in
-## GDScript): every seaplane on the water shares PER_STEP reads a physics
+## GDScript): every seaplane on the water shares PER_STEP read a physics
 ## step, and rides on its buoyant body's extrapolated samples in between
 ## (scripts/ships/buoyant_body.gd). Static, so the liner's planes and the
 ## city's seaplanes draw on the one budget.
 
-const PER_STEP := 2
+const PER_STEP := 1
 
 static var _frame := -1
 static var _used := 0
