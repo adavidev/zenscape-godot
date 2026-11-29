@@ -16,7 +16,7 @@ const Types = preload("res://scripts/city/building_types.gd")
 ## Days between looks (the town's day is 10 s at x1: a look every 0.1 s).
 const STEP := 0.01
 ## Houses that keep a candle burning through the night (by the house's hash).
-const NIGHT_CANDLE := 0.2
+const NIGHT_CANDLE := 0.35
 
 var sim: RefCounted
 ## Building id -> Vector2(share, level).
@@ -78,7 +78,7 @@ func light_of(b: Dictionary, day: float, people: bool, awake: int, inside: int) 
 				if awake > 0: return Vector2(clampf(0.5 + 0.5 * float(awake) / room, 0.0, 1.0), 2)
 				return Vector2(0.35, 1)
 			# Bedtime's last lamps, then the early risers' before dawn.
-			if night and awake > 0 and h >= Defs.BED: return Vector2(0.3, 1)
+			if night and h >= Defs.BED and h < Defs.BED + 0.05 and (awake > 0 or inside > 0): return Vector2(0.45, 1)
 			if lamps and h < Defs.DAWN + 0.05 and h > Defs.DAWN - 0.04 and (inside > 0 or not people):
 				return Vector2(0.35, 1)
 			# Through the night, a candle in a few houses.

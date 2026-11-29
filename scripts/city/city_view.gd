@@ -183,7 +183,7 @@ func _light(bid: int) -> void:
 ## How much of the windows' glow shows (0 by day, 1 in the dark).
 func set_glow(k: float) -> void:
 	# New pieces (a fresh rebuild) may bring a material not yet told.
-	if absf(k - _glow) < 0.005 and _modules.size() == _glow_pieces: return
+	if absf(k - _glow) < 0.02 and _modules.size() == _glow_pieces: return
 	_glow = k
 	_glow_pieces = _modules.size()
 	var mats: Array = []
