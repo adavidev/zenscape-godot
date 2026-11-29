@@ -193,6 +193,8 @@ func _ready() -> void:
 		sim.step(minf(days, 0.01))
 		days -= 0.01
 	harbours.sync = false
+	# The harbour's boats lie alongside its quays from the start.
+	if navy != null: print("island city: %d boats alongside" % navy.fill_quays(true))
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
 
 func _build_world(plain: bool) -> void:
