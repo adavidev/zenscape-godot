@@ -206,6 +206,7 @@ func _ready() -> void:
 	hv.name = "Harbours"
 	add_child(hv)
 	hv.setup(harbours, look.water if look != null else null)
+	if "--no-harbour-view" in args: hv.visible = false   # debug: hide the harbour pieces, keep the land
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
@@ -866,11 +867,27 @@ func _cell_under(screen: Vector2) -> Variant:
 	var c: Vector2i = map.cell_at(hit)
 	return c if map.inside(c) else null
 
+## --cam-at=X,Z[,BOOM[,TILT]]: three seconds in, put the camera over world
+## X,Z (for looking at a spot named in the log, such as a landing).
+var _cam_at_done := false
+func _cam_at_step() -> void:
+	if _cam_at_done or Time.get_ticks_msec() < 3000: return
+	_cam_at_done = true
+	for a: String in LaunchArgs.user_args():
+		if not a.begins_with("--cam-at="): continue
+		var v := a.get_slice("=", 1).split(",")
+		if v.size() < 2: return
+		cam.pivot = Vector3(float(v[0]), cam.pivot.y, float(v[1]))
+		if v.size() > 2: cam._boom_to = float(v[2])
+		if v.size() > 3: cam._tilt = float(v[3])
+		print("island city: camera at ", cam.pivot)
+
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
 	_tour_step(delta)
+	_cam_at_step()
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	if seaplane_view != null: seaplane_view.eye = eye

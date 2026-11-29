@@ -252,6 +252,40 @@ func _inv_inertia_world(v: Vector3) -> Vector3:
 	return b * (l / inertia)
 
 ## One step of dt seconds against the sea `water` and bed `ground`.
+var _touch := PackedVector4Array()
+var _touch_a := PackedFloat32Array()
+
+## The bed's push on the columns touching it ([force, torque]): a stiff
+## spring and damper, held to what stops each contact's sinking (and its
+## sliding) within the step, shared among the contacts. Left as a bare
+## spring, a light hull stepped long (far off, every 4th step) touching
+## bottom was flung up the shore and over.
+func _bed_forces(dt: float, count: int) -> Array:
+	var f := Vector3.ZERO
+	var tq := Vector3.ZERO
+	for i in _touch.size():
+		var q := _touch[i]
+		var bot := Vector3(q.x, q.y, q.z)
+		var pen := q.w
+		var a := _touch_a[i]
+		var r := bot - pos
+		var vp := vel + ang.cross(r)
+		# Her mass as felt at this contact, for a push straight up.
+		var rn := r.cross(Vector3.UP)
+		var m_eff := 1.0 / (1.0 / mass + rn.dot(_inv_inertia_world(rn)))
+		var share := m_eff / float(count)
+		var n := maxf(ground_k * pen * a - ground_c * a * vp.y, 0.0)
+		n = minf(n, maxf(share * (pen * 0.25 / dt - vp.y) / dt, 0.0))
+		var vh := Vector3(vp.x, 0.0, vp.z)
+		var fr := Vector3.ZERO
+		var sp := vh.length()
+		if sp > 1e-4:
+			fr = -vh / sp * minf(minf(ground_mu * n, sp * ground_c * a), share * sp / dt * 0.5)
+		var fg := Vector3(0.0, n, 0.0) + fr
+		f += fg
+		tq += r.cross(fg)
+	return [f, tq]
+
 func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var b := basis()
 	var o := pos - b * com
@@ -270,6 +304,8 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var share := 1.0 / design_volume
 	var check_ground := ground.is_valid() and _ground_near
 	var on_bed := 0
+	_touch.clear()
+	_touch_a.clear()
 	for c in col_base.size():
 		var bot := o + b * col_base[c]
 		var ln := col_len[c]
@@ -288,16 +324,8 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 			var pen := gy - bot.y
 			if pen > 0.0:
 				on_bed += 1
-				var a := col_area[c]
-				var vp := vel + ang.cross(bot - pos)
-				var n := maxf(ground_k * pen * a - ground_c * a * vp.y, 0.0)
-				var vh := Vector3(vp.x, 0.0, vp.z)
-				var fr := Vector3.ZERO
-				if vh.length() > 1e-4:
-					fr = -vh.normalized() * minf(ground_mu * n, vh.length() * ground_c * a)
-				var fg := Vector3(0.0, n, 0.0) + fr
-				force += fg
-				torque += (bot - pos).cross(fg)
+				_touch.append(Vector4(bot.x, bot.y, bot.z, pen))
+				_touch_a.append(col_area[c])
 		if frac <= 0.0: continue
 		var wlen := ln * frac
 		var vol := col_area[c] * wlen
@@ -324,6 +352,10 @@ func step(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 		force += fw
 		torque += r.cross(fw)
 	wet_volume = wet
+	if on_bed > 0:
+		var gf := _bed_forces(dt, on_bed)
+		force += gf[0]
+		torque += gf[1]
 	grounded = float(on_bed) / maxf(col_base.size(), 1.0)
 	# Is the bed close enough to need the per-column check? (every 20 steps)
 	if ground.is_valid():

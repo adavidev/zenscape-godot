@@ -20,6 +20,10 @@ export const ARCHIPELAGO_LAYOUTS = ['satellites', 'chain', 'arc', 'ring', 'scatt
 // islands across a channel with islets in it (Brac and Hvar, the Hvar channel).
 export const ADRIATIC_LAYOUTS = ['dalmatian', 'kornati', 'channels'];
 // Smaller land climbs more gently, or it is all cliff.
+// The harbour's water (m below the sea): off the quays, and the channel out.
+const BERTH_DEPTH = 4.0, CHANNEL_DEPTH = 8.5, CHANNEL_WIDTH = 30;
+// The land's height, a share of the shapes' own (the islands sit low in the sea).
+const LAND_SCALE = 0.62;
 const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8, adriatic: 0.62 };
 
 const T = Object.fromEntries(TERRAIN.map((n, i) => [n, i]));
@@ -291,30 +295,36 @@ export function generateIsland(opts = {}) {
       const r = Math.hypot(dx, dy) / R;
       const a = Math.atan2(dy, dx) + N.fbm(dx * 6 + ox, dy * 6 + oy, 3) * 0.35, off = Math.abs(Math.atan2(Math.sin(a - breach), Math.cos(a - breach)));
       // The crater's own wobble, so the lagoon is no circle (bays and slumps in its wall).
-      const rw = r - N.fbm(dx * 7 + ox + 31, dy * 7 + oy, 4) * 0.12 - N.ridged(dx * 16 + ox, dy * 16 + oy + 5, 3) * 0.03;
+      const rw = r - N.fbm(dx * 7 + ox + 31, dy * 7 + oy, 4) * 0.22 - N.fbm(dx * 3 + ox - 9, dy * 3 + oy + 4, 3) * 0.12 - N.ridged(dx * 16 + ox, dy * 16 + oy + 5, 3) * 0.04;
       const rim = calderaIn + 0.12;
       // Outer slope down to the coast, inner wall falling sheer to the lagoon.
       let prof = rw > rim ? 1 - smooth(rim, 1.0, r) : smooth(calderaIn - 0.02, rim, rw);
       prof *= 1 - smooth(0.6, 0.25, off) * 0.98; // the breach
+      // The rim broken: high crags, low saddles, a second notch or two.
+      prof *= 0.45 + 0.55 * smooth(-0.25, 0.3, N.fbm(dx * 5 + ox + 57, dy * 5 + oy - 21, 3));
       return { d: r, prof, inner: rw < rim ? 1 - smooth(calderaIn - 0.06, calderaIn + 0.02, rw) : 0, off };
     }
     if (shape === 'archipelago' || isAdriatic) {
       // Each isle a round massif; the nearest one (by its own radius) wins.
       const k = R / islandR;
-      let d = Infinity, prof = 0;
+      let d = Infinity, prof = 0, amp = 1;
       for (const c of isles) {
         const px = dx - c.x, py = dy - c.y, ca = Math.cos(c.ang ?? 0), sa = Math.sin(c.ang ?? 0);
         const di = Math.hypot((px * ca + py * sa) / (c.e ?? 1), -px * sa + py * ca) / (c.r * k);
-        if (di < d) d = di;
+        // A small isle is a low one: its relief by its size against a whole
+        // island's (radius islandR), so no islet stands as a tower.
+        if (di < d) { d = di; amp = clamp(Math.pow((c.r * Math.sqrt(c.e ?? 1)) / islandR, 0.8) * 1.3, 0.18, 1); }
         prof = Math.max(prof, (1 - smooth(0.0, 1.0, di) * 0.75) * Math.sqrt(c.r / isles[0].r));
       }
-      return { d, prof };
+      return { d, prof, amp };
     }
     const d = Math.hypot(dx, dy) / R;
     return { d, prof: 1 - smooth(0.0, 1.0, d) * 0.6 };
   };
 
   const height = new Float32Array(n);
+  const coastKind = new Float32Array(n); // the shore's cliffiness (baseAt's `cliffy`)
+  let lastCliffy = 0;
   const baseAt = (u, v) => {
     const dx = u - 0.5, dy = v - 0.5;
     // Domain warp -> irregular coastline.
@@ -325,14 +335,27 @@ export function generateIsland(opts = {}) {
     // Plain 2D noise (an angle-keyed one draws spokes from the centre).
     const coastNoise = N.fbm(u * 3.2 + ox + 17, v * 3.2 + oy - 5, 4) * 0.11
       + N.ridged(u * 9 + ox + 3, v * 9 + oy, 3) * 0.035 - 0.02;
-    const f = form(dx + wx * (shape === 'caldera' ? 0.6 : 1), dy + wy * (shape === 'caldera' ? 0.6 : 1), coastNoise);
-    const d = f.d;
-    const mask = 1 - smooth(0.45, 1.0, d);
+    const f = form(dx + wx * (shape === 'caldera' ? 0.85 : 1), dy + wy * (shape === 'caldera' ? 0.85 : 1), coastNoise);
+    // The single islands' coast a little in from the shape's own (the gentle
+    // shores reach further out than the old steep ones did).
+    const d = shape === 'archipelago' || isAdriatic ? f.d : f.d / 0.88;
     const side = (dx * cdx + dy * cdy) / 0.5; // -1 cove side .. +1 cliff side
     const rimBoost = shape === 'round' ? smooth(0.1, 0.8, side) : 0.5;
+    // The coast's kind along its length (0 a gentle shore of low ground and
+    // beaches, 1 a cliff): broad stretches of each, the round island's
+    // seaward side cliffier.
+    const cliffy = lastCliffy = smooth(-0.1, 0.12, N.fbm(u * 2.6 + ox - 61, v * 2.6 + oy + 87, 3) + (shape === 'round' ? side * 0.25 : 0));
+    // Low plains: broad stretches where the relief lies down (more of them
+    // away from the massif's heart).
+    const plain = smooth(-0.05, 0.3, N.fbm(u * 1.8 + ox + 113, v * 1.8 + oy - 41, 3)) * (1 - 0.5 * f.prof);
     let h = 0.33 + 0.42 * N.fbm(u * 2.2 + ox, v * 2.2 + oy, 6) + 0.33 * N.ridged(u * 3.4 + ox, v * 3.4 + oy, 5)
       + 0.1 * N.fbm(u * 9 + ox + 21, v * 9 + oy, 4); // knolls and spurs
-    h = h * (0.7 + 0.5 * rimBoost) * mask * (0.35 + 0.95 * f.prof);
+    h = h * (0.7 + 0.5 * rimBoost) * (0.35 + 0.95 * f.prof) * (1 - 0.65 * plain);
+    // The rise from the shore inland: slow off a gentle shore (a coastal
+    // plain, then the hills), quick off a cliff.
+    const inland = clamp((1 - d) / 0.8, 0, 1);
+    const gentle = smooth(0, 1, Math.pow(inland, 1.3)), steep = smooth(0, 0.25, inland);
+    h *= gentle + (steep - gentle) * cliffy;
     if (shape === 'round' && side > 0.25) {
       // The sheer seaward cliff on one side.
       const edge = smooth(0.78, 0.88, d), k = smooth(0.25, 0.6, side);
@@ -346,9 +369,22 @@ export function generateIsland(opts = {}) {
       // The breach runs out to the open sea.
       if (f.off < 0.32 && d < 1.05 && d > calderaIn * 0.75) h = Math.min(h, h * smooth(0.12, 0.32, f.off) - 0.15 * smooth(0.22, 0.08, f.off));
     }
-    return h * peak * SHAPE_PEAK[shape] - (1 - mask) * 30 - 4;
+    // Metres: the land (lower than it was, the islands sitting in the sea),
+    // a shore step (a metre off a beach, several under a cliff), and the sea
+    // floor falling away, slowly off a gentle shore (turquoise shallows),
+    // fast under a cliff; the two met over a band as narrow as the coast is steep.
+    const landY = h * (f.amp ?? 1) * peak * SHAPE_PEAK[shape] * LAND_SCALE + 0.9 + 16 * cliffy * cliffy * (0.4 + 0.6 * (f.amp ?? 1));
+    const seaY = Math.max(-40, -1.2 - Math.max(0, d - 1) * (40 + 140 * cliffy));
+    const band = 0.03 - 0.026 * cliffy;
+    let y = landY + (seaY - landY) * smooth(1 - band, 1 + band, d);
+    // Rocks off the cliffs: a few stacks and reefs in the shallows.
+    if (d > 1.01 && d < 1.3) {
+      const rk = N.ridged(u * 30 + ox + 7, v * 30 + oy - 3, 1);
+      if (rk > 0.965 && cliffy > 0.5 && N.fbm(u * 6 + ox, v * 6 + oy, 2) > 0.1) y = Math.max(y, (rk - 0.965) * 300 * cliffy * smooth(1.2, 1.05, d) - 1.5);
+    }
+    return y;
   };
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) height[y * W + x] = baseAt(x / (W - 1), y / (H - 1));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { height[y * W + x] = baseAt(x / (W - 1), y / (H - 1)); coastKind[y * W + x] = lastCliffy; }
 
   // Find the outer coastline along a ray from the centre (past any lagoon).
   const coastAlong = (a) => {
@@ -375,7 +411,7 @@ export function generateIsland(opts = {}) {
     const u = x / (W - 1), v = y / (H - 1), i = y * W + x;
     let h = height[i];
     const ca = Math.atan2(v - cove.y, u - cove.x);
-    const dc = Math.hypot(u - cove.x, v - cove.y) / (cove.r * (1 + 0.28 * N.fbm(Math.cos(ca) * 2 + ox, Math.sin(ca) * 2 + oy, 3)));
+    const dc = Math.hypot(u - cove.x, v - cove.y) / (cove.r * (1 + 0.45 * N.fbm(Math.cos(ca) * 2 + ox, Math.sin(ca) * 2 + oy, 3) + 0.25 * N.fbm(u * 40 + ox, v * 40 + oy, 2)));
     if (dc < 1) h = Math.min(h, -6 + 4 * dc * dc);                 // water basin
     else if (dc < 1.6) h = Math.min(h, 1.6 + Math.max(0, h - 1.6) * smooth(1.25, 1.6, dc)); // quay shelf
     for (const b of bowls) {
@@ -427,9 +463,15 @@ export function generateIsland(opts = {}) {
 
   // Beaches only in two short arcs (pebble coves); the rest of the shore stays rocky (scogli).
   const beachAngles = [coveAngle + 0.55 + rand() * 0.3, coveAngle - 1.9 - rand() * 0.4];
+  // Beaches along the gentle shores, in stretches (a noise along them), not
+  // round the whole coast; the rest stays rocky (scogli). The two arcs by the
+  // harbour cove are kept for the old bakes' sake only where the shore is gentle.
   const beachMask = (i) => {
-    const a = Math.atan2(((i / W) | 0) / (H - 1) - 0.5, (i % W) / (W - 1) - 0.5);
-    return beachAngles.some((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.22);
+    const x = i % W, y = (i / W) | 0;
+    if (coastKind[i] > 0.45) return false;
+    const a = Math.atan2(y / (H - 1) - 0.5, x / (W - 1) - 0.5);
+    const arc = beachAngles.some((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.22);
+    return arc || N.fbm(x * 0.03 * 256 / W + 19, y * 0.03 * 256 / W - 23, 2) > 0.12;
   };
   for (let i = 0; i < n; i++) {
     if (!beachMask(i)) continue;
@@ -477,7 +519,9 @@ export function generateIsland(opts = {}) {
     let t;
     if (h <= 0) t = T.sea;
     else if (s > 46) t = T.cliff;
-    else if (h < 2.5 && s < 14) t = beachMask(i) ? T.beach : T.rock;
+    // The shore's own strip (a beach where the coast is gentle, else rocks);
+    // low ground further in is the coastal plain's, buildable.
+    else if (h < 2.5 && s < 14 && seaDist[i] <= 9) t = beachMask(i) ? T.beach : T.rock;
     else if (terraceLevel[i] >= 0) t = T.terrace;
     else if (s < 11 && h < maxH * 0.8) t = T.buildable;
     else if (s > 34 || h > maxH * 0.85) t = T.rock;
@@ -493,6 +537,76 @@ export function generateIsland(opts = {}) {
         terrain[i] = T.harbor; height[i] = Math.max(1.2, Math.min(height[i], 2.0));
       }
     }
+    // Dredged for the boats (the ships thread's berthing rules): the water
+    // off the quays at least BERTH_DEPTH deep out to about 30 m, easing back
+    // to the sea bed's own by 75 m, and a channel CHANNEL_WIDTH wide from the
+    // cove out to CHANNEL_DEPTH water, its sides falling gently.
+    const quay = bfsFrom((i) => terrain[i] === T.harbor);
+    const cell = cellSize;
+    // Off the natural shore (not a quay's wall) the dredged bed slopes down
+    // from the waterline, so no bank stands as a sheer pale face.
+    const shore = bfsFrom((i) => height[i] > 0 && terrain[i] !== T.harbor);
+    for (let i = 0; i < n; i++) {
+      if (height[i] > 0) continue;
+      const m = quay[i] * cell;
+      if (m > 75) continue;
+      let want = -BERTH_DEPTH * (1 - smooth(30, 75, m));
+      if (shore[i] < quay[i]) want = Math.max(want, -(0.6 + shore[i] * cell * 0.3));
+      if (height[i] > want) height[i] = want;
+    }
+    // No rock left standing in the dredged water: islets of a few cells (the
+    // reefs and stacks) within 75 m of the quays go under.
+    {
+      const seen = new Uint8Array(n), stack = [];
+      for (let i0 = 0; i0 < n; i0++) {
+        if (seen[i0] || height[i0] <= 0 || quay[i0] * cell > 100) continue;
+        const comp = []; stack.push(i0); seen[i0] = 1;
+        while (stack.length && comp.length <= 200) {
+          const i = stack.pop(); comp.push(i);
+          const x = i % W, y = (i / W) | 0;
+          for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1])
+            if (j >= 0 && !seen[j] && height[j] > 0) { seen[j] = 1; stack.push(j); }
+        }
+        stack.length = 0;
+        if (comp.length <= 200) for (const i of comp) height[i] = -BERTH_DEPTH * (1 - smooth(30, 75, quay[i] * cell));
+      }
+    }
+    // No thin fingers of land left between dredged cells (in the land's mesh
+    // a cell with deep water on three sides, or on two opposite sides, draws
+    // as a pale spike, and a row of them as a spit): within 60 m of the quays
+    // they go under, pass after pass until none is left.
+    for (let pass = 0; pass < 16; pass++) {
+      const sink = [];
+      for (let i = W; i < n - W; i++) {
+        if (height[i] <= 0 || quay[i] * cell > 60) continue;
+        const x = i % W; if (x === 0 || x === W - 1) continue;
+        const l = height[i - 1] < -1, r = height[i + 1] < -1, u = height[i - W] < -1, d = height[i + W] < -1;
+        if (l + r + u + d >= 3 || (l && r) || (u && d)) sink.push(i);
+      }
+      if (!sink.length) break;
+      for (const i of sink) { height[i] = -BERTH_DEPTH * 0.75; terrain[i] = T.sea; }
+    }
+    // The channel: from the cove's middle straight out along the cove's
+    // bearing until the natural sea is deep enough.
+    const dirx = Math.cos(coveAngle), diry = Math.sin(coveAngle);
+    const half = CHANNEL_WIDTH / 2 / cell, edge = 8 / cell * 2;
+    let reach = 0;
+    for (let t = 0; t < W; t++) {
+      const x = Math.round(cxp + dirx * t), y = Math.round(cyp + diry * t);
+      if (x < 0 || y < 0 || x >= W || y >= H) break;
+      reach = t;
+      if (height[y * W + x] < -CHANNEL_DEPTH - 1 && t > r) break;
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (height[i] > 0) continue;
+      const px = x - cxp, py = y - cyp, along = px * dirx + py * diry;
+      if (along < 0 || along > reach + edge) continue;
+      const off = Math.abs(-px * diry + py * dirx);
+      const k = (1 - smooth(half, half + edge, off)) * (1 - smooth(reach, reach + edge, along));
+      const want = -CHANNEL_DEPTH * k;
+      if (k > 0 && height[i] > want) height[i] = want;
+    }
     computeSlope();
   }
 
@@ -500,6 +614,7 @@ export function generateIsland(opts = {}) {
   const road = new Uint8Array(n);
   const harborCells = []; for (let i = 0; i < n; i++) if (terrain[i] === T.harbor) harborCells.push(i);
   const seeds = pickVillageSeeds({ W, H, terrain, slope, seaDist, rand, count: opts.villages ?? Math.round(6 * G * 0.8), style, must: isAdriatic ? [] : [S.greek_cycladic, S.italian_amalfi] });
+  const seedSet0 = new Set([...seeds, ...(harborCells.length ? [harborCells[(harborCells.length / 2) | 0]] : [])]);
   const root = harborCells.length ? harborCells[(harborCells.length / 2) | 0] : seeds[0];
   const nodes = [root, ...seeds];
   // Connect each seed to the nearest already-connected node (minimum spanning style).
@@ -528,7 +643,10 @@ export function generateIsland(opts = {}) {
   }
 
   // Plots along roads.
-  const plots = placePlots({ W, H, terrain, slope, height, road, style, rand, seed });
+  // Houses cluster in the villages and by the harbour, not all along the
+  // lanes between them (on the gentler land a lane would be one long street).
+  const townDist = bfsFrom((i) => seedSet0.has(i));
+  const plots = placePlots({ W, H, terrain, slope, height, road, style, rand, seed, near: (i) => townDist[i] <= 22 * W / 256 });
 
   // Vegetation, from its own random stream (the plots and villages keep theirs).
   // Patches, not salt and pepper: olive groves on the flats and terraces, stone
@@ -685,7 +803,7 @@ class MinHeap {
   }
 }
 
-function placePlots({ W, H, terrain, slope, height, road, style, rand, seed }) {
+function placePlots({ W, H, terrain, slope, height, road, style, rand, seed, near = () => true }) {
   const taken = new Uint8Array(W * H);
   const plots = [];
   const okCell = (x, y) => {
@@ -693,7 +811,7 @@ function placePlots({ W, H, terrain, slope, height, road, style, rand, seed }) {
     const i = y * W + x, t = terrain[i];
     return !road[i] && !taken[i] && (t === T.buildable || t === T.terrace) && slope[i] < 26;
   };
-  const roadCells = []; for (let i = 0; i < W * H; i++) if (road[i]) roadCells.push(i);
+  const roadCells = []; for (let i = 0; i < W * H; i++) if (road[i] && near(i)) roadCells.push(i);
   // Shuffle for organic growth.
   for (let i = roadCells.length - 1; i > 0; i--) { const j = (rand() * (i + 1)) | 0; [roadCells[i], roadCells[j]] = [roadCells[j], roadCells[i]]; }
   const sides = [
