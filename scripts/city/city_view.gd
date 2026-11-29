@@ -10,6 +10,9 @@ extends Node3D
 ## block in the kind's colour.
 
 const Types = preload("res://scripts/city/building_types.gd")
+## Kinds another view draws (no greybox block here): the airship docks
+## (scripts/city/airships/airship_view.gd).
+const DRAWN_ELSEWHERE := ["airship_dock"]
 
 var sim: RefCounted
 var map: RefCounted
@@ -76,6 +79,8 @@ func rebuild() -> void:
 		var built: Dictionary = _dressed.get(b.id, {})
 		if built.has("modules") and _has_modules(built.modules):
 			_place_modules(b, built, by_module)
+		elif b.kind in DRAWN_ELSEWHERE:
+			continue
 		else:
 			if not by_kind.has(b.kind): by_kind[b.kind] = []
 			(by_kind[b.kind] as Array).append(_block(b))

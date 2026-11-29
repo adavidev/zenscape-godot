@@ -1,36 +1,30 @@
 extends Node3D
-## Draws the fleet (airships.gd): each ship a little code-built airship (a
-## canvas envelope, a wooden gondola, tail fins and a turning propeller), a
-## hull on the stocks as its ribs and gondola, and a mooring mast on every
-## dock. Ships are few, so each is its own node; masts are one MultiMesh.
+## Draws the fleet (airships.gd) with the airship kit (airship_kit.gd): each
+## ship its envelope (the balloons' canvas, a palette and pattern of its own),
+## rigging, fins, gondola and two turning propellers; a hull on the stocks as
+## its gondola and the ribs raised so far; every dock a timber deck on stilts
+## with its mooring tower. Ships are few, so each is its own node.
+##
+## Believable motion: a moored ship rides on its mast, weathervaning and
+## bobbing a little; in flight it pitches with its climb, the gondola swings
+## out on a turn (the whole ship rolls a few degrees away from it), and it
+## breathes up and down in the air. All eased, so nothing snaps.
 
-const SHIP_LEN := 24.0
+const Kit = preload("res://scripts/city/airships/airship_kit.gd")
+
+## Most roll on a turn and pitch on a climb (rad), and how hard they follow.
+const ROLL_MOST := 0.10
+const PITCH_MOST := 0.12
+const EASE := 2.5
+const PROP_SPIN := 22.0   ## rad/s flying
 
 var fleet: RefCounted
-var _ships: Dictionary = {}     # ship id -> Node3D
-var _masts: MultiMeshInstance3D
-var _mats: Dictionary = {}
+var _ships: Dictionary = {}     # ship id -> {root, body, env, gear: [], frame, props: [], last_h, last_y, roll, pitch, frame_k}
+var _docks: Dictionary = {}     # dock id -> MeshInstance3D
 var _t := 0.0
 
 func setup(airships: RefCounted) -> void:
 	fleet = airships
-	_mats.canvas = _mat(Color(0.93, 0.88, 0.76), 0.85)
-	_mats.stripe = _mat(Color(0.72, 0.28, 0.22), 0.8)
-	_mats.wood = _mat(Color(0.45, 0.30, 0.19), 0.9)
-	_mats.rib = _mat(Color(0.62, 0.47, 0.30), 0.9)
-	_mats.brass = _mat(Color(0.78, 0.64, 0.32), 0.4)
-	_masts = MultiMeshInstance3D.new()
-	_masts.name = "Masts"
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.35
-	cyl.bottom_radius = 0.6
-	cyl.height = 1.0
-	mm.mesh = cyl
-	_masts.multimesh = mm
-	_masts.material_override = _mats.wood
-	add_child(_masts)
 
 func _process(delta: float) -> void:
 	if fleet == null: return
@@ -39,141 +33,134 @@ func _process(delta: float) -> void:
 	for s: Dictionary in fleet.ships:
 		var id := int(s.id)
 		seen[id] = true
-		var n: Node3D = _ships.get(id)
-		if n == null:
-			n = _make_ship()
-			n.name = "Airship%d" % id
-			add_child(n)
-			_ships[id] = n
-		_pose(n, s, delta)
+		if not _ships.has(id): _ships[id] = _make_ship(id)
+		_pose(_ships[id], s, delta)
 	for id: int in _ships.keys():
 		if not seen.has(id):
-			(_ships[id] as Node3D).queue_free()
+			(_ships[id].root as Node3D).queue_free()
 			_ships.erase(id)
-	_draw_masts()
+	_draw_docks()
 
-func _pose(n: Node3D, s: Dictionary, delta: float) -> void:
-	var p: Vector3 = s.pos
-	var hull := String(s.state) == "hull"
-	var bob := 0.0
-	if s.state == "moored" or hull: bob = sin(_t * 1.3 + float(s.id)) * 0.5
-	n.position = p + Vector3.UP * bob
-	n.basis = Basis(Vector3.UP, float(s.heading))
-	var build := float(s.build) if hull else 1.0
-	(n.get_node("Envelope") as Node3D).visible = not hull
-	var ribs: Node3D = n.get_node("Ribs")
-	ribs.visible = hull
-	if hull:
-		var k := 0
-		for r: Node3D in ribs.get_children():
-			r.visible = float(k) / ribs.get_child_count() < build
-			k += 1
-	# The propeller turns while it flies.
-	var spin := 14.0 if s.state != "moored" and not hull else 0.8
-	var prop: Node3D = n.get_node("Prop")
-	prop.rotate_object_local(Vector3.BACK, spin * delta)
-
-func _make_ship() -> Node3D:
+func _make_ship(id: int) -> Dictionary:
 	var root := Node3D.new()
-	var env := Node3D.new()
-	env.name = "Envelope"
-	root.add_child(env)
-	var body := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 1.0
-	sph.height = 2.0
-	sph.radial_segments = 20
-	sph.rings = 10
-	body.mesh = sph
-	body.scale = Vector3(4.6, 4.6, SHIP_LEN * 0.5)
-	body.material_override = _mats.canvas
-	env.add_child(body)
-	var band := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 4.45
-	tor.outer_radius = 4.85
-	band.mesh = tor
-	band.rotation_degrees = Vector3(90, 0, 0)
-	band.position.z = -2.0
-	band.material_override = _mats.stripe
-	env.add_child(band)
-	# Tail fins: two upright, two flat.
-	for k in 4:
-		var fin := MeshInstance3D.new()
-		var b := BoxMesh.new()
-		b.size = Vector3(0.25, 3.4, 4.2)
-		fin.mesh = b
-		fin.material_override = _mats.stripe
-		fin.position = Vector3(0, 0, SHIP_LEN * 0.4)
-		fin.rotation.z = PI * 0.5 * k
-		fin.translate_object_local(Vector3(0, 3.6, 0))
-		env.add_child(fin)
-	# Ribs, shown while it's a hull on the stocks.
-	var ribs := Node3D.new()
-	ribs.name = "Ribs"
-	root.add_child(ribs)
-	for k in 8:
-		var r := MeshInstance3D.new()
-		var t := TorusMesh.new()
-		var z := -SHIP_LEN * 0.42 + k * SHIP_LEN * 0.12
-		var rad := 4.6 * sqrt(maxf(1.0 - pow(z / (SHIP_LEN * 0.5), 2.0), 0.05))
-		t.inner_radius = rad - 0.2
-		t.outer_radius = rad
-		r.mesh = t
-		r.rotation_degrees = Vector3(90, 0, 0)
-		r.position.z = z
-		r.material_override = _mats.rib
-		ribs.add_child(r)
-	var keel := MeshInstance3D.new()
-	var kb := BoxMesh.new()
-	kb.size = Vector3(0.4, 0.4, SHIP_LEN * 0.9)
-	keel.mesh = kb
-	keel.position.y = 4.4
-	keel.material_override = _mats.rib
-	ribs.add_child(keel)
-	# The gondola under it, on struts.
-	var gon := MeshInstance3D.new()
-	var gb := BoxMesh.new()
-	gb.size = Vector3(2.6, 1.8, 7.5)
-	gon.mesh = gb
-	gon.position = Vector3(0, -6.2, -1.0)
-	gon.material_override = _mats.wood
-	root.add_child(gon)
-	for z in [-4.0, 2.0]:
-		for x in [-1.0, 1.0]:
-			var st := MeshInstance3D.new()
-			var sb := BoxMesh.new()
-			sb.size = Vector3(0.12, 2.2, 0.12)
-			st.mesh = sb
-			st.position = Vector3(x, -4.4, z)
-			st.material_override = _mats.wood
-			root.add_child(st)
-	var prop := Node3D.new()
-	prop.name = "Prop"
-	prop.position = Vector3(0, -6.2, 3.3)
-	root.add_child(prop)
-	for k in 2:
-		var blade := MeshInstance3D.new()
-		var bb := BoxMesh.new()
-		bb.size = Vector3(0.3, 2.6, 0.12)
-		blade.mesh = bb
-		blade.rotation.z = PI * 0.5 * k
-		blade.material_override = _mats.brass
-		prop.add_child(blade)
-	return root
+	root.name = "Airship%d" % id
+	add_child(root)
+	var body := Node3D.new()
+	body.name = "Body"
+	root.add_child(body)
+	var env := _mesh(body, "Envelope", Kit.envelope())
+	# Its own cloth: a palette and a pattern, a little sun-worn.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(["airship", id])
+	var tones: Array = Kit.PALETTES[rng.randi() % Kit.PALETTES.size()]
+	env.set_instance_shader_parameter(&"tone_a", tones[0])
+	env.set_instance_shader_parameter(&"tone_b", tones[1])
+	env.set_instance_shader_parameter(&"tone_c", tones[2])
+	env.set_instance_shader_parameter(&"pattern", float([0, 0, 1, 3][rng.randi() % 4]))
+	env.set_instance_shader_parameter(&"seed", rng.randf() * 50.0)
+	env.set_instance_shader_parameter(&"wear", rng.randf_range(0.35, 0.7))
+	var gear: Array = [_mesh(body, "Rigging", Kit.rigging()), _mesh(body, "Fins", Kit.fins())]
+	var gondola := _mesh(body, "Gondola", Kit.gondola())
+	var props: Array = []
+	for side: float in [-1.0, 1.0]:
+		var p := _mesh(body, "Prop", Kit.propeller())
+		p.position = Vector3(Kit.PROP_AT.x * side, Kit.PROP_AT.y, Kit.PROP_AT.z)
+		p.rotation.z = rng.randf() * TAU
+		props.append(p)
+	var frame := MeshInstance3D.new()
+	frame.name = "Frame"
+	body.add_child(frame)
+	return {"root": root, "body": body, "env": env, "gear": gear, "gondola": gondola, "frame": frame, "props": props,
+		"last_h": INF, "last_y": 0.0, "roll": 0.0, "pitch": 0.0, "frame_k": -1, "phase": rng.randf() * TAU}
 
-func _draw_masts() -> void:
-	var d: Array[int] = fleet.docks()
-	var mm := _masts.multimesh
-	if mm.instance_count != d.size(): mm.instance_count = d.size()
-	for k in d.size():
-		var top: Vector3 = fleet.moor_pos(d[k])
-		# A tower from the dock up to the moored gondola's keel.
-		var h: float = fleet.MOOR_LIFT - 7.1
-		mm.set_instance_transform(k, Transform3D(Basis().scaled(Vector3(1, h, 1)), top + Vector3(0, -fleet.MOOR_LIFT + h * 0.5, 0)))
+func _mesh(parent: Node3D, n: String, m: Mesh) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = n
+	mi.mesh = m
+	parent.add_child(mi)
+	return mi
 
-static func _mat(c: Color, rough: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = rough
-	return m
+func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
+	var root: Node3D = v.root
+	var body: Node3D = v.body
+	var state := String(s.state)
+	var hull := state == "hull"
+	var moored := state == "moored"
+	var p: Vector3 = s.pos
+	var h := float(s.heading)
+	# Rates as the eye sees them (the sim is time-lapse; clamp the extremes).
+	var dt := maxf(delta, 0.001)
+	var turn := 0.0 if float(v.last_h) == INF else wrapf(h - float(v.last_h), -PI, PI) / dt
+	var climb := (p.y - float(v.last_y)) / dt if float(v.last_h) != INF else 0.0
+	v.last_h = h
+	v.last_y = p.y
+	var want_roll := 0.0
+	var want_pitch := 0.0
+	var ph := float(v.phase)
+	if not hull and not moored:
+		# The gondola swings out on a turn: the ship rolls away from it.
+		want_roll = clampf(-turn * 0.12, -ROLL_MOST, ROLL_MOST)
+		want_pitch = clampf(climb * 0.006, -PITCH_MOST, PITCH_MOST)
+	var k := clampf(delta * EASE, 0.0, 1.0)
+	v.roll = lerpf(float(v.roll), want_roll, k)
+	v.pitch = lerpf(float(v.pitch), want_pitch, k)
+	var bob := 0.0
+	var yaw_sway := 0.0
+	var roll_sway := 0.0
+	if moored:
+		# Riding at the mast: a slow weathervane and a little heave.
+		bob = sin(_t * 0.7 + ph) * 0.25
+		yaw_sway = sin(_t * 0.23 + ph) * 0.06
+		roll_sway = sin(_t * 0.9 + ph * 2.0) * 0.012
+	elif not hull:
+		bob = sin(_t * 0.5 + ph) * 0.6 + sin(_t * 1.3 + ph * 3.0) * 0.15
+		roll_sway = sin(_t * 0.8 + ph) * 0.02
+	root.position = p + Vector3.UP * bob
+	root.basis = Basis(Vector3.UP, h + yaw_sway)
+	body.basis = Basis(Vector3.RIGHT, float(v.pitch)) * Basis(Vector3.BACK, float(v.roll) + roll_sway)
+	# On the stocks: the gondola first, then the ribs going up.
+	(v.env as Node3D).visible = not hull
+	for g: Node3D in v.gear: g.visible = not hull
+	for pr: Node3D in v.props: pr.visible = not hull
+	var frame: MeshInstance3D = v.frame
+	frame.visible = hull
+	if hull:
+		var fk := int(clampf(float(s.build), 0.0, 1.0) * 10.0)
+		if fk != int(v.frame_k):
+			v.frame_k = fk
+			frame.mesh = Kit.frame(float(s.build))
+	var spin := PROP_SPIN if not hull and not moored else 0.6
+	for pr: Node3D in v.props: pr.rotate_object_local(Vector3.BACK, spin * delta)
+
+## A timber dock with its mooring tower on every airship dock building.
+func _draw_docks() -> void:
+	var have := {}
+	for d: int in fleet.docks():
+		have[d] = true
+		if _docks.has(d): continue
+		var b: Dictionary = fleet.sim.buildings[d]
+		var rect: Rect2i = b.rect
+		var map: RefCounted = fleet.map
+		var top := -INF
+		var low := INF
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var hh: float = map.height_at(Vector2i(x, y))
+				top = maxf(top, hh)
+				low = minf(low, hh)
+		var deck_y: float = maxf(top, 0.0) + map.sea_y + 0.5
+		var centre: Vector3 = fleet.moor_pos(d)
+		var tower: float = centre.y + Kit.GONDOLA_KEEL - deck_y
+		var size := Vector2(rect.size.x, rect.size.y) * float(map.cell_size)
+		var mi := MeshInstance3D.new()
+		mi.name = "Dock%d" % d
+		mi.mesh = Kit.dock(size, (top - low) + 1.2, maxf(tower, 2.0))
+		mi.position = Vector3(centre.x, deck_y, centre.z)
+		# The steps face the dock's door.
+		mi.rotation.y = {"S": 0.0, "E": PI * 0.5, "N": PI, "W": -PI * 0.5}.get(String(b.edge), 0.0)
+		add_child(mi)
+		_docks[d] = mi
+	for d: int in _docks.keys():
+		if not have.has(d):
+			(_docks[d] as Node3D).queue_free()
+			_docks.erase(d)
