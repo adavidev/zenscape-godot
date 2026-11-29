@@ -749,7 +749,8 @@ func berth_slots(hull: RefCounted) -> Array:
 						found = true
 						break
 			shift += 1.5
-		if found: continue
+		# A ship (over 25 m) lies alongside or not at all.
+		if found or hull.length > 25.0: continue
 		# Else bows-to, Mediterranean fashion: her stem 2.5 m off the
 		# quay (a plank ashore), square to it, the run-in straight out to sea. The stepped
 		# quays of a crowded harbour have faces a cell or two long, too short
@@ -815,7 +816,7 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted, ahead := 4.0) -> bool:
 	# cell. Bows-to, her stem lies `ahead` m off the quay.
 	var half: float = hull.length * 0.5 + 4.0
 	var top: float = hull.length * 0.5 + ahead
-	var w: float = hull.beam * 0.5 + 0.3
+	var w: float = hull.beam * 0.5 + 1.2      # fenders, and a quay wall's coping
 	var f := -half
 	while f <= top:
 		for x: float in [-w, 0.0, w]:
