@@ -33,6 +33,9 @@ var stairs := PackedByteArray()
 ## Street lamps: {id, cell, pos, street, side, lit} (street_net.gd).
 var lamps: Array = []
 var happiness := 0.5
+## The villagers (scripts/city/villagers/villagers.gd), when hooked: they
+## step with the sim and take over people, eating, growth and crews.
+var villagers: RefCounted = null
 var _next_id := 1
 var _growth := 0.0
 ## Order jobs are filled in: food, then raw goods, then the rest.
@@ -195,6 +198,9 @@ func demolish(c: Vector2i) -> bool:
 func step(days: float) -> void:
 	if days <= 0.0: return
 	day += days
+	if villagers != null:
+		_step_villagers(days)
+		return
 	_assign()
 	for kind: String in JOB_ORDER:
 		for b: Dictionary in buildings.values():
@@ -224,6 +230,19 @@ func step(days: float) -> void:
 	_growth = clampf(_growth, -1.0, 1.0)
 	_assign()
 
+## The day with villagers: they move, eat meal by meal and set each
+## building's crew to who is at work there now; a full crew over a shift
+## (villager_defs WORK_START..WORK_END) makes a day's goods.
+func _step_villagers(days: float) -> void:
+	villagers.step(days)
+	var scale: float = villagers.shift_scale()
+	for kind: String in JOB_ORDER:
+		for b: Dictionary in buildings.values():
+			if b.kind == kind: _work(b, days * scale)
+	var fed: float = villagers.fed_share()
+	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)
+	happiness = lerpf(happiness, clampf(target, 0.0, 1.0), clampf(days * 0.5, 0.0, 1.0))
+
 func _work(b: Dictionary, days: float) -> void:
 	var t := Types.kind(b.kind)
 	var jobs_here := int(t.jobs)
@@ -241,6 +260,7 @@ func _work(b: Dictionary, days: float) -> void:
 
 ## Workers to jobs, in JOB_ORDER, one building at a time, oldest first.
 func _assign() -> void:
+	if villagers != null: return
 	var free := people
 	var ids := buildings.keys()
 	ids.sort()

@@ -23,7 +23,9 @@ extends Node3D
 ## test_island, long_island, twin_peaks, caldera, or archipelago as the launcher bakes it with --archipelago[=SEED]; or a path to an island.json), --plain-look (no EndlessLook: a
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --town (a starter town placed on
-## the island's plots, to look at and to measure), --hour=H (EndlessLook's).
+## the island's plots, to look at and to measure), --hour=H (EndlessLook's),
+## --no-villagers (the sim's counted people instead of walking villagers,
+## scripts/city/villagers/).
 
 const IslandMap = preload("res://scripts/city/island_map.gd")
 const CitySim = preload("res://scripts/city/city_sim.gd")
@@ -33,6 +35,8 @@ const RtsCamera = preload("res://scripts/city/rts_camera.gd")
 const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const StreetNet = preload("res://scripts/city/street_net.gd")
+const Villagers = preload("res://scripts/city/villagers/villagers.gd")
+const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
 
@@ -47,6 +51,7 @@ const HOTKEYS := {
 var map: RefCounted
 var sim: RefCounted
 var streets: RefCounted
+var villagers: RefCounted
 var street_view: Node3D
 ## The street being drawn: its clicked points (world).
 var drawing := PackedVector3Array()
@@ -95,10 +100,14 @@ func _ready() -> void:
 	street_view.name = "Streets"
 	add_child(street_view)
 	street_view.setup(streets)
+	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
 	_build_hud()
 	if "--town" in args: starter_town()
-	if days > 0.0: sim.step(days)
+	# Villagers walk step by step, so a long skip goes in small steps.
+	while days > 0.0:
+		sim.step(minf(days, 0.01))
+		days -= 0.01
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
 
 func _build_world(plain: bool) -> void:
@@ -144,6 +153,17 @@ func _build_world(plain: bool) -> void:
 		var ground := IslandMesh.new()
 		add_child(ground)
 		ground.build(map)
+
+## Walking villagers (scripts/city/villagers/): they take over the sim's
+## people, eating and crews, and light the street lamps at dusk.
+func _hook_villagers() -> void:
+	villagers = Villagers.new(sim, map.seed)
+	sim.villagers = villagers
+	villagers.populate(sim.people)
+	var vv := VillagerView.new()
+	vv.name = "Villagers"
+	add_child(vv)
+	vv.setup(villagers)
 
 ## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.
@@ -337,6 +357,9 @@ func _update_hud() -> void:
 		int(sim.day) + 1, "paused" if speed_i == 0 else "x%d" % int(SPEEDS[speed_i]),
 		sim.people, sim.housing(), sim.jobs(), roundi(sim.happiness * 100.0),
 		int(g.food), int(g.wood), int(g.stone), int(g.olives), int(g.oil), int(g.coin)]
+	if villagers != null:
+		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
+			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
 	if _numbers.visible:
 		_numbers.text = "%d fps  %.1f ms\n%d buildings\ndraw calls %d\nprims %d" % [
 			Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), sim.buildings.size(),
