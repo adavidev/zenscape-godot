@@ -62,7 +62,11 @@ func _want_eye() -> Vector3:
 	var back := Vector3(sin(h), 0.0, cos(h))
 	var p: Vector3 = (ship.model as Node3D).global_position
 	var eye := p + back * cos(_orbit.y) * _dist + Vector3.UP * (sin(_orbit.y) * _dist + 10.0)
-	eye.y = maxf(eye.y, float(navy.water.call(eye.x, eye.z)) + 4.0)
+	# Over the sea's rest and the land (the patrol runs along cliffs): the eye
+	# rises over any ground at it or halfway back to her.
+	var mid := (eye + p) * 0.5
+	var floor_y := maxf(navy.sea_y + 4.0, maxf(float(navy.ground.call(eye.x, eye.z)), float(navy.ground.call(mid.x, mid.z))) + 6.0)
+	eye.y = maxf(eye.y, floor_y)
 	return eye
 
 func _frame(delta: float) -> void:

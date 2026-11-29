@@ -65,6 +65,9 @@ func order_name() -> String:
 func knots() -> float:
 	return speed_ahead() / KNOT
 
+var _screw_sea := NAN
+var _screw_n := 0
+
 func steer(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var want: float = THROTTLE[telegraph + 2]
 	throttle = move_toward(throttle, want, ENGINE_RATE * dt)
@@ -73,7 +76,10 @@ func steer(dt: float, water: Callable, ground: Callable = Callable()) -> void:
 	var fwd := -b.z
 	# Screws: thrust scaled by how deep they sit (racing in a heavy sea).
 	var sp := to_world(screw_at)
-	var depth := float(water.call(sp.x, sp.z)) - sp.y
+	# The sea at the screws is read every fourth step (its height_at is costly).
+	if _screw_n % 4 == 0 or is_nan(_screw_sea): _screw_sea = float(water.call(sp.x, sp.z))
+	_screw_n += 1
+	var depth := _screw_sea - sp.y
 	screw_wet = clampf(depth / 3.0, 0.0, 1.0)
 	thrust = _thrust_max * throttle * (0.7 if throttle < 0.0 else 1.0) * screw_wet
 	add_force_at(fwd * thrust, sp)
