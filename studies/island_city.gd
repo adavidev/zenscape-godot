@@ -98,6 +98,11 @@ var fleet: RefCounted
 var helm: Node3D
 ## The battleship squadron in the harbour (scripts/ships/) and its helm (N).
 var navy: Node3D
+## Frame pacing for the HUD and log: frames over HITCH_MS in the last minute.
+const HITCH_MS := 50.0
+var _frame_worst := 0.0
+var _hitches: Array[float] = []
+var _pace_log_t := 0.0
 var ship_helm: Node3D
 var _flash := ""
 var _flash_t := 0.0
@@ -609,6 +614,7 @@ func _process(delta: float) -> void:
 	if land != null: land.step(eye.global_position)
 	if cover != null: cover.step(eye)
 	_update_ghost()
+	_pace(delta)
 	_update_hud()
 
 ## --tour: close-ups of what the town has, in turn (see the flags above).
@@ -814,6 +820,21 @@ func _update_ghost() -> void:
 	if n >= 0: near = "  ·  %d %s in reach" % [n, {"woodcutter": "trees", "olive_grove": "olive trees", "farm": "wheat fields"}[tool]]
 	_tip.text = "%s (%s)%s%s  ·  R turn, right click to stop" % [tool.capitalize(), ", ".join(parts), near, "" if String(f.why) == "" else "  ·  " + String(f.why)]
 
+## Keeps the last minute's hitches (frames over HITCH_MS) and the worst frame,
+## and logs them every 30 s so a run can be checked for stutter from its log.
+func _pace(delta: float) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var ms := delta * 1000.0
+	if now > 8.0:  # past the first loads
+		_frame_worst = maxf(_frame_worst, ms)
+		if ms > HITCH_MS: _hitches.append(now)
+	while not _hitches.is_empty() and now - _hitches[0] > 60.0: _hitches.pop_front()
+	_pace_log_t += delta
+	if _pace_log_t >= 30.0:
+		_pace_log_t = 0.0
+		print("island city: frames %d fps, worst %.0f ms, %d hitches over %d ms in the last minute" % [Engine.get_frames_per_second(), _frame_worst, _hitches.size(), int(HITCH_MS)])
+		_frame_worst = 0.0
+
 func _update_hud() -> void:
 	var g: Dictionary = sim.goods
 	_hud.text = "Day %d   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\nFood %d   Wood %d   Stone %d   Olives %d   Oil %d   Coin %d" % [
@@ -837,6 +858,9 @@ func _update_hud() -> void:
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
 			fleet.docks().size(), fleet.waiting.size(), fleet.riders_flown, fleet.trade_runs, int(fleet.coin_earned)]
+	if navy != null and not navy.ships.is_empty():
+		_hud.text += "\nBattleships %d on patrol   N takes command" % navy.ships.size()
+	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if _numbers.visible:
 		_numbers.text = "%d fps  %.1f ms\n%d buildings\ndraw calls %d\nprims %d" % [
 			Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), sim.buildings.size(),
