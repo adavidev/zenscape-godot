@@ -5,9 +5,11 @@ import { deflateSync } from 'node:zlib';
 
 const seed = +(process.argv[2] ?? 1337);
 const out = process.argv[3] ?? '.';
-const shape = process.argv[4]; // round | long | twin | caldera (default: from the seed)
+// round | long | twin | caldera (default: from the seed) | archipelago[:LAYOUT]
+// (satellites, chain, arc, ring, scatter, twins; default: from the seed)
+const [shape, layout] = (process.argv[4] ?? '').split(':').map((s) => s || undefined);
 mkdirSync(out, { recursive: true });
-const world = generateIsland({ seed, shape });
+const world = generateIsland({ seed, shape, layout });
 writeFileSync(`${out}/island.json`, JSON.stringify(toContractJSON(world)));
 console.log(JSON.stringify(world.stats, null, 1));
 
