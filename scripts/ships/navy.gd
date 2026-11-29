@@ -271,9 +271,10 @@ func release(s: Dictionary) -> void:
 
 # --- the step -------------------------------------------------------------------
 
-func _physics_process(dt: float) -> void:
+func _physics_process(step_dt: float) -> void:
 	if not water.is_valid(): return
 	_tick += 1
+	var dt := _paced(step_dt)
 	clock += dt
 	_wind()
 	_berth_tick(dt)
@@ -293,6 +294,24 @@ func _physics_process(dt: float) -> void:
 		b.steer(sdt, water, ground)
 		s.cur = b.transform()
 		s.stepped = _tick
+
+## The step's length, kept up with the sea's own clock: the swell runs on
+## the look's time (frame time), and when a slow frame runs fewer physics
+## steps than it is owed (max_physics_steps_per_frame) the fleet would fall
+## behind a sea that has moved on, so its hulls meet a sea running fast, and
+## their samples' rates (read against the fleet's clock) come out too steep.
+## The time owed is made up a little each step (at most one step's worth).
+var _look_t := -1.0
+var _owed := 0.0
+func _paced(dt: float) -> float:
+	if look == null: return dt
+	var lt = look.get("_time")
+	if not (lt is float): return dt
+	if _look_t >= 0.0: _owed = clampf(_owed + (float(lt) - _look_t) - dt, -0.5, 2.0)
+	_look_t = float(lt)
+	var extra := clampf(_owed, 0.0, dt)
+	_owed -= extra
+	return dt + extra
 
 ## The sea's reads for this step: one for each hull stepped every step (the
 ## near ones), the rest of the budget round the whole fleet.
