@@ -338,6 +338,8 @@ static func _massing(b: _Site) -> void:
 	# Liguria's tall narrow houses; Hydra's two-storey mansions.
 	if b.type == "house" and b.style == "italian_ligurian": storeys = 3 if r.randf() < 0.75 else 4
 	if b.type == "house" and b.style == "hydra_stone": storeys = 2
+	# Storeys the villagers have raised since (city_sim.gd raise_storey).
+	if b.type == "house": storeys = mini(storeys+int(b.plot.get("extraStoreys",0)),MAX_LEVEL-1)
 	for y in range(lo.y,hi.y):
 		for x in range(lo.x,hi.x):
 			var i := b.at(x,y)

@@ -17,12 +17,17 @@ signal placed(building: Dictionary)
 signal removed(building: Dictionary)
 ## Lamps added, removed, lit or put out (street_net.gd; the villagers light them).
 signal lamps_changed
+## A building site went up a stage, or a house took on a storey (Types.WALLS ...).
+signal staged(building: Dictionary)
 
 var map: RefCounted
 var goods: Dictionary = {}
 var people := 0
 var day := 0.0
-## Building id -> {id, kind, rect: Rect2i, rotation, door: Vector2i, edge, crew}
+## Building id -> {id, kind, rect: Rect2i, rotation, door: Vector2i, edge, crew,
+## stage (Types.FOUNDATION .. FINISHED), progress (builder-days into the
+## stage), done (finished once), extra (storeys raised or being raised),
+## extra_built}
 var buildings: Dictionary = {}
 ## Per cell: building id + 1 standing there, 0 empty.
 var occupied := PackedInt32Array()
@@ -44,7 +49,8 @@ const NATURE_RADIUS := {"woodcutter": 12, "olive_grove": 8, "farm": 8}
 ## Wood a felled tree is worth to a woodcutter's count.
 const FELL_WOOD := 3.5
 ## Docks first: two hands each, and a dock is a deliberate build.
-const JOB_ORDER := ["airship_dock", "farm", "fishery", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
+## "site" is every building still going up (Types.BUILD_CREW builders each).
+const JOB_ORDER := ["airship_dock", "farm", "fishery", "site", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
 	map = island
@@ -79,13 +85,56 @@ func building_at(c: Vector2i) -> Dictionary:
 
 func housing() -> int:
 	var n := 0
-	for b: Dictionary in buildings.values(): n += int(Types.kind(b.kind).residents)
+	for b: Dictionary in buildings.values(): n += residents_of(b)
 	return n
 
 func jobs() -> int:
 	var n := 0
-	for b: Dictionary in buildings.values(): n += int(Types.kind(b.kind).jobs)
+	for b: Dictionary in buildings.values(): n += jobs_of(b)
 	return n
+
+## --- Stages ---------------------------------------------------------------
+
+## Whether `b` is still going up (or taking on a storey).
+func is_site(b: Dictionary) -> bool:
+	return int(b.get("stage", Types.FINISHED)) < Types.FINISHED
+
+## People `b` houses: none till it is first finished, then its kind's and
+## STOREY_RESIDENTS for each storey raised.
+func residents_of(b: Dictionary) -> int:
+	if not bool(b.get("done", true)): return 0
+	var n := int(Types.kind(b.kind).residents)
+	if n > 0: n += Types.STOREY_RESIDENTS * int(b.get("extra_built", 0))
+	return n
+
+## Jobs at `b`: builders while it is a site, else its kind's (none at a
+## building still to be finished for the first time).
+func jobs_of(b: Dictionary) -> int:
+	if is_site(b): return Types.BUILD_CREW
+	return int(Types.kind(b.kind).jobs)
+
+## The JOB_ORDER entry `b` is staffed under.
+func job_kind(b: Dictionary) -> String:
+	return "site" if is_site(b) else String(b.kind)
+
+## Builder-days one stage of `b` takes.
+func stage_work(b: Dictionary) -> float:
+	var r: Rect2i = b.rect
+	return maxf(Types.STAGE_WORK * r.get_area(), Types.STAGE_WORK_MIN)
+
+## Raises a storey on finished house `b` (paid now, built from the walls up),
+## or returns false.
+func raise_storey(b: Dictionary) -> bool:
+	if b.kind != "house" or is_site(b) or int(b.get("extra", 0)) >= Types.MAX_EXTRA_STOREYS: return false
+	for g: String in Types.STOREY_COST:
+		if float(goods.get(g, 0.0)) < float(Types.STOREY_COST[g]): return false
+	for g: String in Types.STOREY_COST: goods[g] = float(goods[g]) - float(Types.STOREY_COST[g])
+	b["extra"] = int(b.get("extra", 0)) + 1
+	b["stage"] = Types.WALLS
+	b["progress"] = 0.0
+	_assign()
+	staged.emit(b)
+	return true
 
 func count(kind: String) -> int:
 	var n := 0
@@ -155,7 +204,8 @@ func fit(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
 ## --- Orders --------------------------------------------------------------
 
 ## Builds `kind` at `at` if it fits and is paid for; returns the building or {}.
-func place(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
+## Places `kind` at `at`; `site` leaves it as footings for the builders.
+func place(kind: String, at: Vector2i, rotation := 0, site := false) -> Dictionary:
 	var f := fit(kind, at, rotation)
 	if f.why != "": return {}
 	var cost: Dictionary = Types.kind(kind).get("cost", {})
@@ -168,7 +218,8 @@ func place(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
 		return r
 	var id := _next_id
 	_next_id += 1
-	var b := {"id": id, "kind": kind, "rect": rect, "rotation": rotation, "door": f.door, "edge": f.edge, "crew": 0}
+	var b := {"id": id, "kind": kind, "rect": rect, "rotation": rotation, "door": f.door, "edge": f.edge, "crew": 0,
+		"stage": Types.FOUNDATION if site else Types.FINISHED, "progress": 0.0, "done": not site, "extra": 0, "extra_built": 0}
 	buildings[id] = b
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
@@ -207,9 +258,7 @@ func step(days: float) -> void:
 		_step_villagers(days)
 		return
 	_assign()
-	for kind: String in JOB_ORDER:
-		for b: Dictionary in buildings.values():
-			if b.kind == kind: _work(b, days)
+	_work_all(days)
 	# People eat.
 	var want := people * Types.FOOD_PER_RESIDENT * days
 	var food := float(goods.get("food", 0.0))
@@ -242,15 +291,31 @@ func step(days: float) -> void:
 func _step_villagers(days: float) -> void:
 	villagers.step(days)
 	var scale: float = villagers.shift_scale()
-	for kind: String in JOB_ORDER:
-		for b: Dictionary in buildings.values():
-			if b.kind == kind: _work(b, days * scale)
+	_work_all(days * scale)
 	if has_meta("airships"): get_meta("airships").step(days, scale)
 	var fed: float = villagers.fed_share()
 	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)
 	happiness = lerpf(happiness, clampf(target, 0.0, 1.0), clampf(days * 0.5, 0.0, 1.0))
 
+## Every workplace and site works its share, in JOB_ORDER (inputs go to
+## the first). One pass to sort them; finished houses have nothing to do.
+func _work_all(days: float) -> void:
+	var by: Dictionary = {}
+	for b: Dictionary in buildings.values():
+		var k: String = b.kind
+		if int(b.get("stage", Types.FINISHED)) < Types.FINISHED: k = "site"
+		elif k == "house": continue
+		if by.has(k): (by[k] as Array).append(b)
+		else: by[k] = [b]
+	for kind: String in JOB_ORDER:
+		var list: Variant = by.get(kind)
+		if list == null: continue
+		for b: Dictionary in list: _work(b, days)
+
 func _work(b: Dictionary, days: float) -> void:
+	if is_site(b):
+		_build(b, days)
+		return
 	var t := Types.kind(b.kind)
 	var jobs_here := int(t.jobs)
 	if jobs_here <= 0 or int(b.crew) <= 0: return
@@ -275,6 +340,21 @@ func _work(b: Dictionary, days: float) -> void:
 			if tree.x < 0: break
 			flora.fell(tree)
 			b["nature_day"] = -INF
+
+## Builders on site `b` put in their share of a crew's day; a stage done,
+## the next begins, and the last finishes it.
+func _build(b: Dictionary, days: float) -> void:
+	if int(b.crew) <= 0: return
+	b.progress = float(b.get("progress", 0.0)) + float(b.crew) / Types.BUILD_CREW * days
+	if float(b.progress) < stage_work(b): return
+	b.progress = 0.0
+	b.stage = int(b.stage) + 1
+	if int(b.stage) >= Types.FINISHED:
+		b.stage = Types.FINISHED
+		b.done = true
+		b.extra_built = int(b.get("extra", 0))
+	_assign()
+	staged.emit(b)
 
 ## How the land round a building helps it (1 is the table's own rate), from the
 ## island's plants (sim meta "flora", scripts/city/island_flora.gd): a
@@ -311,8 +391,8 @@ func _assign() -> void:
 	for kind: String in JOB_ORDER:
 		for id: int in ids:
 			var b: Dictionary = buildings[id]
-			if b.kind != kind: continue
-			var take := mini(int(Types.kind(kind).jobs), free)
+			if job_kind(b) != kind: continue
+			var take := mini(jobs_of(b), free)
 			b.crew = take
 			free -= take
 
@@ -349,6 +429,8 @@ func plot_for(b: Dictionary) -> Dictionary:
 		"edgeHints": hints,
 		"heights": Array(cells),
 		"buildingType": String(Types.kind(b.kind).get("wfc", "")),
+		# Storeys raised on a house (Types.MAX_EXTRA_STOREYS), for the WFC pass.
+		"extraStoreys": int(b.get("extra", 0)),
 	}
 
 func _edge_hint(rect: Rect2i, edge: String) -> String:

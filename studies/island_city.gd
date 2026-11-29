@@ -44,6 +44,7 @@ const IslandMesh = preload("res://scripts/city/island_mesh.gd")
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const StreetNet = preload("res://scripts/city/street_net.gd")
 const Villagers = preload("res://scripts/city/villagers/villagers.gd")
+const TownPlanner = preload("res://scripts/city/villagers/town_planner.gd")
 const FieldView = preload("res://scripts/city/villagers/field_view.gd")
 const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
@@ -209,6 +210,8 @@ func _hook_villagers() -> void:
 	fv.name = "Fields"
 	add_child(fv)
 	fv.setup(villagers.fields)
+	# The villagers plan and build their own town (--no-council: only the player builds).
+	if not "--no-council" in LaunchArgs.user_args(): villagers.council = TownPlanner.new(sim, villagers)
 
 ## The WFC lane's dresser (scripts/island_town/med_dresser.gd), when it is in:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.
@@ -697,6 +700,16 @@ func _update_hud() -> void:
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]
+	if villagers != null and villagers.council != null:
+		var c: RefCounted = villagers.council
+		var going: Array = []
+		for b: Dictionary in c.sites():
+			going.append("%s %s" % [String(b.kind).replace("_", " "), Types.STAGE_NAMES[int(b.stage)] if bool(b.get("done", true)) == false else "storey"])
+		var tilled := ""
+		if villagers.fields != null and not villagers.fields.fields.is_empty():
+			tilled = "   Fields %d (%d cells tilled)" % [villagers.fields.fields.size(), villagers.fields.tilled_count()]
+		_hud.text += "\nBuilding: %s   Council: %s   Built %d, streets %d%s" % [
+			", ".join(going) if not going.is_empty() else "nothing", c.last if c.last != "" else "-", c.built, c.streets, tilled]
 	if fleet != null and not fleet.docks().is_empty():
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
