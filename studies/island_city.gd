@@ -43,6 +43,7 @@ const VillagerView = preload("res://scripts/city/villagers/villager_view.gd")
 const StreetView = preload("res://scripts/city/street_view.gd")
 const WorldProfile = preload("res://scripts/endless/world/world_profile.gd")
 const FlyMode = preload("res://scripts/city/fly_mode.gd")
+const IslandCover = preload("res://scripts/city/island_cover.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -63,6 +64,8 @@ var view: Node3D
 var cam: Camera3D
 var look: Node3D
 var land: Node3D
+## The trees, scrub, crops and grass (scripts/city/island_cover.gd).
+var cover: Node3D
 var tool := ""
 var rotation_q := 0
 var demolishing := false
@@ -106,6 +109,9 @@ func _ready() -> void:
 	street_view.name = "Streets"
 	add_child(street_view)
 	street_view.setup(streets)
+	cover = IslandCover.new()
+	add_child(cover)
+	cover.setup(map, sim, streets, look, land != null)
 	if not "--empty" in args: starter_town()
 	if not "--no-villagers" in args: _hook_villagers()
 	_build_camera()
@@ -336,6 +342,7 @@ func _process(delta: float) -> void:
 	var eye: Camera3D = fly.camera if _flying() else cam
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
 	if land != null: land.step(eye.global_position)
+	if cover != null: cover.step(eye)
 	_update_ghost()
 	_update_hud()
 

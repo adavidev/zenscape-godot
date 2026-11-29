@@ -28,14 +28,34 @@ func _init() -> void:
 		"coast_half":0.0},true)
 	flora["forest"] = 0.0
 	flora["forest_meadows"] = 0.0
-	flora["grass"] = 0.6
+	# Tall grass gone gold in the summer (the Amberlands' straw carpet,
+	# scripts/endless/world/amberlands/look.gd), flowing in the wind, over the
+	# open ground between the olives, pines and fields (scripts/city/
+	# island_flora.gd draws those; med_island.gd keeps the grass off the
+	# paths, quays, sand, cliffs and whatever the city builds).
+	flora["grass"] = 1.0
+	flora["grass_tall"] = 1.6
 	flora["flowers"] = true
 	# A bright Aegean afternoon.
 	paint["mood"] = "ocean_light"
 	paint["hour"] = 15.5
 	(paint.sea as Dictionary).merge({"tint_shallow":Color(0.30,0.78,0.78)},true)
-	# Warm limestone on the bare faces in place of the alpine grey.
-	(paint.ground as Dictionary).merge({"rock_tint":Vector3(1.18,1.06,0.88)},true)
+	# Warm limestone on the bare faces in place of the alpine grey, and the
+	# carpet gone to straw: gold on top, an olive undertone at the root.
+	(paint.ground as Dictionary).merge({"rock_tint":Vector3(1.18,1.06,0.88),
+		"carpet_tone_top":Vector3(1.04,0.89,0.86),"carpet_tone_low":Vector3(1.02,0.87,0.86),
+		"carpet_under_tone":Vector3(1.0,0.88,0.84),"carpet_hue":Vector3(0.74,0.63,0.32),
+		"grass_swell":GrassSheen.swell()},true)
+	var far: Dictionary = paint.get("far",{})
+	far.merge({"root_colour":Vector3(0.15,0.16,0.11),"tip_colour":Vector3(0.42,0.44,0.28),"grass_swell":GrassSheen.swell()},true)
+	paint["far"] = far
+	# The wind's pale straw undersides, and the long slow swells across it.
+	paint["silver_colour"] = Vector3(0.70,0.64,0.48)
+	paint["sheen_pace"] = GrassSheen.pace()
+	var globals: Dictionary = paint.get("globals",{})
+	globals.merge({"zs_grass_lean":GrassSheen.swell().x*GrassSheen.swell().y,"zs_autumn":0.0,
+		"zs_season":Vector4(0.0,0.0,0.7,0.5),"zs_palette_grass":Vector3(0.97,1.0,0.86)},true)
+	paint["globals"] = globals
 	layers = {"trees":false,"grass":true,"birds":true,"fish":true,"tunnels":0.0,"arches":0.0,"splits":0.0,"stacks":0.0,
 		"halls":0.0,"balloons":false,"whale":false,"peak":false,"traffic":0}
 	# The start: off the harbour side, 70 m up, looking at the island.

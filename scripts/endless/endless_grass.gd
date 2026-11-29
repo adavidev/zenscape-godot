@@ -1140,6 +1140,18 @@ func set_enabled(on: bool) -> void:
 		_forget_done()
 	_planned_at = Vector3.INF
 
+## Grows again every cell over the world rect (x, z, w, d), as the land under
+## it changed (a city building put down or taken up): its cells are freed and
+## asked for again at the next plan.
+func regrow(area: Rect2) -> void:
+	for layer: Layer in layers:
+		for key: Vector2i in layer.cells.keys():
+			var r := Rect2(key.x*CELL,key.y*CELL,CELL,CELL)
+			if r.intersects(area,true): _free(layer,key)
+	_drop_standing()
+	_forget_done()
+	_planned_at = Vector3.INF
+
 ## The prefetch from the flight's velocity (m/s): PREFETCH s of its level
 ## part, at most PREFETCH_MOST m. Before `step`.
 func lead_with(velocity: Vector3) -> void:

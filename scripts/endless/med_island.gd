@@ -200,6 +200,24 @@ func open_at(x: float, z: float) -> bool:
 	var t := terrain[k]
 	return t == T.HARBOR or t == T.BEACH or _on_plot(x,z)
 
+## Cells the city has built on or paved (island cells, row-major; 1 bare): set
+## whole by the city (`set_bare`), read by the grass's workers.
+static var bare := PackedByteArray()
+
+static func set_bare(cells: PackedByteArray) -> void:
+	bare = cells
+
+## Whether (x, z) grows no grass: the paths, the quay, the sand, the cliffs and
+## what the city has built.
+func bare_at(x: float, z: float) -> bool:
+	var k := cell_at(x,z)
+	if k < 0: return false
+	if road[k] != 0: return true
+	var t := terrain[k]
+	if t == T.HARBOR or t == T.BEACH or t == T.CLIFF or t == T.SEA: return true
+	var b := bare
+	return k < b.size() and b[k] != 0
+
 func _on_plot(x: float, z: float) -> bool:
 	for p: Dictionary in plots:
 		var r: Dictionary = p.world
@@ -342,7 +360,7 @@ func apply_grid(got: Dictionary, x0: float, z0: float, step: float, nx: int, nz:
 			if last_lift <= 0.0: continue
 			hs[k] = y.x
 			if not ms.is_empty(): ms[k] = y.y
-			if not rs.is_empty(): rs[k] = 1000.0
+			if not rs.is_empty(): rs[k] = -1.0 if bare_at(x,z) else 1000.0
 	got.heights = hs
 	if not ms.is_empty(): got.meadows = ms
 	if not rs.is_empty(): got.river = rs

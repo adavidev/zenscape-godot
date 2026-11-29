@@ -7,7 +7,7 @@
 //   const world = generateIsland({ seed: 1337 })
 
 export const TERRAIN = ['sea', 'beach', 'cliff', 'terrace', 'buildable', 'rock', 'harbor'];
-export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear'];
+export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear', 'wheat'];
 export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
 // Shapes only asked for by name (never picked from the seed, so old bakes keep theirs).
@@ -394,24 +394,48 @@ export function generateIsland(opts = {}) {
   // Plots along roads.
   const plots = placePlots({ W, H, terrain, slope, height, road, style, rand, seed });
 
-  // Vegetation.
+  // Vegetation, from its own random stream (the plots and villages keep theirs).
+  // Patches, not salt and pepper: olive groves on the flats and terraces, stone
+  // pine woods on the ridges and headlands, maquis over the rough ground, wheat
+  // fields on the open flats between the villages, vineyards on the warm
+  // terraces, cypress along the lanes and by the houses. 'none' is open grass.
+  const vrand = mulberry32(seed ^ 0x6a09e667);
   const vegetation = new Uint8Array(n);
   const plotMask = new Uint8Array(n);
   for (const p of plots) for (let y = p.rect.y; y < p.rect.y + p.rect.h; y++) for (let x = p.rect.x; x < p.rect.x + p.rect.w; x++) plotMask[y * W + x] = 1;
+  const seedSet = new Set(seeds), villageDist = bfsFrom((i) => seedSet.has(i));
+  const vs = 256 / W; // noise scales in island fractions, whatever the grid
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
     if (road[i] || plotMask[i]) continue;
-    const t = terrain[i], r = rand(), dens = 0.5 + 0.5 * N.fbm(x * 0.05 + 3, y * 0.05 + 9, 3);
+    const t = terrain[i], r = vrand();
+    if (t === T.sea || t === T.harbor || t === T.cliff && slope[i] > 50) continue;
+    const grove = N.fbm(x * 0.045 * vs + 3, y * 0.045 * vs + 9, 4);    // olive groves
+    const wood = N.fbm(x * 0.035 * vs + 41, y * 0.035 * vs - 7, 4);    // pine woods
+    const scrub = N.fbm(x * 0.08 * vs - 13, y * 0.08 * vs + 2, 3);     // maquis
+    const field = N.fbm(x * 0.03 * vs + 77, y * 0.03 * vs + 31, 3);    // wheat
+    const hNorm = height[i] / Math.max(1, maxH);
     let v = V.none;
-    if (t === T.terrace) v = (style[i] === S.italian_ligurian ? (terraceLevel[i] % 3 ? V.vineyard : V.olive) : V.olive);
-    else if (t === T.buildable) v = r < 0.05 * dens ? V.olive : r < 0.07 ? V.cypress : r < 0.35 * dens ? V.maquis : V.none;
-    else if (t === T.rock) v = r < 0.15 * dens ? V.maquis : r < 0.18 && seaDist[i] < 12 ? V.prickly_pear : V.none;
-    else if (t === T.beach) v = r < 0.02 ? V.prickly_pear : V.none;
-    // Stone pines on ridges/headlands.
-    if ((t === T.buildable || t === T.rock) && slope[i] < 25 && seaDist[i] < 25 && r > 0.985) v = V.stone_pine;
-    // Cypress lines along roads.
+    if (t === T.terrace) {
+      if (style[i] === S.italian_ligurian || style[i] === S.italian_amalfi) v = terraceLevel[i] % 3 === 0 ? V.olive : (field > 0.05 ? V.vineyard : V.olive);
+      else v = field > 0.12 ? V.wheat : grove > -0.1 ? V.olive : V.vineyard;
+      if (v === V.olive && r > 0.75) v = V.none; // gaps in the rows
+    } else if (t === T.buildable) {
+      const far = villageDist[i] > 10 * W / 256;
+      if (far && field > 0.02 && slope[i] < 14) v = V.wheat;
+      else if (grove > 0.08) v = r < 0.55 ? V.olive : r < 0.6 ? V.cypress : V.none;
+      else if (wood > 0.22 && hNorm > 0.25) v = r < 0.45 ? V.stone_pine : r < 0.6 ? V.maquis : V.none;
+      else if (scrub > 0.1) v = r < 0.45 ? V.maquis : r < 0.5 ? V.olive : V.none;
+      else v = r < 0.04 ? V.olive : r < 0.055 ? V.cypress : r < 0.12 ? V.maquis : V.none;
+    } else if (t === T.rock) {
+      if (wood > 0.12 && slope[i] < 38) v = r < 0.4 ? V.stone_pine : r < 0.75 ? V.maquis : V.none;
+      else v = r < 0.3 + 0.3 * Math.max(0, scrub) ? V.maquis : r < 0.36 && seaDist[i] < 14 ? V.prickly_pear : V.none;
+    } else if (t === T.cliff) v = r < 0.06 ? V.maquis : r < 0.08 ? V.prickly_pear : V.none;
+    else if (t === T.beach) v = r < 0.03 ? V.prickly_pear : r < 0.05 && seaDist[i] > 2 ? V.stone_pine : V.none;
+    // Cypress lines along the lanes, and by the houses.
     const nearRoad = (x > 0 && road[i - 1]) || (x < W - 1 && road[i + 1]) || (y > 0 && road[i - W]) || (y < H - 1 && road[i + W]);
-    if (nearRoad && (t === T.buildable || t === T.terrace) && r < 0.08) v = V.cypress;
+    if (nearRoad && (t === T.buildable || t === T.terrace) && r < 0.1) v = V.cypress;
+    else if (nearRoad && v === V.wheat) v = V.none; // a verge between the lane and the field
     vegetation[i] = v;
   }
 
