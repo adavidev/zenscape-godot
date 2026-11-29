@@ -220,6 +220,9 @@ const RIDE_WAIT := 0.35
 ## How much further (squared-distance factor) a home or job on another
 ## island looks, so villagers settle and work on their own island first.
 const AWAY_PENALTY := 100.0
+## Below this energy a villager whose home is on another island may sleep
+## rough where they are rather than keep waiting for a ship.
+const STRANDED_TIRED := 0.15
 ## Riders eat from the dock's (or ship's) stores when this hungry.
 const RIDE_EAT_AT := 0.6
 
