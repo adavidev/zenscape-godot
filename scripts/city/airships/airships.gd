@@ -66,6 +66,13 @@ const MOOR_REACH := 70.0
 
 var sim: RefCounted
 var map: RefCounted
+## The building kind, cost, build time and riders of this fleet's craft (the
+## seaplanes, scripts/city/seaplanes/seaplanes.gd, are a fleet like this one
+## with their own).
+var dock_kind := DOCK
+var ship_cost: Dictionary = SHIP_COST
+var build_days := BUILD_DAYS
+var capacity := CAPACITY
 var ships: Array = []
 ## Villager slot -> {from, to, since}: waiting at dock `from` for dock `to`.
 var waiting: Dictionary = {}
@@ -108,7 +115,7 @@ func docks() -> Array[int]:
 		var ids: Array = sim.buildings.keys()
 		ids.sort()
 		for id: int in ids:
-			if sim.buildings[id].kind == DOCK: _docks.append(id)
+			if sim.buildings[id].kind == dock_kind: _docks.append(id)
 	return _docks
 
 func ship(id: int) -> Dictionary:
@@ -238,7 +245,7 @@ func forget(i: int) -> void:
 
 ## Asks dock `dock` for one more ship.
 func order(dock: int) -> bool:
-	if not sim.buildings.has(dock) or sim.buildings[dock].kind != DOCK: return false
+	if not sim.buildings.has(dock) or sim.buildings[dock].kind != dock_kind: return false
 	if int(orders.get(dock, 0)) >= MAX_ORDERS: return false
 	orders[dock] = int(orders.get(dock, 0)) + 1
 	return true
@@ -294,22 +301,22 @@ func _build(days: float, scale: float) -> void:
 			if int(s.dock) == d: own += 1
 			if int(s.dock) == d and s.state == "hull": hull = s
 		if hull.is_empty() and own < SHIPS_PER_DOCK + int(orders.get(d, 0)) and _afford():
-			for g: String in SHIP_COST: sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(SHIP_COST[g])
+			for g: String in ship_cost: sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(ship_cost[g])
 			if own >= SHIPS_PER_DOCK: orders[d] = maxi(int(orders.get(d, 0)) - 1, 0)
 			hull = _new_ship(d)
 		if hull.is_empty(): continue
-		var jobs := maxf(float(Types.kind(DOCK).jobs), 1.0)
+		var jobs := maxf(float(Types.kind(dock_kind).jobs), 1.0)
 		# The crew build it; with none at work, the islanders get it done slower.
 		var rate := float(b.crew) / jobs * scale + IDLE_BUILD
-		hull.build = minf(float(hull.build) + rate * days / BUILD_DAYS, 1.0)
+		hull.build = minf(float(hull.build) + rate * days / build_days, 1.0)
 		if float(hull.build) >= 1.0:
 			# Done: she lifts off the cradle and goes up to the mast.
 			built += 1
 			_route(hull, d, "home")
 
 func _afford() -> bool:
-	for g: String in SHIP_COST:
-		if float(sim.goods.get(g, 0.0)) < float(SHIP_COST[g]): return false
+	for g: String in ship_cost:
+		if float(sim.goods.get(g, 0.0)) < float(ship_cost[g]): return false
 	return true
 
 func _new_ship(d: int) -> Dictionary:
@@ -434,7 +441,7 @@ func _board_crew(s: Dictionary, i: int) -> void:
 ## Riders at this dock bound for `to` go aboard, up to CAPACITY.
 func _load(s: Dictionary, list: Array, to: int, v: RefCounted) -> void:
 	for i: int in list:
-		if (s.riders as Array).size() >= CAPACITY: break
+		if (s.riders as Array).size() >= capacity: break
 		if not waiting.has(i) or int(waiting[i].to) != to: continue
 		waiting.erase(i)
 		(s.riders as Array).append(i)
@@ -602,7 +609,7 @@ func _trade_load(v: RefCounted) -> Dictionary:
 ## A dock came down: its hull goes, its ships fly to another dock.
 func _on_removed(b: Dictionary) -> void:
 	_on_built()
-	if b.is_empty() or String(b.get("kind", "")) != DOCK: return
+	if b.is_empty() or String(b.get("kind", "")) != dock_kind: return
 	var d := int(b.id)
 	orders.erase(d)
 	for i: int in waiting.keys():
