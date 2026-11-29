@@ -222,8 +222,10 @@ func _build_world(plain: bool) -> void:
 		# The 3D drawn at a share of the window's pixels and scaled up with FSR
 		# (--scale3d=X, 0.25 to 1; 1 is full size): the engine's sea and sky shade
 		# every pixel, and the Air's window is 3420x2146 at Retina.
+		_dyn = not "--dyn-scale=0" in LaunchArgs.user_args()
 		for a: String in LaunchArgs.user_args():
 			if a.begins_with("--scale3d="):
+				_dyn = false
 				var vp := get_viewport()
 				vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
 				vp.scaling_3d_scale = clampf(a.get_slice("=", 1).to_float(), 0.25, 1.0)
@@ -1081,7 +1083,53 @@ func _fit_shadows(eye: Camera3D) -> void:
 
 ## Keeps the last minute's hitches (frames over HITCH_MS) and the worst frame,
 ## and logs them every 30 s so a run can be checked for stutter from its log.
+## The 3D's share of the window's pixels, held to the frame (the engine
+## look only, unless --scale3d=X fixes it or --dyn-scale=0): on the M5 Air
+## the town view is bound by its pixels (26 ms at 50%, 17 at 35%), the
+## ships and the sea not. Over 2 s windows: a slow window steps the share
+## down 5 points (to DYN_LOW); three at the frame cap step it back up (to
+## where it started), and a step up that slows is undone and not tried
+## again for 20 s.
+const DYN_LOW := 0.35
+const DYN_SLOW_MS := 18.0
+const DYN_CAP_MS := 17.2
+var _dyn := false
+var _dyn_high := -1.0
+var _dyn_t := 0.0
+var _dyn_sum := 0.0
+var _dyn_n := 0
+var _dyn_fast := 0
+var _dyn_rest := 0.0
+var _dyn_stepped_up := false
+func _dyn_scale(delta: float) -> void:
+	if not _dyn or Time.get_ticks_msec() < 8000: return
+	_dyn_sum += delta * 1000.0
+	_dyn_n += 1
+	_dyn_t += delta
+	_dyn_rest = maxf(_dyn_rest - delta, 0.0)
+	if _dyn_t < 2.0: return
+	var mean := _dyn_sum / _dyn_n
+	_dyn_t = 0.0
+	_dyn_sum = 0.0
+	_dyn_n = 0
+	var vp := get_viewport()
+	var was := vp.scaling_3d_scale
+	if _dyn_high < 0.0: _dyn_high = was
+	if mean > DYN_SLOW_MS:
+		_dyn_fast = 0
+		if _dyn_stepped_up: _dyn_rest = 20.0
+		vp.scaling_3d_scale = maxf(was - 0.05, DYN_LOW)
+	elif mean < DYN_CAP_MS:
+		_dyn_fast += 1
+		if _dyn_fast >= 3 and _dyn_rest <= 0.0 and was < _dyn_high - 0.001:
+			vp.scaling_3d_scale = minf(was + 0.05, _dyn_high)
+			_dyn_fast = 0
+	_dyn_stepped_up = vp.scaling_3d_scale > was + 0.001
+	if absf(vp.scaling_3d_scale - was) > 0.001:
+		print("island city: 3D at %d%% (frames %.1f ms)" % [roundi(vp.scaling_3d_scale * 100.0), mean])
+
 func _pace(delta: float) -> void:
+	_dyn_scale(delta)
 	var now := Time.get_ticks_msec() / 1000.0
 	var ms := delta * 1000.0
 	if now > 8.0:  # past the first loads
