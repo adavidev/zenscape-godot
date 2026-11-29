@@ -812,7 +812,9 @@ func _avail(i: int, day: float) -> int:
 	if home[i] != 0 or _room_max < 1: off |= (1 << Defs.FIND_HOME)
 	if partner[i] < 0 or _room_max < 3 + kids[i]: off |= (1 << Defs.MOVE_HOUSE)
 	if not adult or partner[i] < 0 or kids[i] >= Defs.MAX_CHILDREN or child_cd[i] > 0.0 or not _food_rich: off |= (1 << Defs.HAVE_CHILD)
-	if home[i] != 0: off |= (1 << Defs.SLEEP_ROUGH)
+	# Rough sleep is for the homeless, and for a rider worn out far from home
+	# (stranded at a dock, waiting on a ship).
+	if home[i] != 0 and not (energy[i] < Defs.STRANDED_TIRED and _away(i, home[i])): off |= (1 << Defs.SLEEP_ROUGH)
 	# Airships: a ride only to a home or job on another island with a dock
 	# there, from a dock on this one.
 	var ride_home := false
@@ -1301,10 +1303,19 @@ func _landing() -> int:
 func _assign_jobs() -> void:
 	_jobs_dirty = false
 	_workers.clear()
+	# A job on another island goes to someone from there, or to someone who
+	# can move there: never to a commuter from an island away when the job's
+	# island has no houses (they'd live on the ships and wear out at docks).
+	if _cap_dirty: _refresh_cap()
+	var housed := {}
+	for h: int in _cap.keys(): housed[graph.island_of(_door(h))] = true
 	for i in alive.size():
 		if alive[i] == 0 or job[i] == 0: continue
 		var b: Dictionary = sim.buildings.get(job[i], {})
-		if b.is_empty() or age[i] < Defs.ADULT_AGE or int(_workers.get(job[i], 0)) >= sim.jobs_of(b):
+		var j_isl: int = graph.island_of(_door(job[i])) if not b.is_empty() else -1
+		var from: int = graph.island_of(_door(home[i])) if home[i] != 0 else island_here(i)
+		var stranded: bool = not b.is_empty() and sim.job_kind(b) != "site" and _apart(from, j_isl) and not housed.has(j_isl)
+		if b.is_empty() or stranded or age[i] < Defs.ADULT_AGE or int(_workers.get(job[i], 0)) >= sim.jobs_of(b):
 			job[i] = 0
 			continue
 		_workers[job[i]] = int(_workers.get(job[i], 0)) + 1
@@ -1333,10 +1344,14 @@ func _assign_jobs() -> void:
 				var bd := INF
 				for k in idle.size():
 					var d := Vector2(idle_at[k] - b.door).length_squared()
-					if _apart(idle_isl[k], b_isl): d *= Defs.AWAY_PENALTY
+					if _apart(idle_isl[k], b_isl):
+						# Builders may fly out to raise the first houses.
+						if not housed.has(b_isl) and kind != "site": continue
+						d *= Defs.AWAY_PENALTY
 					if d < bd:
 						bd = d
 						pick = k
+				if bd == INF: break
 				var who := idle[pick]
 				moved.append(who)
 				idle[pick] = idle[idle.size() - 1]
