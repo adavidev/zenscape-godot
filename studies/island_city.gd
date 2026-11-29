@@ -52,6 +52,8 @@ const IslandCover = preload("res://scripts/city/island_cover.gd")
 const Airships = preload("res://scripts/city/airships/airships.gd")
 const AirshipView = preload("res://scripts/city/airships/airship_view.gd")
 const AirshipPilot = preload("res://scripts/city/airships/airship_pilot.gd")
+const Navy = preload("res://scripts/ships/navy.gd")
+const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -89,6 +91,9 @@ var _village_i := -1
 ## The airships (scripts/city/airships/), their view and the helm.
 var fleet: RefCounted
 var helm: Node3D
+## The battleship squadron in the harbour (scripts/ships/) and its helm (N).
+var navy: Node3D
+var ship_helm: Node3D
 var _flash := ""
 var _flash_t := 0.0
 
@@ -143,6 +148,7 @@ func _ready() -> void:
 	helm.name = "Helm"
 	add_child(helm)
 	helm.setup(map)
+	if not "--no-ships" in args: _build_navy()
 	_build_hud()
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
@@ -196,6 +202,20 @@ func _build_world(plain: bool) -> void:
 
 ## Walking villagers (scripts/city/villagers/): they take over the sim's
 ## people, eating and crews, and light the street lamps at dusk.
+## A squadron of pre-dreadnought battleships steaming round open water off
+## the starter town, on real buoyancy (scripts/ships/navy.gd); N takes command.
+func _build_navy() -> void:
+	navy = Navy.new()
+	navy.name = "Navy"
+	add_child(navy)
+	navy.setup(map, look)
+	navy.eye = cam
+	if not navy.spawn_squadron(cam.pivot, 3): print("island city: no open water deep enough for the battleships")
+	ship_helm = ShipHelm.new()
+	ship_helm.name = "ShipHelm"
+	add_child(ship_helm)
+	ship_helm.setup(navy)
+
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
 	sim.villagers = villagers
@@ -406,6 +426,13 @@ func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_N and not _flying() and not _at_helm():
+			_toggle_ship()
+			return
+		if _at_ship():
+			if e.physical_keycode == KEY_ESCAPE: _toggle_ship()
+			elif e.physical_keycode == KEY_F1: _numbers.visible = not _numbers.visible
+			return
 		if e.physical_keycode == KEY_G and not _flying():
 			_toggle_helm()
 			return
@@ -423,7 +450,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.physical_keycode == KEY_TAB:
 			_next_village()
 			return
-	if _flying() or _at_helm(): return
+	if _flying() or _at_helm() or _at_ship(): return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_B:
 			_order_ship()
@@ -503,7 +530,8 @@ func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
-	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else cam)
+	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
+	if navy != null: navy.eye = eye
 	_flash_t = maxf(_flash_t - delta, 0.0)
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
 	if land != null: land.step(eye.global_position)
@@ -516,6 +544,28 @@ func _flying() -> bool:
 
 func _at_helm() -> bool:
 	return helm != null and helm.active
+
+func _at_ship() -> bool:
+	return ship_helm != null and ship_helm.active
+
+## N: command of the battleship nearest the camera, or (in command) hand her
+## back to her captain, who takes her back to the squadron's patrol.
+func _toggle_ship() -> void:
+	if navy == null or navy.ships.is_empty():
+		_say("No battleships here (no open water deep enough off this island)")
+		return
+	if not _at_ship():
+		tool = ""
+		demolishing = false
+		drawing.clear()
+		view.hide_ghost()
+		street_view.hide_preview()
+		ship_helm.begin(navy.nearest(cam.pivot))
+		return
+	var got: Array = ship_helm.end()
+	cam.yaw = float(got[1])
+	cam.look_at_point(got[0])
+	cam.current = true
 
 ## G: the helm of the nearest moored airship to the city camera, or (at the
 ## helm) let go: moored at a dock in reach, else it flies itself to the nearest.
@@ -582,6 +632,9 @@ func _next_village() -> void:
 	cam.glide_to(map.world_at(Vector2i(int(v.x), int(v.y))), 220.0)
 
 func _update_ghost() -> void:
+	if _at_ship():
+		_tip.text = "In command  ·  W/S ring the telegraph up/down, A/D rudder (hold Shift to leave it over), X stop engines, right mouse looks  ·  " + ship_helm.status() + "  ·  N or Esc hands her back"
+		return
 	if _at_helm():
 		_tip.text = "At the helm  ·  W/S ahead and astern, A/D turn, Space rise, Shift sink, hold Ctrl for full speed, right mouse looks  ·  %d m/s  ·  G or Esc lets go (moors at a dock in reach)" % roundi(absf(helm.speed))
 		if _flash_t > 0.0: _tip.text = _flash + "  ·  " + _tip.text
@@ -615,7 +668,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship  ·  N command a battleship"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:

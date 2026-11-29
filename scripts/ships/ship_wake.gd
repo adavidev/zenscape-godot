@@ -1,0 +1,107 @@
+extends MeshInstance3D
+## A ship's wake on the sea: the churned water behind the screws and the two
+## arms of the Kelvin wedge spreading from the bow at 19.5 degrees, laid as
+## foam strips that ride the swell and fade with age. Points are dropped every
+## EVERY s from the bow and stern as the ship goes (`track`), so the wake lies
+## where she was, not where she is; the arms spread at her speed then, which
+## is what makes the wedge.
+##
+## Drawn in world space (top_level); one ImmediateMesh per ship.
+
+const SHADER := preload("res://shaders/ship_foam.gdshader")
+const EVERY := 0.35
+const LIFE := 30.0
+const ARM_LIFE := 22.0
+const KELVIN := 0.3536     ## tan(19.47 deg)
+const LIFT := 0.25
+
+var water: Callable
+var beam := 22.0
+var _pts: Array[Dictionary] = []   # {bow, stern, side, t, speed, h_bow, h_stern}
+var _now := 0.0
+var _since := 0.0
+var _im := ImmediateMesh.new()
+var _frame := 0
+
+func _ready() -> void:
+	top_level = true
+	mesh = _im
+	var m := ShaderMaterial.new()
+	m.shader = SHADER
+	material_override = m
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	extra_cull_margin = 4000.0
+
+## Each frame: where the bow and stern are, her beam axis, her speed ahead.
+func track(delta: float, bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
+	_now += delta
+	_since += delta
+	if _since >= EVERY and speed > 0.4:
+		_since = 0.0
+		side.y = 0.0
+		_pts.push_front({"bow": Vector2(bow.x, bow.z), "stern": Vector2(stern.x, stern.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed})
+	while not _pts.is_empty() and _now - float(_pts[-1].t) > LIFE: _pts.pop_back()
+	_frame += 1
+	_draw(bow, stern, side, speed)
+
+func _h(p: Vector2) -> float:
+	return float(water.call(p.x, p.y)) + LIFT if water.is_valid() else LIFT
+
+func _draw(bow: Vector3, stern: Vector3, side: Vector3, speed: float) -> void:
+	_im.clear_surfaces()
+	if _pts.size() < 2: return
+	# Heights are read again every few frames (the swell moves slowly).
+	var fresh := _frame % 4 == 0
+	for p: Dictionary in _pts:
+		if fresh or not p.has("hs"):
+			p.hs = _h(p.stern)
+	# The churned water behind her.
+	var strip: Array = []
+	var head := [{"stern": Vector2(stern.x, stern.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed, "hs": stern.y * 0.0 + _h(Vector2(stern.x, stern.z))}]
+	var run: Array = head + _pts
+	var dist := 0.0
+	for i in run.size():
+		var p: Dictionary = run[i]
+		var age := _now - float(p.t)
+		var w := beam * 0.35 + age * (0.8 + 0.15 * float(p.speed))
+		var a := clampf(1.0 - age / LIFE, 0.0, 1.0) * clampf(float(p.speed) / 6.0, 0.0, 1.0)
+		if i > 0: dist += (run[i].stern as Vector2).distance_to(run[i - 1].stern)
+		var c: Vector2 = p.stern
+		var s: Vector2 = p.side
+		var y: float = p.hs
+		var col := Color(1.0, age / LIFE, 0.0, a * a)
+		strip.append([col, Vector2(dist * 0.05, 0.0), Vector3(c.x - s.x * w, y, c.y - s.y * w)])
+		strip.append([col, Vector2(dist * 0.05, 1.0), Vector3(c.x + s.x * w, y, c.y + s.y * w)])
+	_emit(strip)
+	# The Kelvin arms from the bow: each point's bow pushed out by its speed
+	# times its age times tan(19.5 deg).
+	for sgn: float in [-1.0, 1.0]:
+		var strip_a: Array = []
+		var d := 0.0
+		var prev := Vector2.INF
+		var arm := [{"bow": Vector2(bow.x, bow.z), "side": Vector2(side.x, side.z).normalized(), "t": _now, "speed": speed}] + _pts
+		for p: Dictionary in arm:
+			var age := _now - float(p.t)
+			if age > ARM_LIFE: break
+			var off := beam * 0.5 + float(p.speed) * age * KELVIN
+			var c: Vector2 = (p.bow as Vector2) + (p.side as Vector2) * sgn * off
+			if prev.is_finite(): d += c.distance_to(prev)
+			prev = c
+			var w := 1.2 + age * 0.25
+			var a := clampf(1.0 - age / ARM_LIFE, 0.0, 1.0) * clampf(float(p.speed) / 5.0, 0.0, 1.0) * 0.8
+			var s: Vector2 = p.side
+			var y := _h(c) if fresh or not p.has("ha%d" % int(sgn)) else float(p["ha%d" % int(sgn)])
+			p["ha%d" % int(sgn)] = y
+			var col := Color(0.0, age / ARM_LIFE, 1.0, a)
+			strip_a.append([col, Vector2(d * 0.08, 0.0), Vector3(c.x - s.x * w, y, c.y - s.y * w)])
+			strip_a.append([col, Vector2(d * 0.08, 1.0), Vector3(c.x + s.x * w, y, c.y + s.y * w)])
+		_emit(strip_a)
+
+func _emit(strip: Array) -> void:
+	if strip.size() < 4: return
+	_im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for v: Array in strip:
+		_im.surface_set_color(v[0])
+		_im.surface_set_uv(v[1])
+		_im.surface_add_vertex(v[2])
+	_im.surface_end()
