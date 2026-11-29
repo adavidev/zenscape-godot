@@ -101,6 +101,9 @@ func _ready() -> void:
 	# The Mediterranean world (its isle stamp, look and flora) unless a world is named.
 	if WorldProfile.ids().has("mediterranean") and not "--world=" in " ".join(LaunchArgs.user_args()):
 		LaunchArgs.defaults.append("--world=mediterranean")
+	# A tour shoots at early afternoon light unless an hour is named, so its proof is readable.
+	var given := " ".join(LaunchArgs.user_args())
+	if "--tour" in given and not "--hour=" in given: LaunchArgs.defaults.append("--hour=13")
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH
 	var days := 0.0
