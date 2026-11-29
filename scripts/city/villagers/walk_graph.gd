@@ -35,6 +35,9 @@ var stairs := PackedByteArray()
 ## Villagers cut across country on them where no road joins.
 var extra: Dictionary = {}
 var footpaths := 0
+## Island id per node (roads joined by footpaths), after a rebuild: nodes
+## with different ids can't be walked between (an archipelago's islands).
+var island_ids := PackedInt32Array()
 var version := 0
 var fields_built := 0
 
@@ -104,6 +107,7 @@ func rebuild() -> void:
 			else:
 				link_cost[k * 8 + d] = 0
 	_join_islands()
+	island_ids = _components()
 
 ## Joins every road island but the biggest to the nearest other one (within
 ## FOOTPATH_REACH cells) by a footpath, at FOOTPATH_COST a cell: a forest of
@@ -163,7 +167,7 @@ func _join_islands() -> void:
 							if comp[m] == c: continue
 							var j := cells[m]
 							var dd := (at - Vector2i(j % w, j / w)).length_squared()
-							if dd < bd:
+							if dd < bd and not _wet(at, Vector2i(j % w, j / w)):
 								bd = dd
 								best_d[c] = dd
 								best_from[c] = k
@@ -178,6 +182,23 @@ func _join_islands() -> void:
 			_add_extra(m, a, cost)
 			footpaths += 1
 			_ring = maxi(_ring, cost + 1)
+
+## Whether a footpath from `a` to `b` would cross open sea (more than
+## WADE cells of it in a row): islands apart over water are left apart, for
+## the airships (scripts/city/airships/) to join.
+const WADE := 3
+
+func _wet(a: Vector2i, b: Vector2i) -> bool:
+	var n := maxi(absi(b.x - a.x), absi(b.y - a.y))
+	var run := 0
+	for k in range(1, n):
+		var c := Vector2i(roundi(lerpf(a.x, b.x, float(k) / n)), roundi(lerpf(a.y, b.y, float(k) / n)))
+		if map.terrain_at(c) == "sea":
+			run += 1
+			if run > WADE: return true
+		else:
+			run = 0
+	return false
 
 func _linked(a: int, b: int) -> bool:
 	var ex: Variant = extra.get(a)
@@ -233,6 +254,10 @@ func cost_between(a: int, b: int) -> int:
 func node_at(c: Vector2i) -> int:
 	if not map.inside(c): return -1
 	return node_of[map.index(c)] - 1
+
+## The walkable island `node` is on, -1 for no node.
+func island_of(node: int) -> int:
+	return island_ids[node] if node >= 0 and node < island_ids.size() else -1
 
 func cell_of(node: int) -> Vector2i:
 	var i := cells[node]

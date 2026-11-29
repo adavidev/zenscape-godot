@@ -43,7 +43,8 @@ var _growth := 0.0
 const NATURE_RADIUS := {"woodcutter": 12, "olive_grove": 8, "farm": 8}
 ## Wood a felled tree is worth to a woodcutter's count.
 const FELL_WOOD := 3.5
-const JOB_ORDER := ["farm", "fishery", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
+## Docks first: two hands each, and a dock is a deliberate build.
+const JOB_ORDER := ["airship_dock", "farm", "fishery", "woodcutter", "quarry", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
 	map = island
@@ -233,6 +234,7 @@ func step(days: float) -> void:
 		_growth += 1.0
 	_growth = clampf(_growth, -1.0, 1.0)
 	_assign()
+	if has_meta("airships"): get_meta("airships").step(days, 1.0)
 
 ## The day with villagers: they move, eat meal by meal and set each
 ## building's crew to who is at work there now; a full crew over a shift
@@ -243,6 +245,7 @@ func _step_villagers(days: float) -> void:
 	for kind: String in JOB_ORDER:
 		for b: Dictionary in buildings.values():
 			if b.kind == kind: _work(b, days * scale)
+	if has_meta("airships"): get_meta("airships").step(days, scale)
 	var fed: float = villagers.fed_share()
 	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)
 	happiness = lerpf(happiness, clampf(target, 0.0, 1.0), clampf(days * 0.5, 0.0, 1.0))

@@ -33,8 +33,12 @@ func _init() -> void:
 	# open ground between the olives, pines and fields (scripts/city/
 	# island_flora.gd draws those; med_island.gd keeps the grass off the
 	# paths, quays, sand, cliffs and whatever the city builds).
-	flora["grass"] = 1.0
-	flora["grass_tall"] = 1.6
+	flora["grass"] = 0.8
+	flora["grass_tall"] = 1.4
+	# The tufts near the eye only (the far ring ends 110 m out, thinning away
+	# over its last stretch; the painted carpet's straw past it), for the
+	# frame rate on a laptop.
+	flora["grass_range"] = 110.0
 	flora["flowers"] = true
 	# A bright Aegean afternoon.
 	paint["mood"] = "ocean_light"
@@ -42,6 +46,12 @@ func _init() -> void:
 	(paint.sea as Dictionary).merge({"tint_shallow":Color(0.30,0.78,0.78)},true)
 	# Warm limestone on the bare faces in place of the alpine grey, and the
 	# carpet gone to straw: gold on top, an olive undertone at the root.
+	# The turf up the island's slopes: the paint's tundra (and the grass's
+	# alpine thinning, EndlessPatch.alpine_lift) moved up past the hills, bare
+	# stone only on the highest peaks, no snow.
+	paint["alpine_lift"] = 130.0
+	(paint.ground as Dictionary).merge({"alpine_lift":130.0,"turf_high":Vector2(150.0,200.0),
+		"alpine_stone":Vector2(150.0,230.0),"summit_snow":Vector2(400.0,500.0)},true)
 	(paint.ground as Dictionary).merge({"rock_tint":Vector3(1.18,1.06,0.88),
 		"carpet_tone_top":Vector3(1.04,0.89,0.86),"carpet_tone_low":Vector3(1.02,0.87,0.86),
 		"carpet_under_tone":Vector3(1.0,0.88,0.84),"carpet_hue":Vector3(0.98,0.84,0.40),

@@ -12,6 +12,8 @@ export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'h
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
 // Shapes only asked for by name (never picked from the seed, so old bakes keep theirs).
 export const NAMED_SHAPES = ['archipelago'];
+// The archipelago's layouts (opts.layout; by the seed when not given).
+export const ARCHIPELAGO_LAYOUTS = ['satellites', 'chain', 'arc', 'ring', 'scatter', 'twins'];
 // Smaller land climbs more gently, or it is all cliff.
 const SHAPE_PEAK = { round: 1, long: 0.45, twin: 0.62, caldera: 0.55, archipelago: 0.8 };
 
@@ -109,21 +111,102 @@ export function generateIsland(opts = {}) {
     taper: (lr() - 0.5) * 0.5,
   };
 
-  // The archipelago (Aeolians, Cyclades): a main island near the middle and a
-  // scatter of smaller ones round it, channels between, from its own stream.
+  // The archipelago, one of ARCHIPELAGO_LAYOUTS (opts.layout, else from the seed,
+  // on its own stream so the other shapes keep their bakes):
+  //   satellites  a main island near the middle and a scatter of smaller ones
+  //               round it (the Aeolians)
+  //   chain       a line of isles along a meandering axis, the biggest mid-way
+  //   arc         isles strung along a curve, a volcanic arc (the South Aegean)
+  //   ring        a ring of isles round a shallow lagoon, maybe an islet in it
+  //   scatter     many smallish isles of like size (the Cyclades)
+  //   twins       two big islands across a strait, a few islets by them
+  // Each isle a round massif (x, y its centre in the tile's share, r its
+  // radius), a channel of sea left between any two; the biggest first.
   const isles = [];
+  let layout = null;
   if (shape === 'archipelago') {
     const ar = mulberry32(seed ^ 0x2c1b3c6d);
-    isles.push({ x: (ar() - 0.5) * 0.12, y: (ar() - 0.5) * 0.12, r: 0.22 + ar() * 0.06 });
-    const want = 4 + ((ar() * 4) | 0);
-    for (let tries = 0; isles.length < want + 1 && tries < 400; tries++) {
-      const r = 0.06 + ar() * 0.1, a = ar() * Math.PI * 2, at = 0.2 + ar() * 0.24;
-      const c = { x: Math.cos(a) * at, y: Math.sin(a) * at, r };
-      if (Math.abs(c.x) + r > 0.47 || Math.abs(c.y) + r > 0.47) continue;
+    const lay = mulberry32(seed ^ 0x7f4a7c15);
+    layout = ARCHIPELAGO_LAYOUTS.includes(opts.layout) ? opts.layout : ARCHIPELAGO_LAYOUTS[(lay() * ARCHIPELAGO_LAYOUTS.length) | 0];
+    // An isle's radius toward a direction (an isle may be long: `e` times r
+    // along its own angle `ang`, r across).
+    const radTo = (c, th) => {
+      const e = c.e ?? 1, f = th - (c.ang ?? 0);
+      return (c.r * e) / Math.hypot(Math.cos(f), e * Math.sin(f));
+    };
+    // The land shows to about 0.6 of an isle's r (the shelf and beach past it),
+    // so the new layouts pack by that; the satellites keep their old spacing.
+    const gapK = layout === 'satellites' ? 1.12 : (layout === 'chain' || layout === 'arc' ? 0.92 : 0.8);
+    const fits = (c) => {
+      const ex = Math.max(radTo(c, 0), radTo(c, Math.PI)), ey = Math.max(radTo(c, Math.PI / 2), radTo(c, -Math.PI / 2));
+      const edge = layout === 'satellites' ? 0.47 : 0.47 + 0.3 * Math.min(ex, ey);
+      if (Math.abs(c.x) + ex > edge || Math.abs(c.y) + ey > edge) return false;
       // Leave a channel (sea at least ~a tenth of the smaller radius) between isles.
-      if (isles.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < (o.r + r) * 1.12)) continue;
-      isles.push(c);
+      return !isles.some((o) => {
+        const th = Math.atan2(c.y - o.y, c.x - o.x);
+        return Math.hypot(o.x - c.x, o.y - c.y) < (radTo(o, th) + radTo(c, th + Math.PI)) * gapK;
+      });
+    };
+    // An isle at (x, y), shrunk a step at a time until it fits (none under 0.035).
+    const place = (x, y, r, e = 1, ang = 0) => {
+      for (; r >= 0.035; r *= 0.85) if (fits({ x, y, r, e, ang })) { isles.push({ x, y, r, e, ang }); return true; }
+      return false;
+    };
+    const a0 = lay() * Math.PI * 2, ux = Math.cos(a0), uy = Math.sin(a0);
+    if (layout === 'satellites') {
+      isles.push({ x: (ar() - 0.5) * 0.12, y: (ar() - 0.5) * 0.12, r: 0.22 + ar() * 0.06 });
+      const want = 4 + ((ar() * 4) | 0);
+      for (let tries = 0; isles.length < want + 1 && tries < 400; tries++) {
+        const r = 0.06 + ar() * 0.1, a = ar() * Math.PI * 2, at = 0.2 + ar() * 0.24;
+        const c = { x: Math.cos(a) * at, y: Math.sin(a) * at, r };
+        if (fits(c)) isles.push(c);
+      }
+    } else if (layout === 'chain') {
+      // Long isles nose to tail along a meandering axis, each lying along it.
+      const count = 3 + ((lay() * 3) | 0), big = (lay() - 0.5) * 0.8, wig = 0.03 + lay() * 0.04, ph = lay() * 6.3;
+      const span = 0.92, step = span / count;
+      for (let i = 0; i < count; i++) {
+        const t = ((i + 0.5) / count) * 2 - 1, along = t * span * 0.5, off = Math.sin(t * 2.6 + ph) * wig;
+        const r = 0.08 + 0.05 * Math.exp(-((t - big) ** 2) * 2.2) + lay() * 0.02;
+        const e = Math.max(1, (step / (2 * gapK) * 0.97) / r);
+        const tilt = Math.cos(t * 2.6 + ph) * wig * 2.6 / (span * 0.5) + (lay() - 0.5) * 0.3;
+        place(ux * along - uy * off, uy * along + ux * off, r, e, a0 + tilt);
+      }
+    } else if (layout === 'arc') {
+      // Isles strung along a curve, each lying along it.
+      const bend = 0.42 + lay() * 0.18, span = 1.3 + lay() * 0.3, count = 3 + ((lay() * 3) | 0);
+      // The curve's centre off one side, the arc bowing out through the middle.
+      const cx = -ux * bend, cy = -uy * bend, R = bend + 0.04, step = (R * span) / count;
+      for (let i = 0; i < count; i++) {
+        const t = ((i + 0.5) / count) * 2 - 1, a = a0 + t * span * 0.5 + (lay() - 0.5) * 0.06;
+        const r = 0.08 + 0.05 * (1 - Math.abs(t)) + 0.02 * lay();
+        place(cx + Math.cos(a) * R, cy + Math.sin(a) * R, r, Math.max(1, (step / (2 * gapK) * 0.97) / r), a + Math.PI / 2);
+      }
+    } else if (layout === 'ring') {
+      const count = 5 + ((lay() * 3) | 0), R = 0.3 + lay() * 0.04;
+      for (let i = 0; i < count; i++) {
+        const a = a0 + (i / count) * Math.PI * 2 + (lay() - 0.5) * 0.3, rr = R + (lay() - 0.5) * 0.05;
+        place(Math.cos(a) * rr, Math.sin(a) * rr, 0.12 + lay() * 0.05);
+      }
+      if (lay() < 0.6) place((lay() - 0.5) * 0.06, (lay() - 0.5) * 0.06, 0.05 + lay() * 0.03);
+    } else if (layout === 'scatter') {
+      const want = 7 + ((lay() * 4) | 0);
+      for (let tries = 0; isles.length < want && tries < 600; tries++) {
+        const c = { x: (lay() - 0.5) * 0.84, y: (lay() - 0.5) * 0.84, r: 0.09 + lay() * 0.06 };
+        if (fits(c)) isles.push(c);
+      }
+    } else if (layout === 'twins') {
+      const gap = 0.22 + lay() * 0.03, lean = (lay() - 0.5) * 0.08;
+      place(ux * gap - uy * lean, uy * gap + ux * lean, 0.19 + lay() * 0.04);
+      place(-ux * gap + uy * lean, -uy * gap - ux * lean, 0.17 + lay() * 0.04);
+      const want = isles.length + 2 + ((lay() * 3) | 0);
+      for (let tries = 0; isles.length < want && tries < 300; tries++) {
+        const a = lay() * Math.PI * 2, at = 0.18 + lay() * 0.24;
+        const c = { x: Math.cos(a) * at, y: Math.sin(a) * at, r: 0.045 + lay() * 0.04 };
+        if (fits(c)) isles.push(c);
+      }
     }
+    isles.sort((p, q) => q.r * Math.sqrt(q.e ?? 1) - p.r * Math.sqrt(p.e ?? 1));
   }
 
   // Per shape: d (0 centre .. 1 the coast, past 1 sea) and prof (0..1, the massif's
@@ -172,7 +255,8 @@ export function generateIsland(opts = {}) {
       const k = R / islandR;
       let d = Infinity, prof = 0;
       for (const c of isles) {
-        const di = Math.hypot(dx - c.x, dy - c.y) / (c.r * k);
+        const px = dx - c.x, py = dy - c.y, ca = Math.cos(c.ang ?? 0), sa = Math.sin(c.ang ?? 0);
+        const di = Math.hypot((px * ca + py * sa) / (c.e ?? 1), -px * sa + py * ca) / (c.r * k);
         if (di < d) d = di;
         prof = Math.max(prof, (1 - smooth(0.0, 1.0, di) * 0.75) * Math.sqrt(c.r / isles[0].r));
       }
@@ -440,7 +524,7 @@ export function generateIsland(opts = {}) {
   }
 
   const world = {
-    version: 0, seed, shape, width: W, height: H, cellSize, seaLevel: 0, peak: maxH,
+    version: 0, seed, shape, layout, isles: isles.length, width: W, height: H, cellSize, seaLevel: 0, peak: maxH,
     heights: height, slope, terrain, vegetation, style, road, terraceLevel, plots,
     harbor: harborCells.length ? { cells: harborCells.length, center: { x: root % W, y: (root / W) | 0 } } : null,
     villages: seeds.map((i) => ({ x: i % W, y: (i / W) | 0, style: STYLE[style[i]] })),
@@ -613,7 +697,7 @@ function summarize(world, ms) {
   for (let i = 0; i < terrain.length; i++) { t[TERRAIN[terrain[i]]] = (t[TERRAIN[terrain[i]]] || 0) + 1; if (vegetation[i]) v[VEGETATION[vegetation[i]]] = (v[VEGETATION[vegetation[i]]] || 0) + 1; }
   const roads = world.road.reduce((a, b) => a + b, 0);
   const byStyle = {}; for (const p of world.plots) byStyle[p.style] = (byStyle[p.style] || 0) + 1;
-  return { generationMs: ms, terrainCells: t, vegetationInstances: v, roadCells: roads, plots: world.plots.length, plotsByStyle: byStyle };
+  return { generationMs: ms, ...(world.layout ? { layout: world.layout, isles: world.isles } : {}), terrainCells: t, vegetationInstances: v, roadCells: roads, plots: world.plots.length, plotsByStyle: byStyle };
 }
 
 // Apply a WFC building's foundation: terrain flattens under the footprint and blends 2 cells outward.

@@ -122,8 +122,12 @@ const SOCIAL := 1 << 13
 const PARTNERED := 1 << 14
 const ROOM := 1 << 15
 const CHILD := 1 << 16
-const HAS_MEAL := 1 << 17       ## a packed lunch, taken from home on the way to work
-const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL
+## At an airship dock (scripts/city/airships/). HAS_HOME and HAS_JOB mean the
+## home or job is on the island the villager stands on; one on another
+## island is reached by riding an airship there (ride_home, ride_work).
+const AT_DOCK := 1 << 17
+const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK
+const HAS_MEAL := 1 << 18       ## a packed lunch, taken from home on the way to work
 
 ## --- Actions ---------------------------------------------------------------
 ## Each: name, pre (bits that must hold), add, del, cost. Their index is the
@@ -133,8 +137,13 @@ enum {
 	GO_HOME, GO_WORK, GO_LAMP, GO_SQUARE, GO_FUEL,
 	EAT_HOME, EAT_WORK, SLEEP, SLEEP_ROUGH, RECOVER,
 	WORK, TAKE_FUEL, TAKE_FUEL_HOME, LIGHT_LAMP, CHAT,
-	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD, EAT_PACKED,
+	COURT, FIND_HOME, MOVE_HOUSE, HAVE_CHILD,
+	GO_DOCK, RIDE_HOME, RIDE_WORK, EAT_PACKED,
 }
+
+## The walking actions (GO_*): they move along the roads to a target node.
+static func is_go(a: int) -> bool:
+	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK
 
 const ACTIONS := [
 	["go_home", HAS_HOME, AT_HOME, LOCATION, 2],
@@ -156,6 +165,11 @@ const ACTIONS := [
 	["find_home", 0, HAS_HOME, 0, 1],
 	["move_house", PARTNERED, ROOM | HAS_HOME, AT_HOME, 3],
 	["have_child", PARTNERED | AT_HOME | ROOM | FED | HEALTHY, CHILD, 0, 1],
+	# Airships: walk to a dock on this island, wait for a ship, fly to the
+	# dock nearest home (or work) on its island. Dear, so walking wins.
+	["go_dock", 0, AT_DOCK, LOCATION, 2],
+	["ride_home", AT_DOCK, HAS_HOME, 0, 5],
+	["ride_work", AT_DOCK, HAS_JOB, 0, 5],
 	["eat_packed", HAS_MEAL, FED, HAS_MEAL, 0],
 ]
 
@@ -164,7 +178,18 @@ const DURATION := {
 	EAT_HOME: 0.025, EAT_WORK: 0.025, EAT_PACKED: 0.02, RECOVER: 0.12, WORK: 0.5,
 	TAKE_FUEL: 0.01, TAKE_FUEL_HOME: 0.01, LIGHT_LAMP: 0.006, CHAT: 0.05,
 	COURT: 0.01, FIND_HOME: 0.0, MOVE_HOUSE: 0.0, HAVE_CHILD: 0.02,
+	RIDE_HOME: 0.0, RIDE_WORK: 0.0,
 }
+
+## --- Airships ----------------------------------------------------------
+
+## Days a villager waits at a dock for a ship before giving up.
+const RIDE_WAIT := 0.35
+## How much further (squared-distance factor) a home or job on another
+## island looks, so villagers settle and work on their own island first.
+const AWAY_PENALTY := 100.0
+## Riders eat from the dock's (or ship's) stores when this hungry.
+const RIDE_EAT_AT := 0.6
 
 ## --- Goals -------------------------------------------------------------
 ## The bits a goal wants. Which goal a villager takes is a utility score in

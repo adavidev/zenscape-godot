@@ -511,6 +511,10 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	share = float(world.flora_value("grass",share))
 	flowers = bool(world.flora_value("flowers",flowers))
 	tall = clampf(float(world.flora_value("grass_tall",tall)),0.25,6.0)
+	# A world's own reach for the tufts (its flora `grass_range`, m: where the
+	# far ring ends, the others scaled with it; 0: LOD as it is).
+	var reach := float(world.flora_value("grass_range",0.0))
+	if reach > 0.0: lod = LOD*(maxf(reach,20.0)/LOD.w)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--grass="): share = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a.begins_with("--grass-range="):
