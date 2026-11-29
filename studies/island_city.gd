@@ -32,6 +32,9 @@ extends Node3D
 ## sun and a flat sea, for headless runs and slow machines), --days=N to step
 ## the sim N days before the first frame, --empty (no starter town: by
 ## default one is placed on the island's plots, so villagers have homes), --hour=H (EndlessLook's),
+## --tour[=SECONDS] (the camera visits a close-up of each street style, a
+## field, a dock and an airship in turn, every SECONDS, 8 by default), --shots=DIR
+## (with --tour: each stop is saved as DIR/tour-NN-what.png, to prove a build),
 ## --no-villagers (the sim's counted people instead of walking villagers,
 ## scripts/city/villagers/).
 
@@ -107,6 +110,11 @@ func _ready() -> void:
 			var want := a.get_slice("=", 1)
 			path = want if want.ends_with(".json") else "res://assets/islands/%s/island.json" % want
 		elif a.begins_with("--days="): days = float(a.get_slice("=", 1))
+		elif a == "--tour": _tour_every = 8.0
+		elif a.begins_with("--tour="): _tour_every = maxf(float(a.get_slice("=", 1)), 3.0)
+		elif a.begins_with("--shots="):
+			_tour_dir = a.get_slice("=", 1)
+			DirAccess.make_dir_recursive_absolute(_tour_dir)
 	map = IslandMap.load_file(path)
 	if map == null:
 		push_error("island city: no island at %s (bake one: node run.mjs <seed> assets/islands/test_island)" % path)
@@ -560,6 +568,7 @@ func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
 	sim.step(delta * speed / DAY_SECONDS)
+	_tour_step(delta)
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else cam)
 	_flash_t = maxf(_flash_t - delta, 0.0)
 	if look != null: look.step(delta, eye.global_position, -eye.global_basis.z, eye)
@@ -567,6 +576,64 @@ func _process(delta: float) -> void:
 	if cover != null: cover.step(eye)
 	_update_ghost()
 	_update_hud()
+
+## --tour: close-ups of what the town has, in turn (see the flags above).
+var _tour: Array = []
+var _tour_i := -1
+var _tour_t := 0.0
+var _tour_every := 0.0
+var _tour_dir := ""
+
+func _tour_stops() -> Array:
+	var out: Array = []
+	var seen := {}
+	for st: Dictionary in streets.streets.values():
+		var style := String(st.get("style", ""))
+		if seen.has(style): continue
+		var path: PackedVector3Array = st.path
+		var stairs: PackedByteArray = st.stairs
+		var idx := path.size() / 2
+		for i in range(path.size() / 3, path.size() - 1):
+			if stairs[i] == 0 and stairs[maxi(i - 1, 0)] == 0 and stairs[mini(i + 1, path.size() - 2)] == 0:
+				idx = i
+				break
+		seen[style] = true
+		out.append({"what": "street-" + style, "at": path[idx], "boom": 18.0, "tilt": 0.45})
+	if villagers != null and villagers.get("fields") != null:
+		for f: Dictionary in villagers.fields.fields.values():
+			out.append({"what": "field", "at": map.world_at((f.rect as Rect2i).get_center()), "boom": 34.0, "tilt": 0.1})
+			break
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == "airship_dock":
+			out.append({"what": "dock", "at": map.world_at((b.rect as Rect2i).get_center()), "boom": 45.0, "tilt": 0.0})
+			break
+	if fleet != null and not fleet.ships.is_empty():
+		out.append({"what": "airship", "ship": 0, "boom": 60.0, "tilt": -0.1})
+	out.append({"what": "town", "at": map.world_at(town_centre), "boom": 160.0, "tilt": 0.0})
+	return out
+
+func _tour_step(delta: float) -> void:
+	if _tour_every <= 0.0 or _flying() or _at_helm(): return
+	_tour_t -= delta
+	# Save the stop just before moving on, once the camera has settled.
+	if _tour_i >= 0 and _tour_dir != "" and _tour_t <= 1.0 and _tour_t + delta > 1.0:
+		var stop: Dictionary = _tour[_tour_i]
+		var path := "%s/tour-%02d-%s.png" % [_tour_dir, _tour_i, stop.what]
+		get_viewport().get_texture().get_image().save_png(path)
+		print("island city tour: saved ", path)
+	if _tour_t > 0.0: return
+	if _tour.is_empty() or _tour_i + 1 >= _tour.size():
+		_tour = _tour_stops()
+		_tour_i = -1
+	_tour_i += 1
+	_tour_t = _tour_every
+	var stop: Dictionary = _tour[_tour_i]
+	var at: Vector3 = stop.get("at", Vector3.ZERO)
+	if stop.has("ship") and fleet.ships.size() > int(stop.ship):
+		at = fleet.ships[int(stop.ship)].pos
+	cam._tilt = float(stop.tilt)
+	cam.glide_to(at, float(stop.boom))
+	print("island city tour: ", stop.what)
 
 func _flying() -> bool:
 	return fly != null and fly.active
