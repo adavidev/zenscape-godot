@@ -19,6 +19,8 @@ const Fleet = preload("res://scripts/city/seaplanes/seaplanes.gd")
 
 const FLOAT_NEAR := 700.0
 const EASE := 3.0
+const SHED_FAR := 3000.0
+const BUOY_FAR := 450.0
 
 var fleet: RefCounted
 var water := Callable()
@@ -97,7 +99,6 @@ func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 	var mode: String = Fleet.mode_of(s)
 	var state := String(s.state)
 	var k := clampf(delta * EASE, 0.0, 1.0)
-	m.visible = p.distance_to(_eye_at()) < 6000.0 or eye == null
 	# Wings folded on the stocks and down the slip; spread once afloat.
 	m.set_fold(move_toward(m.fold, 0.0 if state == "hull" or mode == "slip" else 1.0, delta * 0.4))
 	m.turn_prop(1.0 if mode == "air" else (0.45 if mode == "water" else 0.0), delta)
@@ -147,6 +148,7 @@ func _draw_slips() -> void:
 		var run := Vector2(foot.x - top.x, foot.z - top.z).length() + 3.0
 		shed.mesh = Kit.slipway(Vector2(maxf(size.x, 7.0), maxf(size.y * 0.8, 7.0)), maxf(run, 4.0), maxf(top.y - foot.y, 0.0))
 		shed.transform = Transform3D(Basis(Vector3.UP, atan2(-out.x, -out.z)), top - out * 1.0)
+		shed.visibility_range_end = SHED_FAR
 		root.add_child(shed)
 		for k in 3:
 			var bu := MeshInstance3D.new()
