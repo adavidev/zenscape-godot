@@ -1002,7 +1002,7 @@ float peak_fade(vec2 p, float scale, float fp) {
 // full paint skipped: under the sea's own colour it is the sand's SEABED
 // tone anyway, and the whole sea floor to the horizon was shaded in full
 // under the clear water (the island city on the M5 Air: half its frame).
-uniform float seabed_cut = 30.0;
+uniform float seabed_cut = 12.0;
 #endif
 void fragment() {
 	vec3 p = world_position;

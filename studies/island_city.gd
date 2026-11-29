@@ -213,7 +213,7 @@ func _build_world(plain: bool) -> void:
 		# needs (_fit_shadows), unless --city-shadows=flight.
 		# The sea floor out to the horizon took the ground's full paint under
 		# the clear water: about half the frame on the M5 Air (--perf-strip).
-		# Painted plain deeper than 30 m (--seabed-cut=M), unless --seabed=full.
+		# Painted plain deeper than 12 m (--seabed-cut=M), unless --seabed=full.
 		if look.ground != null and not "--seabed=full" in LaunchArgs.user_args():
 			_cheap_seabed(look.ground)
 		if look.sun != null and not "--city-shadows=flight" in LaunchArgs.user_args():
@@ -279,8 +279,9 @@ func _cheap_seabed(ground: ShaderMaterial) -> void:
 	ground.shader = sh
 	for k: String in keep:
 		if keep[k] != null: ground.set_shader_parameter(k, keep[k])
-	# 30 m: at 12 the cut showed as a pale band in the water off the moles.
-	var cut := 30.0
+	# 12 m: where the full paint has itself turned to SEABED. (A pale band off
+	# the moles sits in the same place at 12, 20 and 30 m: not this cut.)
+	var cut := 12.0
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--seabed-cut="): cut = maxf(a.get_slice("=", 1).to_float(), 0.0)
 	ground.set_shader_parameter("seabed_cut", cut)
