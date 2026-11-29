@@ -1,5 +1,5 @@
 extends RefCounted
-## The ships of the 1890s and 1900s that the navy can put on the water, each
+## The ships of the 1870s to the 1900s that the navy can put on the water, each
 ## an entry the physics (warship.gd: hull form, centre of gravity, engine,
 ## sails, rudder) and the model (vessel_model.gd, or battleship_model.gd for
 ## the battleship: rig, funnels, deckhouses, paint) both read.
@@ -25,6 +25,22 @@ const TAN := Color(0.66, 0.32, 0.16)
 const TYPES := {
 	"battleship": {"kind": "battleship", "role": "navy", "kg": -0.7, "resist": 2.0, "top_speed": 9.0,
 		"names": ["HMS Sovereign", "HMS Hydra", "HMS Corsair", "HMS Thetis"]},
+	"ironclad": {"kind": "ironclad", "role": "navy", "kg": -0.8, "resist": 1.6, "top_speed": 6.8, "rudder": 14.0, "rudder_rate": 5.0, "upperworks": 5.0,
+		# An 1870s central-battery ironclad: an armoured box battery amidships
+		# with the big guns at its ports, a ram bow, one funnel and a full
+		# ship rig to cruise on (the screw for battle and harbour work).
+		"hull": {"length": 88.0, "beam": 17.0, "draught": 7.6, "freeboard": 4.4, "sheer_fwd": 0.9, "sheer_aft": 0.5, "ram": 3.5, "ram_depth": 3.5, "counter": 2.0,
+			"bow_fine": 1.9, "stern_fine": 2.3, "bilge": 4.0, "tumblehome": 0.05, "bow_rake": 0.0, "keel_rise": 0.25},
+		"sails": [{"area": 700.0, "ce": Vector3(0, 22.0, -24.0), "square": true}, {"area": 780.0, "ce": Vector3(0, 23.0, 0.0), "square": true},
+			{"area": 420.0, "ce": Vector3(0, 18.0, 25.0), "square": true}],
+		"rig": {"masts": [{"f": 25.0, "h": 38.0, "rig": "square", "yards": 3, "top": true}, {"f": 1.0, "h": 40.0, "rig": "square", "yards": 3, "top": true},
+			{"f": -24.0, "h": 32.0, "rig": "square", "yards": 3, "spanker": true}],
+			"bowsprit": 10.0, "jib": true, "funnels": [{"f": -9.0, "h": 11.5, "r": 2.1}],
+			"houses": [{"f": -2.0, "l": 22.0, "w": 15.5, "h": 2.6}, {"f": -20.0, "l": 6.0, "w": 6.0, "h": 2.2, "teak": true}],
+			"ports": true, "boats": 4},
+		"liveries": [{"top": BLACK, "boot": Color(0.82, 0.74, 0.52), "bottom": RED, "strake": Color(0.82, 0.74, 0.52), "house": BLACK, "funnel": Color(0.82, 0.74, 0.52), "band": BLACK, "sail": CANVAS},
+			{"top": BLACK, "boot": WHITE, "bottom": RED, "strake": WHITE, "house": BLACK, "funnel": BLACK, "band": WHITE, "sail": CANVAS}],
+		"names": ["Narenta", "Kerka", "Cetina"]},
 	"packet": {"kind": "packet", "role": "merchant", "kg": -0.9, "resist": 1.0, "top_speed": 6.6, "rudder": 9.0, "upperworks": 6.0,
 		"hull": {"length": 72.0, "beam": 9.6, "draught": 4.2, "freeboard": 3.8, "sheer_fwd": 1.4, "sheer_aft": 0.4, "ram": 0.0, "counter": 2.6,
 			"bow_fine": 2.1, "stern_fine": 2.6, "bilge": 3.4, "tumblehome": 0.02, "bow_rake": 0.8, "keel_rise": 0.35},
@@ -105,7 +121,7 @@ const TYPES := {
 }
 
 ## The harbour's company: how many of each, largest first.
-const FLEET := [["battleship", 3], ["packet", 2], ["barque", 1], ["steam_yacht", 1], ["brig", 1], ["schooner", 1],
+const FLEET := [["battleship", 3], ["ironclad", 1], ["packet", 2], ["barque", 1], ["steam_yacht", 1], ["brig", 1], ["schooner", 1],
 	["cutter", 1], ["trabaccolo", 2], ["bragozzo", 3], ["fishing", 4]]
 
 static func spec(kind: String) -> Dictionary:

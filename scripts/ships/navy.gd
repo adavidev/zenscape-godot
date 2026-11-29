@@ -78,6 +78,7 @@ var _patrol := {}
 var _roads := Vector3.ZERO
 var _names := {}
 var _slot_cache := {}
+var rescued := 0                 # ships refloated by _rescue (stranded, capsized)
 
 func setup(island_map: RefCounted, engine_look: Node3D = null) -> void:
 	look = engine_look
@@ -292,6 +293,10 @@ func _physics_process(step_dt: float) -> void:
 		b.wind = wind
 		s.prev = s.cur
 		b.steer(sdt, water, ground)
+		# Bad numbers or flung clear of the sea: refloated at once (the
+		# rest of _stranded is checked on her berth tick).
+		var o2: Vector3 = b.pos
+		if not (is_finite(o2.y) and absf(o2.y - sea_y) < 30.0): _rescue(s)
 		s.cur = b.transform()
 		s.stepped = _tick
 
@@ -972,6 +977,9 @@ func _berth_tick(dt: float) -> void:
 		var s: Dictionary = ships[i]
 		var o: Dictionary = s.order
 		var k := String(o.get("kind", ""))
+		if _stranded(s) != "":
+			_rescue(s)
+			continue
 		if k == "berth":
 			if String(o.phase) != "unmoor" and not _berth_holds(s): _home(s)
 		else:
@@ -980,6 +988,39 @@ func _berth_tick(dt: float) -> void:
 	if _berth_t <= 0.0:
 		_berth_t = BERTH_EVERY
 		fill_quays(false)
+
+## Why she can't carry on as she is ("" if she can): driven up on the land
+## or onto the works, over on her beam ends, or lost to bad numbers.
+func _stranded(s: Dictionary) -> String:
+	if String(s.order.get("kind", "")) == "helm": return ""
+	var b: RefCounted = s.body
+	var p: Vector3 = b.origin()
+	if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z)) or not (b.vel as Vector3).is_finite(): return "lost"
+	if absf(p.y - sea_y) > 12.0: return "out of the water"
+	if (b.basis() as Basis).y.y < 0.5: return "capsized"
+	if depth_at(p.x, p.z) < float(b.hull.draught) * 0.5: return "aground"
+	if harbours != null and harbours.blocks(p.x, p.z): return "on the works"
+	return ""
+
+## A stranded ship is refloated at her anchorage (a fresh one if that has
+## gone), upright and still, and lets go there.
+func _rescue(s: Dictionary) -> void:
+	var b: RefCounted = s.body
+	var hull: RefCounted = b.hull
+	var h: Vector3 = s.home
+	if not passable(h.x, h.z, hull.draught + 1.0):
+		var spot := _roads_spot(_roads, hull, String(s.role), [])
+		if spot.is_empty(): spot = _roads_spot(_roads, hull, "navy", [])
+		if not spot.is_empty():
+			s.home = spot.pos
+			s.swing = spot.swing
+	b.place(s.home, _upwind() + rng.randf_range(-0.3, 0.3))
+	s.prev = b.transform()
+	s.cur = s.prev
+	s.erase("anchor")
+	_let_go(s)
+	s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(s.role))
+	rescued += 1
 
 ## Every held berth re-checked at once (at load, after the opening days).
 func _check_berths() -> void:
