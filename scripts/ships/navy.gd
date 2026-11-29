@@ -522,7 +522,8 @@ func _captain(s: Dictionary, dt: float) -> void:
 			b.sail_order = 0.0
 			b.rudder_order = 0.0
 			s.t_next = float(s.t_next) - dt
-			if float(s.t_next) <= 0.0: _errand(s)
+			# A ship with a working party ashore waits for it before sailing.
+			if float(s.t_next) <= 0.0 and not bool(s.get("working", false)): _errand(s)
 		"go":
 			_go_step(s)
 		"fish":

@@ -159,6 +159,8 @@ func _start_runs() -> void:
 		var land := _landing_for(s.body.origin())
 		if land.is_empty(): continue
 		runs.append(_new_run(s, land))
+		s.working = true
+		print("sailors: %s sends a working party for stores %.0f%% shot %.0f%%, landing at %s, %.0f m" % [s.body.name, float(s.stores) * 100.0, float(s.shot) * 100.0, str((land.landing as Vector3).snapped(Vector3.ONE)), Vector2(land.landing.x - s.body.origin().x, land.landing.z - s.body.origin().z).length()])
 
 ## The quay face nearest `p` with land behind it for the store pile.
 func _landing_for(p: Vector3) -> Dictionary:
@@ -208,11 +210,11 @@ func _new_run(s: Dictionary, land: Dictionary) -> Dictionary:
 	var fc := CylinderMesh.new()
 	fc.top_radius = 0.22
 	fc.bottom_radius = 0.25
-	fc.height = 1.6
+	fc.height = 2.4
 	fc.radial_segments = 8
 	fc.material = _mat(Color(0.72, 0.55, 0.22))
 	fun.mesh = fc
-	fun.position = Vector3(0.0, 1.5, 0.4)
+	fun.position = Vector3(0.0, 1.9, 0.4)
 	bn.add_child(fun)
 	add_child(bn)
 	r.boat.node = bn
@@ -239,13 +241,16 @@ func _run_step(r: Dictionary, dt: float) -> void:
 	if String(s.order.get("kind", "")) != "anchor" and boat.state != "home":
 		boat.state = "home"
 		boat.t = 0.0
+		print("sailors: %s weighed anchor; her party is recalled" % s.body.name)
 		for m in r.men:
 			m.facts = ABOARD
 			m.act = -1
 			m.load = ""
 	match String(boat.state):
 		"out":
-			if _row(boat, _boat_landing(r), dt): boat.state = "in"
+			if _row(boat, _boat_landing(r), dt):
+				boat.state = "in"
+				print("sailors: %s's pinnace is alongside the quay; the party goes ashore" % s.body.name)
 		"in":
 			var aboard: int = r.men.filter(func(m: Dictionary) -> bool: return m.facts & ABOARD).size()
 			var carrying: int = r.men.filter(func(m: Dictionary) -> bool: return String(m.load) != "" or int(m.act) == TAKE).size()
@@ -266,6 +271,7 @@ func _run_step(r: Dictionary, dt: float) -> void:
 					if l == "shell": s.shot = minf(float(s.shot) + LOAD_SHARE, 1.0)
 					else: s.stores = minf(float(s.stores) + LOAD_SHARE, 1.0)
 					trips += 1
+				print("sailors: %s hoists in %d loads (stores %.0f%% shot %.0f%%)" % [s.body.name, (boat.load as Array).size(), float(s.stores) * 100.0, float(s.shot) * 100.0])
 				boat.load = []
 				boat.state = "back"
 		"back":
@@ -277,6 +283,8 @@ func _run_step(r: Dictionary, dt: float) -> void:
 			if _row(boat, _ship_side(s), dt) or float(boat.t) > 120.0:
 				(boat.node as Node).queue_free()
 				r.done = true
+				s.working = false
+				print("sailors: %s's party is back aboard" % s.body.name)
 				return
 	for m in r.men: _man_step(r, m, dt)
 	var bn: Node3D = boat.node
