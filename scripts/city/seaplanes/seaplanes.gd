@@ -40,7 +40,14 @@ const MOOR_DEPTH := 1.6
 const MOOR_REACH_CELLS := 28
 const BUOY_SPACING := 16.0
 
+## The island mail: a slipway with a seaplane lying idle at her buoy sends
+## her off with the mail (to another slipway, or out to the mainland when it
+## is the only one) every MAIL_EVERY days in working hours, a hired pilot at
+## the controls if her own crew are not at work.
+const MAIL_EVERY := 0.5
+
 var _moor_cache: Dictionary = {}     # slip id -> {buoy, out, along, top, foot}
+var mail_runs := 0
 
 func _init(city: RefCounted) -> void:
 	super(city)
@@ -291,3 +298,35 @@ func _settle(s: Dictionary, d: int) -> void:
 		if not m.is_empty():
 			var o: Vector3 = -(m.out as Vector3)
 			s.heading = atan2(-o.x, -o.z)
+
+## --- The mail -------------------------------------------------------------------
+
+func _decide() -> void:
+	super()
+	var h := float(sim.day) - floorf(float(sim.day))
+	if h < 0.25 or h > 0.75: return
+	for s: Dictionary in ships:
+		if s.state != "moored" or int(s.at) == 0 or int(s.at) != int(s.dock): continue
+		if not (s.riders as Array).is_empty() or int(s.crew) != -2: continue
+		if float(sim.day) - float(s.get("mail_day", -INF)) < MAIL_EVERY: continue
+		s.mail_day = float(sim.day)
+		var here := int(s.at)
+		var to := 0
+		var far := -1.0
+		for d: int in docks():
+			if d == here: continue
+			var dd := moor_pos(d).distance_squared_to(moor_pos(here))
+			# Not always the same one: the farthest, skipping the last one flown to.
+			if d == int(s.get("mail_to", 0)) and docks().size() > 2: continue
+			if dd > far:
+				far = dd
+				to = d
+		s.crew = -1
+		mail_runs += 1
+		if to != 0:
+			s.mail_to = to
+			_depart(s, to, "ferry")
+		else:
+			s.cargo = {}
+			_route_to(s, _mainland(s.pos), 0, "trade")
+			trips += 1
