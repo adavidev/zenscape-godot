@@ -88,7 +88,7 @@ function wfcSolve(options, domains0, weights, edges, relations, seed, tries = 6)
 
 // ---- the passes (med_architecture.gd) -------------------------------------
 const TYPES = ['house', 'workshop', 'farmhouse', 'chapel', 'harbor_shed', 'market'];
-const STYLES = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
+const STYLES = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone', 'dalmatian_stone'];
 const STOREY = 3.2, CELL = 4.0, MAX_LEVEL = 4, STEP_BIAS = 0.35, PLINTH_SINK = 0.3;
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const EDGE_NAMES = ['S', 'E', 'N', 'W'];
@@ -101,12 +101,14 @@ const FACE_WEIGHTS = {
   italian_amalfi: [1.6, 2.0, 1.0, 0.0, 0.8, 0.5, 1.2, 0.2, 0.0],
   italian_ligurian: [0.8, 3.0, 1.2, 0.0, 0.3, 0.1, 0.8, 0.1, 0.0],
   hydra_stone: [1.4, 2.6, 0.8, 0.0, 0.5, 0.15, 0.4, 0.1, 0.0],
+  dalmatian_stone: [1.2, 2.6, 0.9, 0.0, 0.9, 0.25, 0.5, 0.1, 0.0],
 };
 const ROOF_WEIGHTS = {
   greek_cycladic: [3.0, 1.0, 0.25, 0.25, 0.0, 0.5, 0.4, 0.0, 0.0],
   italian_amalfi: [1.6, 0.4, 1.4, 1.4, 0.0, 1.0, 0.3, 0.15, 0.15],
   italian_ligurian: [0.5, 0.1, 0.1, 0.1, 0.0, 0.4, 0.2, 3.0, 3.0],
   hydra_stone: [0.4, 0.1, 0.0, 0.0, 0.0, 0.2, 0.3, 3.0, 3.0],
+  dalmatian_stone: [0.3, 0.1, 0.0, 0.0, 0.0, 0.2, 0.3, 3.0, 3.0],
 };
 const AIR = 0, ROOM = 1, EARTH = 2;
 const Y = { PAVE: 0, WELL: 1, CISTERN: 2, OVEN: 3, LAUNDRY: 4, COOP: 5, VEG: 6, OLIVE: 7, VINE: 8, BENCH: 9, SHED: 10, POTS: 11, NETS: 12, CITRUS: 13, GARDEN: 14 }, NY = 15;
@@ -127,8 +129,9 @@ const BOUND_STYLE = {
   italian_amalfi:   [1.0, 1.0, 1.0, 0.6, 0.9, 1.0, 2.0, 1.4],
   italian_ligurian: [1.0, 0.8, 1.0, 0.9, 1.3, 1.0, 1.5, 1.4],
   hydra_stone:      [1.0, 1.0, 1.0, 2.0, 0.7, 0.6, 1.0, 0.6],
+  dalmatian_stone:  [1.0, 1.0, 1.0, 2.2, 0.4, 0.5, 0.8, 0.2],
 };
-const VINE_CHANCE = { greek_cycladic: 0.25, italian_amalfi: 0.4, italian_ligurian: 0.35, hydra_stone: 0.25 };
+const VINE_CHANCE = { greek_cycladic: 0.25, italian_amalfi: 0.4, italian_ligurian: 0.35, hydra_stone: 0.25, dalmatian_stone: 0.3 };
 
 const _mask = (list) => list.reduce((m, i) => m | (1 << i), 0);
 const _ban = (t, a, b) => { t[a] &= ~(1 << b); };
@@ -176,7 +179,7 @@ class Site {
     this.entrance = Math.max(0, EDGE_NAMES.indexOf(p.entranceEdge ?? 'S'));
     this.links = [];
     for (const e of p.links || []) { const k = EDGE_NAMES.indexOf(e); if (k >= 0 && !this.links.includes(k)) this.links.push(k); }
-    this.faceSlots = []; this.roofSlots = []; this.door = [-1, -1, 0, 0]; this.modules = []; this.downhill = 0; this.stairCell = [-1, -1]; this.stepped = new Set();
+    this.faceSlots = []; this.roofSlots = []; this.door = [-1, -1, 0, 0]; this.modules = []; this.downhill = 0; this.stairCell = [-1, -1]; this.stepped = new Set(); this.towerCell = [-1, -1];
     this.ground_();
   }
   ground_() {
@@ -245,6 +248,7 @@ function _massing(b) {
   if (b.type === 'house' && b.style === 'italian_amalfi' && size[0] * size[1] >= 4 && r.randf() < 0.35) storeys = 3;
   if (b.type === 'house' && b.style === 'italian_ligurian') storeys = r.randf() < 0.75 ? 3 : 4;
   if (b.type === 'house' && b.style === 'hydra_stone') storeys = 2;
+  if (b.type === 'house' && b.style === 'dalmatian_stone') storeys = r.randf() < 0.5 ? 3 : 2;
   for (let y = lo[1]; y < hi[1]; y++) for (let x = lo[0]; x < hi[0]; x++) {
     const i = b.at(x, y); b.room[i] = 1; b.top[i] = Math.min(b.step[i] + storeys, MAX_LEVEL);
   }
@@ -377,7 +381,8 @@ function _roofs(b) {
   }
   const n = b.roofSlots.length, domains = new Int32Array(n), weights = [], base = ROOF_WEIGHTS[b.style];
   let domeSlot = -1;
-  if (b.type === 'chapel') {
+  const dalmatian = b.style === 'dalmatian_stone';
+  if (b.type === 'chapel' && !dalmatian) {
     let far = -Infinity;
     for (let s = 0; s < n; s++) {
       const k = -(b.roofSlots[s][0] * DIRS[b.entrance][0] + b.roofSlots[s][1] * DIRS[b.entrance][1]);
@@ -395,9 +400,9 @@ function _roofs(b) {
     }
     if (!overlooked) w[R.PERGOLA] *= 0.25; else w[R.TERRACE] *= 1.5;
     if (!overlooked && !lowerSide && top <= 1) w[R.FLAT] *= 1.5;
-    if (b.type === 'chapel') w = [0, 0, longX ? 1 : 0, longX ? 0 : 1, 0, 0, 0, 0, 0];
+    if (b.type === 'chapel') w = dalmatian ? [0, 0, 0, 0, 0, 0, 0, longX ? 1 : 0, longX ? 0 : 1] : [0, 0, longX ? 1 : 0, longX ? 0 : 1, 0, 0, 0, 0, 0];
     else if (b.type === 'workshop' || b.type === 'harbor_shed') {
-      const pitched = b.style === 'italian_ligurian' || b.style === 'hydra_stone', along = 3;
+      const pitched = ['italian_ligurian', 'hydra_stone', 'dalmatian_stone'].includes(b.style), along = 3;
       w = [0.3, 0.3, pitched || !longX ? 0 : along, pitched || longX ? 0 : along, 0, 0, b.type === 'workshop' ? 0.2 : 0,
         pitched && longX ? along : 0, pitched && !longX ? along : 0];
     } else if (b.type === 'farmhouse') w[R.CHIMNEY] *= 2;
@@ -442,7 +447,8 @@ function _dress(b) {
     }
     if (best >= 0) b.add('link_arch', best % b.w, Math.trunc(best / b.w), b.step[best], e);
   }
-  if (b.type === 'chapel' && b.door[0] >= 0) {
+  if (b.towerCell[0] >= 0) b.add('bell_tower', b.towerCell[0], b.towerCell[1], b.step[b.at(b.towerCell[0], b.towerCell[1])], b.door[3]);
+  else if (b.type === 'chapel' && b.door[0] >= 0) {
     const i = b.at(b.door[0], b.door[1]);
     b.add('bell_gable', b.door[0], b.door[1], b.top[i], b.door[3]);
   }
@@ -451,6 +457,22 @@ function _dress(b) {
     if (b.room[i] === 0 && b.court[i] === 0) continue;
     const rise = b.origin + b.step[i] * STOREY - b.ground[i];
     if (rise > -0.05) b.add('plinth', x, y, b.step[i], 0, { height: rise + PLINTH_SINK, scaleY: rise + PLINTH_SINK });
+  }
+}
+
+// A Dalmatian chapel's campanile: a court cell beside the church, not the
+// gate's nor before the door, nearest the door.
+function _towerSite(b, clear, key) {
+  if (b.type !== 'chapel' || b.style !== 'dalmatian_stone' || b.door[0] < 0) return;
+  let best = Infinity;
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+    const i = b.at(x, y);
+    if (b.court[i] === 0 || clear.has(key(x, y))) continue;
+    let beside = false;
+    for (let d = 0; d < 4; d++) { const nx = x + DIRS[d][0], ny = y + DIRS[d][1]; if (b.inside(nx, ny) && b.room[b.at(nx, ny)] === 1) beside = true; }
+    if (!beside) continue;
+    const k = Math.hypot(x - b.door[0], y - b.door[1]);
+    if (k < best) { best = k; b.towerCell = [x, y]; }
   }
 }
 
@@ -472,6 +494,7 @@ function _yard(b) {
   clear.add(key(b.stairCell[0], b.stairCell[1]));
   const gate = _gateSlot(b);
   if (gate) clear.add(key(gate[0], gate[1]));
+  _towerSite(b, clear, key);
   for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
     const i = b.at(x, y);
     if (b.court[i] === 0) continue;
@@ -494,9 +517,10 @@ function _yard(b) {
     if (b.style === 'italian_amalfi' || b.style === 'italian_ligurian') { w[Y.CITRUS] *= 2.5; w[Y.VINE] *= 1.5; }
     else if (b.style === 'greek_cycladic') { w[Y.OVEN] *= 1.6; w[Y.CISTERN] *= 1.5; w[Y.CITRUS] *= 0.4; }
     else if (b.style === 'hydra_stone') { w[Y.WELL] *= 1.5; w[Y.CISTERN] *= 1.8; w[Y.CITRUS] *= 0.5; }
+    else if (b.style === 'dalmatian_stone') { w[Y.WELL] *= 1.2; w[Y.CISTERN] *= 1.8; w[Y.OLIVE] *= 1.5; w[Y.VINE] *= 1.3; w[Y.CITRUS] *= 0.5; }
     let dom = (1 << NY) - 1;
     if (clear.has(key(x, y)) || b.walk[i] === 1) dom = b.garden[i] === 0 ? _mask([Y.PAVE, Y.POTS]) : _mask([Y.GARDEN, Y.POTS]);
-    if (x === b.stairCell[0] && y === b.stairCell[1]) dom = _mask([Y.PAVE]);
+    if ((x === b.stairCell[0] && y === b.stairCell[1]) || (x === b.towerCell[0] && y === b.towerCell[1])) dom = _mask([Y.PAVE]);
     if (b.walk[i] === 1 && b.garden[i] === 0) dom = _mask([Y.PAVE, Y.POTS]);
     for (const k of [Y.PAVE, Y.GARDEN, Y.POTS]) if (dom & (1 << k) && w[k] <= 0) w[k] = 0.5;
     domains.push(dom); weights.push(w);
@@ -631,12 +655,14 @@ const TYPE_FOR = { house: 'house', farmhouse: 'farmhouse', workshop: 'workshop',
 const WHITES = ['#f6f3ec', '#f3efe6', '#f8f6f1', '#efebe2'], ACCENTS = ['#efdcb4', '#e3ecf0', '#f0d9d2'];
 const LIGURIAN = ['#e3b04b', '#e7a3a0', '#f1d36b', '#a9cdb8', '#e9c07a', '#d98f72', '#f0d8a8'];
 const HYDRA = ['#d6d0c3', '#dcd6c9', '#cfc8ba', '#e2dccf', '#f0ebe1'];
+const DALMATIAN = ['#e4ddcc', '#dcd4c1', '#d6cdb8', '#ebe5d6', '#cfc6b1', '#e0d6c0'];
 const PASTELS = ['#e8c27a', '#e6a99a', '#f0e2c0', '#f2d27c', '#e9b48a', '#f3ead8', '#dcc7a0'];
 export function tint(style, seed) {
   const r = _rng(seed, 'tint'), pick = (a) => a[r.randi() % a.length];
   if (style === 'italian_amalfi') return pick(PASTELS);
   if (style === 'italian_ligurian') return pick(LIGURIAN);
   if (style === 'hydra_stone') return pick(HYDRA);
+  if (style === 'dalmatian_stone') return pick(DALMATIAN);
   if (r.randf() < 0.1) return pick(ACCENTS);
   return pick(WHITES);
 }

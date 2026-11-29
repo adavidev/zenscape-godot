@@ -8,7 +8,7 @@
 
 export const TERRAIN = ['sea', 'beach', 'cliff', 'terrace', 'buildable', 'rock', 'harbor'];
 export const VEGETATION = ['none', 'olive', 'cypress', 'maquis', 'vineyard', 'stone_pine', 'prickly_pear', 'wheat'];
-export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone'];
+export const STYLE = ['greek_cycladic', 'italian_amalfi', 'italian_ligurian', 'hydra_stone', 'dalmatian_stone'];
 export const SHAPES = ['round', 'long', 'twin', 'caldera'];
 // Shapes only asked for by name (never picked from the seed, so old bakes keep theirs).
 export const NAMED_SHAPES = ['archipelago', 'adriatic'];
@@ -446,9 +446,10 @@ export function generateIsland(opts = {}) {
     const dx = x / (W - 1) - 0.5, dy = y / (H - 1) - 0.5;
     const side = (dx * cdx + dy * cdy) / 0.5 + N.fbm(x * 0.02 + 7, y * 0.02 + 7, 2) * 0.25;
     const i = y * W + x;
-    // The Dalmatian towns: grey limestone, terracotta roofs (Hvar, Korcula,
-    // Trogir), with patches of the Venetian towns' coloured fronts (Rovinj).
-    if (isAdriatic) style[i] = N.fbm(x * 0.03 + 91, y * 0.03 - 17, 2) > 0.18 ? S.italian_ligurian : S.hydra_stone;
+    // The Dalmatian towns (dalmatian_stone: dressed limestone, green shutters,
+    // terracotta roofs, campanili; Hvar, Korcula, Trogir), with patches of the
+    // Venetian towns' coloured fronts (Rovinj).
+    if (isAdriatic) style[i] = N.fbm(x * 0.03 + 91, y * 0.03 - 17, 2) > 0.18 ? S.italian_ligurian : S.dalmatian_stone;
     else if (side > 0.2) style[i] = S.greek_cycladic;
     else if (side < -0.25) style[i] = S.italian_amalfi;
     else style[i] = flankSign(x, y) > 0 ? S.italian_ligurian : S.hydra_stone;
