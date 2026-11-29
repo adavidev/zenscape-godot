@@ -108,6 +108,8 @@ var _frame_worst := 0.0
 var _hitches: Array[float] = []
 var _pace_log_t := 0.0
 var _hud_t := 0.0
+## The 3D's scale following the GPU (the flight's), or null with the plain look.
+var _dynamic_res: RefCounted
 var ship_helm: Node3D
 var _flash := ""
 var _flash_t := 0.0
@@ -190,6 +192,21 @@ func _ready() -> void:
 func _build_world(plain: bool) -> void:
 	var stamped := WorldProfile.wanted_id() == "mediterranean" and "mediterranean" in WorldProfile.ids() and not "--stand-in" in LaunchArgs.user_args()
 	if not plain:
+		# The flight's own frame budget: its graphics preset and frame cap, the
+		# 3D at 75% of native under the player's settings, and dynamic resolution
+		# stepping it down while the GPU can't hold the cap. Without these the
+		# engine's sky, sea and clouds draw at full Retina size (~15 fps on an M5 Air).
+		var GraphicsPreset := preload("res://scripts/graphics_preset.gd")
+		var GameSettings := preload("res://scripts/endless/ui/game_settings.gd")
+		GraphicsPreset.begin()
+		Engine.max_fps = GameSettings.frame_cap(GraphicsPreset.fps())
+		var rr := preload("res://scripts/render_resolution.gd")
+		rr.native_scale = 0.75
+		rr.apply(get_tree().root, rr.load_cap())
+		GameSettings.begin()
+		_dynamic_res = preload("res://scripts/endless/dynamic_resolution.gd").new()
+		_dynamic_res.begin(get_tree().root)
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 		look = preload("res://scripts/endless/endless_look.gd").new()
 		add_child(look)
 		look.setup(map.seed)
@@ -661,6 +678,7 @@ func _process(delta: float) -> void:
 	if cover != null: cover.step(eye)
 	_update_ghost()
 	_pace(delta)
+	if _dynamic_res != null: _dynamic_res.tick(delta)
 	# The HUD's counts walk the villagers, fleet and harbours (~6 ms at day 25),
 	# so it is redrawn four times a second, not every frame.
 	_hud_t -= delta
@@ -888,7 +906,8 @@ func _pace(delta: float) -> void:
 	_pace_log_t += delta
 	if _pace_log_t >= 30.0:
 		_pace_log_t = 0.0
-		print("island city: frames %d fps, worst %.0f ms, %d hitches over %d ms in the last minute" % [Engine.get_frames_per_second(), _frame_worst, _hitches.size(), int(HITCH_MS)])
+		var gpu := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+		print("island city: frames %d fps, worst %.0f ms, %d hitches over %d ms in the last minute, gpu %.1f ms, 3D at %d%%" % [Engine.get_frames_per_second(), _frame_worst, _hitches.size(), int(HITCH_MS), gpu, roundi(get_viewport().scaling_3d_scale * 100.0)])
 		_frame_worst = 0.0
 
 func _update_hud() -> void:
@@ -916,7 +935,7 @@ func _update_hud() -> void:
 			fleet.docks().size(), fleet.waiting.size(), fleet.riders_flown, fleet.trade_runs, int(fleet.coin_earned)]
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\nBattleships %d on patrol   N takes command" % navy.ships.size()
-	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
+	_hud.text += "\nFrames %d fps   hitches %d in the last minute   3D at %d%%" % [Engine.get_frames_per_second(), _hitches.size(), roundi(get_viewport().scaling_3d_scale * 100.0)]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()
 		_hud.text += "\nHarbours %d   Works %d / %d built (%d reinforced)   Sheltered water %d m²   Cement %d" % [
