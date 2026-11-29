@@ -44,8 +44,11 @@ const SHOAL := 14.0              ## m of water a battleship wants under her
 const BERTH_EVERY := 8.0
 ## The run-in: how far out along the berth's line she lines up (m).
 const RUN_IN := 330.0
-## Mooring lines: stiffness, damping, slack, most a line holds (all per tonne of ship).
-const LINE := Vector4(17.0, 60.0, 1.0, 200.0)
+## Most ships alongside the quays at once.
+const QUAY_SHIPS := 8
+## Mooring lines: stiffness, damping, slack, most a line holds (all per tonne
+## of ship: she surges on them with a period of about 25 s, well damped).
+const LINE := Vector4(60.0, 300.0, 0.5, 300.0)
 ## Sea reads a physics step for the whole fleet.
 const SAMPLE_BUDGET := 10
 ## The breeze (m/s) when the look gives only its direction.
@@ -73,6 +76,7 @@ var _cursor := 0
 var _patrol := {}
 var _roads := Vector3.ZERO
 var _names := {}
+var _slot_cache := {}
 
 func setup(island_map: RefCounted, engine_look: Node3D = null) -> void:
 	look = engine_look
@@ -147,6 +151,7 @@ func spawn_fleet(near: Vector3, fleet: Array = Types.FLEET, seed_v := 1890) -> i
 			_let_go(s)
 			s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(sp.role))
 			placed += 1
+	fill_quays(true)
 	return placed
 
 ## The first battleships' squadron as before (tests, studies): `count` in
@@ -483,7 +488,8 @@ func _errand(s: Dictionary) -> void:
 	# The roads stay mostly at anchor: no more than a quarter of them out at once.
 	var away := 0
 	for o in ships:
-		if String(o.order.get("kind", "")) != "anchor": away += 1
+		var ok := String(o.order.get("kind", ""))
+		if ok != "anchor" and ok != "berth": away += 1
 	if away >= maxi(ships.size() / 4, 1):
 		s.t_next = rng.randf_range(30.0, 90.0)
 		return
@@ -498,7 +504,7 @@ func _errand(s: Dictionary) -> void:
 				s.order = {"kind": "anchor"}
 				s.t_next = _wait(role)
 				return
-			var slot := _free_slot(b.hull) if rng.randf() < 0.4 else {}
+			var slot := _free_slot_for(s) if rng.randf() < 0.4 else {}
 			if not slot.is_empty():
 				s.order = {"kind": "berth", "slot": slot, "phase": "approach", "until": clock + rng.randf_range(180.0, 420.0)}
 			elif not _patrol.is_empty():
@@ -508,7 +514,7 @@ func _errand(s: Dictionary) -> void:
 				s.order = {"kind": "anchor"}
 				s.t_next = _wait(role)
 		"merchant":
-			var slot := _free_slot(b.hull) if b.has_engine() and rng.randf() < 0.6 else {}
+			var slot := _free_slot_for(s) if b.has_engine() and rng.randf() < 0.6 else {}
 			if not slot.is_empty():
 				s.order = {"kind": "berth", "slot": slot, "phase": "approach", "until": clock + rng.randf_range(150.0, 360.0)}
 			else:
@@ -719,7 +725,7 @@ func berth_slots(hull: RefCounted) -> Array:
 		var t := Vector3(-face.z, 0.0, face.x)
 		for along: Vector3 in [t, -t]:
 			if _fits(centre, along, hull):
-				out.append({"centre": centre, "along": along, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length})
+				out.append({"centre": centre, "along": along, "face": face, "key": "%d,%d" % [(bt.cell as Vector2i).x, (bt.cell as Vector2i).y], "length": hull.length, "run": run_in(hull)})
 				break
 	return out
 
@@ -735,18 +741,35 @@ func _fits(c: Vector3, along: Vector3, hull: RefCounted) -> bool:
 			if not passable(p.x, p.z, need): return false
 		f += 10.0
 	var d := half
-	while d <= RUN_IN:
+	while d <= run_in(hull):
 		for x: float in [-hull.beam * 0.55, hull.beam * 0.55]:
 			var p := c - along * d + n * x
 			if not passable(p.x, p.z, need + 1.0): return false
 		d += 20.0
 	return true
 
-## A free slot for a hull nearest the roads, not near one another ship holds.
-func _free_slot(hull: RefCounted) -> Dictionary:
+## How far out along a berth's line a hull lines up for it (m).
+static func run_in(hull: RefCounted) -> float:
+	return clampf(float(hull.length) * 4.0, 70.0, RUN_IN)
+
+## berth_slots for a kind, kept for BERTH_EVERY s (the quays change slowly).
+func _slots_of(s: Dictionary) -> Array:
+	var k := String(s.kind)
+	var c: Array = _slot_cache.get(k, [])
+	if c.is_empty() or clock - float(c[0]) > BERTH_EVERY:
+		c = [clock, berth_slots(s.body.hull)]
+		_slot_cache[k] = c
+	return c[1]
+
+## A free slot for a ship nearest the roads, not near one another ship holds.
+func _free_slot_for(s: Dictionary) -> Dictionary:
+	return _free_slot(s.body.hull, _slots_of(s))
+
+func _free_slot(hull: RefCounted, slots: Array = []) -> Dictionary:
 	var best := {}
 	var bd := INF
-	for sl: Dictionary in berth_slots(hull):
+	if slots.is_empty(): slots = berth_slots(hull)
+	for sl: Dictionary in slots:
 		var taken := false
 		for s in ships:
 			if String(s.order.get("kind", "")) != "berth": continue
@@ -766,22 +789,73 @@ func _check_berths() -> void:
 		var o: Dictionary = s.order
 		if String(o.get("kind", "")) != "berth" or String(o.phase) == "unmoor": continue
 		var still := false
-		for sl: Dictionary in berth_slots(s.body.hull):
+		for sl: Dictionary in _slots_of(s):
 			if sl.key == o.slot.key: still = true
 		if not still: _home(s)
+	fill_quays(false)
 
-## One step of coming alongside (approach, run in, moored), and leaving.
+## The harbour's own boats and small traders lie alongside its quays: each
+## check one anchored ship (fishing boats first, then the small craft) is sent
+## in to a free berth that fits her, up to QUAY_SHIPS alongside at once.
+## `now` puts her there at once, made fast (at spawn).
+func fill_quays(now: bool) -> int:
+	if harbours == null: return 0
+	if now: _slot_cache.clear()
+	var at_quay := count_order("berth")
+	var order := ["fishing", "merchant", "yacht", "navy"]
+	var looks := 0
+	var placed := 0
+	for role: String in order:
+		for s in ships:
+			if at_quay >= QUAY_SHIPS: return placed
+			if String(s.role) != role or String(s.order.get("kind", "")) != "anchor": continue
+			if role == "navy" or (role != "fishing" and float(s.body.hull.length) > 40.0 and not s.body.has_engine()): continue
+			if not now and float(s.t_next) < 45.0: continue
+			# The slots are worked out per kind: a few kinds a check, not all.
+			looks += 1
+			if not now and looks > 2: return placed
+			var slot := _free_slot_for(s)
+			if slot.is_empty(): continue
+			s.erase("anchor")
+			var stay := rng.randf_range(600.0, 1500.0) if role == "fishing" else rng.randf_range(300.0, 700.0)
+			s.order = {"kind": "berth", "slot": slot, "phase": "approach", "until": clock + stay}
+			at_quay += 1
+			placed += 1
+			if now:
+				var b: RefCounted = s.body
+				var t: Vector3 = slot.along
+				b.place(slot.centre, atan2(-t.x, -t.z))
+				s.prev = b.transform()
+				s.cur = s.prev
+				s.order.phase = "moored"
+			else:
+				return placed
+	return placed
+
+## One step of coming alongside (approach, run in, moored), and leaving. A
+## ship with no engine is swept or towed in (a push ahead, `_drive`).
 func _berth_step(s: Dictionary, _dt: float) -> void:
 	var o: Dictionary = s.order
 	var b: RefCounted = s.body
 	var c: Vector3 = o.slot.centre
 	var t: Vector3 = o.slot.along
+	var run: float = float(o.slot.get("run", RUN_IN))
+	var L: float = b.hull.length
 	var p: Vector3 = b.pos
 	var rel := Vector3(p.x - c.x, 0.0, p.z - c.z)
 	var along := rel.dot(t)               # negative: short of the berth
 	var off := (rel - t * along).length()
 	b.sail_order = 0.0
 	match String(o.phase):
+		"approach" when L < 40.0:
+			# A boat turns short: make for the run-in's start, then run in.
+			var start := c - t * run
+			var to := Vector3(start.x - p.x, 0.0, start.z - p.z)
+			_steer_to(b, _clear_course(b, atan2(-to.x, -to.z)))
+			_drive(b, 2 if to.length() > run * 2.0 else 1)
+			if to.length() < maxf(L * 1.5, 25.0): o.phase = "run_in"
+			if not o.has("since"): o.since = clock
+			if clock - float(o.since) > 600.0: _home(s)     # cannot get in
 		"approach":
 			# Get onto the berth's line well out, heading in along it: follow
 			# the line from behind; if she is past the run-in's start facing
@@ -789,51 +863,83 @@ func _berth_step(s: Dictionary, _dt: float) -> void:
 			var fwd: Vector3 = -(b.basis() as Basis).z
 			var aligned := Vector2(fwd.x, fwd.z).normalized().dot(Vector2(t.x, t.z)) > cos(deg_to_rad(35.0))
 			var aim: Vector3
-			if along < -RUN_IN - 60.0 or aligned:
-				aim = c + t * minf(along + 260.0, -RUN_IN * 0.5)
+			if along < -run - 60.0 or aligned:
+				aim = c + t * minf(along + run * 0.8, -run * 0.5)
 			else:
-				aim = c - t * (RUN_IN + 300.0) + (o.slot.face as Vector3) * 450.0
+				aim = c - t * (run * 1.9) + (o.slot.face as Vector3) * run * 1.4
 			var to := Vector3(aim.x - p.x, 0.0, aim.z - p.z)
 			_steer_to(b, _clear_course(b, atan2(-to.x, -to.z)))
-			b.ring(2 if along < -RUN_IN - 300.0 else 1)
-			if aligned and off < 60.0 and along > -RUN_IN - 40.0: o.phase = "run_in"
+			_drive(b, 2 if along < -run * 1.9 else 1)
+			if aligned and off < maxf(L * 0.5, 20.0) and along > -run - 40.0: o.phase = "run_in"
 			if not o.has("since"): o.since = clock
 			if clock - float(o.since) > 420.0: _home(s)     # cannot get in
 		"run_in":
-			var aim := c + t * minf(along + 140.0, 0.0)
+			var aim := c + t * minf(along + minf(140.0, run * 0.45), 0.0)
 			var to := Vector3(aim.x - p.x, 0.0, aim.z - p.z)
-			var want := atan2(-t.x, -t.z) if to.length() < 20.0 else atan2(-to.x, -to.z)
+			var want := atan2(-t.x, -t.z) if to.length() < maxf(L * 0.2, 6.0) else atan2(-to.x, -to.z)
 			_steer_to(b, want)
 			var left := -along
 			var v_want := clampf(left * 0.022, 0.0, 4.0)
 			var v: float = b.speed_ahead()
-			if v > v_want + 0.6: b.ring(-1 if v > v_want + 1.5 else 0)
-			elif v < v_want - 0.5: b.ring(1)
-			else: b.ring(0)
-			if left < 45.0 and absf(v) < 1.6:
+			if L < 40.0:
+				_warp(b, c + t * minf(along + 10.0, 3.0), clampf(left * 0.05, 0.5, 1.6))
+			elif b.grounded > 0.0: _drive(b, -1)              # touched: back off
+			elif v > v_want + 0.6: _drive(b, -1 if v > v_want + 1.5 else 0)
+			elif v < v_want - 0.5: _drive(b, 1)
+			else: _drive(b, 0)
+			if clock - float(o.get("since", clock)) > 900.0: _home(s)
+			if left < maxf(L * 0.4, 12.0) + (6.0 if L < 40.0 else 0.0) and absf(v) < (1.0 if L < 40.0 else 1.6):
 				o.phase = "moored"
 				o.until = clock + float(o.get("stay", 240.0)) if not o.has("until") else maxf(float(o.until), clock + 120.0)
-			elif off > 140.0 or along > 60.0: o.phase = "approach"
+			elif off > maxf(L * 1.2, 40.0) or along > maxf(L * 0.5, 20.0): o.phase = "approach"
 		"moored":
-			b.ring(0)
+			_drive(b, 0)
 			b.rudder_order = 0.0
-			var half: float = b.hull.length * 0.38
+			var half: float = L * 0.38
 			_line(b, Vector3(0.0, 1.0, -half), c + t * half)
 			_line(b, Vector3(0.0, 1.0, half), c - t * half)
-			if off > 60.0 or absf(along) > 90.0: o.phase = "approach"   # torn away
+			_line(b, Vector3.ZERO, c)                     # breast line
+			if L < 40.0: _warp(b, c, 0.3)                 # a boat is made fast close
+			if off > maxf(L * 0.5, 25.0) or absf(along) > maxf(L * 0.75, 30.0): o.phase = "approach"   # torn away
 			elif clock > float(o.get("until", INF)): o.phase = "unmoor"
 		"unmoor":
 			# Back out astern along the line she came in by, then home.
 			var want := atan2(-t.x, -t.z)
 			var err := wrapf(want - b.yaw(), -PI, PI)
 			b.rudder_order = clampf(1.2 * err, -Warship.RUDDER_MAX, Warship.RUDDER_MAX)
-			b.ring(-1)
-			if along < -b.hull.length * 1.6: _home(s)
+			_drive(b, -1)
+			if along < -L * 1.6 - 10.0: _home(s)
+
+## A boat warped in along the quay: hauled toward `to` at `speed` m/s by
+## lines and sweeps (a pull on her that closes on that velocity).
+func _warp(b: RefCounted, to: Vector3, speed: float) -> void:
+	b.sail_order = 0.0
+	var d := Vector3(to.x - b.pos.x, 0.0, to.z - b.pos.z)
+	var want := d.normalized() * minf(speed, d.length() * 0.3)
+	var v: Vector3 = b.vel
+	var dv := want - Vector3(v.x, 0.0, v.z)
+	b.add_force_at(dv.limit_length(1.0) * b.mass * 0.25, b.pos)
+
+## Way on her for the berthing: the telegraph on a steamer; a sailer furls
+## and is swept or towed (a push along her keel as the telegraph would give).
+func _drive(b: RefCounted, tel: int) -> void:
+	if b.has_engine():
+		b.ring(tel)
+		return
+	b.sail_order = 0.0
+	var share: float = Warship.THROTTLE[clampi(tel, -2, 4) + 2]
+	if absf(share) < 0.01: return
+	var fwd: Vector3 = -(b.basis() as Basis).z
+	fwd.y = 0.0
+	b.add_force_at(fwd.normalized() * b.mass * 0.2 * share, b.pos)
 
 ## A mooring line from a point on her (body frame) to a bollard ashore:
 ## pulls only when taut, along the water, damped by how fast it stretches.
 func _line(b: RefCounted, on: Vector3, bollard: Vector3) -> void:
 	var at: Vector3 = b.to_world(on)
+	# Pulled at the height of her centre of mass, so a line never heels a
+	# light boat over (fairleads are low on the hull anyway).
+	at.y = (b.pos as Vector3).y
 	var d := Vector3(bollard.x - at.x, 0.0, bollard.z - at.z)
 	var len := d.length()
 	if len <= LINE.z or len < 1e-3: return
