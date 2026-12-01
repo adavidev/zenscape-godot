@@ -511,6 +511,10 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	share = float(world.flora_value("grass",share))
 	flowers = bool(world.flora_value("flowers",flowers))
 	tall = clampf(float(world.flora_value("grass_tall",tall)),0.25,6.0)
+	# A world's own reach for the tufts (its flora `grass_range`, m: where the
+	# far ring ends, the others scaled with it; 0: LOD as it is).
+	var reach := float(world.flora_value("grass_range",0.0))
+	if reach > 0.0: lod = LOD*(maxf(reach,20.0)/LOD.w)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--grass="): share = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a.begins_with("--grass-range="):
@@ -1138,6 +1142,18 @@ func set_enabled(on: bool) -> void:
 			layer.queue.clear()
 			layer.wanted.clear()
 		_forget_done()
+	_planned_at = Vector3.INF
+
+## Grows again every cell over the world rect (x, z, w, d), as the land under
+## it changed (a city building put down or taken up): its cells are freed and
+## asked for again at the next plan.
+func regrow(area: Rect2) -> void:
+	for layer: Layer in layers:
+		for key: Vector2i in layer.cells.keys():
+			var r := Rect2(key.x*CELL,key.y*CELL,CELL,CELL)
+			if r.intersects(area,true): _free(layer,key)
+	_drop_standing()
+	_forget_done()
 	_planned_at = Vector3.INF
 
 ## The prefetch from the flight's velocity (m/s): PREFETCH s of its level

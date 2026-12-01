@@ -195,8 +195,9 @@ func bake(field: RefCounted) -> void:
 		var hollow := smoothstep(-2.0,-HOLLOW,rise)
 		var high := smoothstep(sea_y+40.0,sea_y+400.0,h)
 		raw[k] = 0.38+0.55*ridge+0.3*high+0.45*open[k]-0.4*hollow
-	if forest_shelter > 0.0:
-		_bake_forest(field)
+	if forest_shelter > 0.0: _bake_forest(field)
+	# (A world without woods leaves `forest` empty: no lee to take off.)
+	if forest_shelter > 0.0 and forest.size() == n*n:
 		var lee := _blur(forest,FOREST_REACH)
 		for k in n*n:
 			if water[k] == 0: raw[k] -= forest_shelter*lee[k]

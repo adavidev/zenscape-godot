@@ -245,8 +245,23 @@ const KNOB_DEFAULTS := {"sea_fft":0,"fft_sizes":Vector3(250.0,37.0,5.7),"fft_foa
 func height_at(x: float, z: float) -> float:
 	if int(_knob("sea_body")) == 0: return 0.0
 	var surge := surge_at(x,z)
-	if _native_swell(): return _swell.height_at(surge.x,surge.y,_now)+surge.z
-	return gd_height_at(surge.x,surge.y)+surge.z
+	var hush := 1.0-lee_at(x,z)*0.92
+	if _native_swell(): return (_swell.height_at(surge.x,surge.y,_now)+surge.z)*hush
+	return (gd_height_at(surge.x,surge.y)+surge.z)*hush
+
+## A harbour's still water (the island city's harbours.gd): its calm map
+## for the shader (`lee_map` at `at`: x, z of its corner, its width and
+## depth in m) and the object whose `calm_at(x, z)` the CPU reads.
+var lee_source: Object = null
+
+func set_lee(map: Texture2D, at: Vector4, source: Object = null) -> void:
+	material.set_shader_parameter("lee_map",map)
+	material.set_shader_parameter("lee_at",at)
+	lee_source = source
+
+## How still a harbour keeps the sea at `x`,`z` (0 open sea, 1 a closed basin).
+func lee_at(x: float, z: float) -> float:
+	return float(lee_source.calm_at(x,z)) if lee_source != null else 0.0
 
 ## `height_at`'s loop here.
 func gd_height_at(x: float, z: float) -> float:
