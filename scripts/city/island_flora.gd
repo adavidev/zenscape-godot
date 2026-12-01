@@ -15,11 +15,23 @@ extends Node3D
 ## building's ground cleared: the plants on its cells go and their blocks are
 ## redrawn). Felled cells regrow after REGROW sim days unless built on.
 ##
+## The trees and the maquis are painted cards (shaders/island_canopy.gdshader):
+## a trunk and a crown of leaf clumps that turn to the eye, each clump a
+## painted cluster of leaf dabs from a small atlas made here at start
+## (`_leaf_atlas`). A tree among others spreads its crown wider (and the scrub
+## among them grows up into an understorey), so a wood reads as one lumpy
+## canopy, and each tree takes a tint from a slow drift
+## over the island (greener here, yellower there), as in the Adriatic woods.
+##
 ## Flags: --no-flora (none drawn), --flora=X (how many of each cell's plants
-## stand, 1).
+## stand, 1), --trees=old (the faceted lump trees from before the cards).
 
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const SHADER := preload("res://shaders/island_flora.gdshader")
+const CANOPY := preload("res://shaders/island_canopy.gdshader")
+## The kinds drawn as painted cards (unless --trees=old).
+const CARDED := ["olive", "cypress", "stone_pine", "maquis"]
+const TREES := ["olive", "cypress", "stone_pine"]
 
 const BLOCK := 48
 const NEAR := 420.0
@@ -43,12 +55,15 @@ var _meshes := {}          # kind -> [near Mesh, far Mesh, per-cell count, sway]
 var _mats := {}
 var _density := 1.0
 var _sim: RefCounted
+var _cards := true
+static var _atlas: ImageTexture
 
 func setup(island: RefCounted) -> void:
 	name = "Flora"
 	map = island
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--flora="): _density = clampf(a.get_slice("=", 1).to_float(), 0.0, 3.0)
+		if a == "--trees=old": _cards = false
 	kinds = map.vegetation.duplicate()
 	_build_meshes()
 	if "--no-flora" in LaunchArgs.user_args(): return
@@ -148,11 +163,33 @@ func _regrow(now: float) -> void:
 func _block_of(c: Vector2i) -> Vector2i:
 	return Vector2i(c.x / BLOCK, c.y / BLOCK)
 
+## How wooded round `c` is: the share of its eight neighbours that hold a
+## tree or scrub (0..1).
+func _wooded(c: Vector2i) -> float:
+	var n := 0
+	for d: Vector2i in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]:
+		var k := c + d
+		if not map.inside(k): continue
+		var v := kinds[map.index(k)]
+		if v != 0 and v < map.vegetation_names.size() and map.vegetation_names[v] in CARDED: n += 1
+	return n / 8.0
+
+## A tree's tint: a slow drift over the island between a cool deep green and
+## a warm yellower one, and a little of its own.
+static func _tint(wx: float, wz: float, r1: float, r2: float) -> Color:
+	var drift := 0.5 + 0.3 * sin(wx * 0.011 + sin(wz * 0.007) * 2.0) * cos(wz * 0.013 - wx * 0.004) + 0.2 * sin(wx * 0.031 + wz * 0.027)
+	var warm := Color(1.12, 1.07, 0.82)
+	var cool := Color(0.86, 0.97, 0.96)
+	var c := cool.lerp(warm, clampf(drift + (r1 - 0.5) * 0.35, 0.0, 1.0))
+	var b := 0.9 + 0.2 * r2
+	return Color(c.r * b, c.g * b, c.b * b, 1.0)
+
 func _draw_block(key: Vector2i) -> void:
 	if _blocks.has(key):
 		(_blocks[key] as Node).queue_free()
 		_blocks.erase(key)
 	var per := {}   # kind -> Array[Transform3D]
+	var tints := {} # kind -> Array[Color] (the carded kinds' tree tints)
 	var x0 := key.x * BLOCK
 	var y0 := key.y * BLOCK
 	var cs: float = map.cell_size
@@ -186,9 +223,19 @@ func _draw_block(key: Vector2i) -> void:
 					var gz: float = map.ground_y(wx, wz + 1.0) - map.ground_y(wx, wz - 1.0)
 					yaw = atan2(gx, gz) + PI * 0.5 if absf(gx) + absf(gz) > 0.05 else 0.0
 					s = 1.0
+				var carded := _cards and kind in CARDED
+				if carded:
+					# Among other trees the crown spreads to meet theirs.
+					# The scrub in a wood grows up into its understorey.
+					var near := _wooded(c)
+					s *= 1.0 + 0.5 * near
+					if kind == "maquis": s *= 1.0 + 1.1 * near
 				var basis := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + 0.2 * r1), s))
-				if not per.has(kind): per[kind] = []
+				if not per.has(kind):
+					per[kind] = []
+					tints[kind] = []
 				(per[kind] as Array).append(Transform3D(basis, Vector3(wx, gy - 0.15, wz)))
+				if carded: (tints[kind] as Array).append(_tint(wx, wz, r1, r2))
 	if per.is_empty(): return
 	var node := Node3D.new()
 	node.name = "Block%d_%d" % [key.x, key.y]
@@ -205,15 +252,23 @@ func _draw_block(key: Vector2i) -> void:
 		# plain far look sooner.
 		var near_end := NEAR * (0.3 if kind == "wheat" else (0.5 if kind in ["maquis", "prickly_pear", "vineyard"] else 0.8))
 		for lod in 2:
+			var carded := _cards and kind in CARDED
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = carded
 			mm.mesh = spec[lod]
 			mm.instance_count = list.size()
 			for n in list.size(): mm.set_instance_transform(n, (list[n] as Transform3D).translated(-centre))
+			if carded:
+				var tl: Array = tints[kind]
+				for n in list.size(): mm.set_instance_color(n, tl[n])
 			var mi := MultiMeshInstance3D.new()
 			mi.multimesh = mm
-			mi.material_override = _mats[kind]
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if lod == 0 and kind in ["olive", "cypress", "stone_pine"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if not carded: mi.material_override = _mats[kind]
+			# The carded trees' far look casts too (it starts inside the sun's
+			# shadow reach), or the near blocks read as dark squares.
+			var casts := kind in TREES and (lod == 0 or carded)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.visibility_range_begin = 0.0 if lod == 0 else near_end
 			mi.visibility_range_end = near_end if lod == 0 else (FAR if kind in ["olive", "cypress", "stone_pine", "wheat", "vineyard"] else FAR * 0.5)
 			mi.visibility_range_begin_margin = 20.0
@@ -244,6 +299,30 @@ func _build_meshes() -> void:
 	_meshes["prickly_pear"] = [_pear(lin.call(pear), false), _pear(lin.call(pear), true), 1, 0.15]
 	_meshes["vineyard"] = [_vines(lin.call(bark), lin.call(vine), false), _vines(lin.call(bark), lin.call(vine), true), 1, 0.4]
 	_meshes["wheat"] = [_wheat(lin.call(wheat_low), lin.call(wheat), false), _wheat(lin.call(wheat_low), lin.call(wheat), true), 4, 1.0]
+	if _cards:
+		var bark_l: Color = lin.call(bark)
+		var crown_mat := func(sway: float) -> ShaderMaterial:
+			var m := ShaderMaterial.new()
+			m.shader = CANOPY
+			m.set_shader_parameter("leaves", _leaf_atlas())
+			m.set_shader_parameter("sway", sway)
+			return m
+		# Deep Aleppo-pine and holm-oak greens, the olive's grey-green, the
+		# cypress almost black-green, the scrub olive-drab.
+		var specs := {
+			"olive": [Color(0.47, 0.53, 0.37), 0.5],
+			"cypress": [Color(0.19, 0.30, 0.15), 0.35],
+			"stone_pine": [Color(0.28, 0.40, 0.20), 0.3],
+			"maquis": [Color(0.35, 0.42, 0.21), 0.6],
+		}
+		for kind: String in specs:
+			var leaf: Color = lin.call(specs[kind][0])
+			var cm: ShaderMaterial = crown_mat.call(float(specs[kind][1]))
+			var trunk_mat := ShaderMaterial.new()
+			trunk_mat.shader = SHADER
+			trunk_mat.set_shader_parameter("sway", float(specs[kind][1]))
+			var per_cell: int = _meshes[kind][2]
+			_meshes[kind] = [_card_tree(kind, bark_l, leaf, false, trunk_mat, cm), _card_tree(kind, bark_l, leaf, true, trunk_mat, cm), per_cell, specs[kind][1]]
 	for kind: String in _meshes:
 		var m := ShaderMaterial.new()
 		m.shader = SHADER
@@ -414,3 +493,135 @@ static func _wheat(low: Color, top: Color, far: bool) -> ArrayMesh:
 			st.set_normal(Vector3.UP)
 			st.add_vertex(e[k])
 	return st.commit()
+
+# --- the painted cards ---------------------------------------------------------
+
+## A carded plant: its trunk (faceted, the flora shader) and its crown of leaf
+## clumps (the canopy shader), as one mesh of two surfaces.
+static func _card_tree(kind: String, bark: Color, leaf: Color, far: bool, trunk_mat: Material, crown_mat: Material) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var clumps: Array = []   # [centre, half size, (the way out of the crown)]
+	var crown := Vector3.ZERO
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(kind) + (1 if far else 0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	match kind:
+		"stone_pine":
+			# A tall leaning trunk under a broad, lumpy, flat-bottomed crown.
+			_trunk(st, Vector3.ZERO, Vector3(0.5, 4.6, 0.2), 0.33, 0.22, bark, 4 if far else 6)
+			if not far:
+				_trunk(st, Vector3(0.5, 4.4, 0.2), Vector3(1.7, 5.6, 0.6), 0.18, 0.1, bark, 4)
+				_trunk(st, Vector3(0.5, 4.4, 0.2), Vector3(-0.9, 5.5, -0.5), 0.18, 0.1, bark, 4)
+			crown = Vector3(0.5, 6.2, 0.2)
+			_ring(clumps, rng, crown, 3 if far else 9, 2.5, 0.8, 2.2 if far else 1.55)
+			if not far: _ring(clumps, rng, crown + Vector3(0, 0.7, 0), 3, 1.0, 0.3, 1.4)
+		"olive":
+			_trunk(st, Vector3.ZERO, Vector3(0.25, 1.3, 0.1), 0.3, 0.22, bark, 4 if far else 5)
+			if not far:
+				_trunk(st, Vector3(0.25, 1.3, 0.1), Vector3(0.9, 2.2, 0.4), 0.18, 0.11, bark, 4)
+				_trunk(st, Vector3(0.25, 1.3, 0.1), Vector3(-0.6, 2.1, -0.3), 0.16, 0.1, bark, 4)
+			crown = Vector3(0.15, 2.9, 0.05)
+			_ring(clumps, rng, crown, 2 if far else 6, 1.25, 0.55, 1.5 if far else 1.05)
+			if not far: clumps.append([crown + Vector3(0, 0.6, 0), 1.0])
+		"cypress":
+			_trunk(st, Vector3.ZERO, Vector3(0, 1.2, 0), 0.18, 0.14, bark, 4)
+			crown = Vector3(0, 5.0, 0)
+			var n := 4 if far else 12
+			for k in n:
+				var t := float(k) / (n - 1)
+				var r := lerpf(1.15, 0.4, t * t) * (1.3 if far else 1.0)
+				var j := Vector3(rng.randf_range(-0.12, 0.12), 0, rng.randf_range(-0.12, 0.12))
+				# A column, not a ball: each clump faces out sideways
+				# (and more up near the tip), not out from one middle.
+				var a := rng.randf() * TAU
+				clumps.append([Vector3(0, lerpf(1.9, 9.0, t), 0) + j, r, Vector3(cos(a), 0.2 + 0.6 * t, sin(a))])
+		"maquis":
+			crown = Vector3(0, 0.55, 0)
+			_ring(clumps, rng, crown, 1 if far else 3, 0.45, 0.15, 0.95 if far else 0.7)
+	var have_trunk := kind != "maquis"
+	if have_trunk:
+		st.generate_normals()
+		st.commit(mesh)
+		mesh.surface_set_material(0, trunk_mat)
+	var cs := SurfaceTool.new()
+	cs.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var reach := 0.0
+	for cl: Array in clumps:
+		var p: Vector3 = cl[0]
+		var size: float = cl[1]
+		var out: Vector3 = cl[2] if cl.size() > 2 else (p - crown) + Vector3(0, 0.35 * size, 0)
+		out = out.normalized() if out.length() > 0.01 else Vector3.UP
+		# Clumps low and deep in the crown sit in its shade.
+		var shade := clampf(0.78 + 0.22 * out.y + 0.12 * (p - crown).length() / maxf(size, 0.5), 0.6, 1.1)
+		var col := Color(leaf.r * shade, leaf.g * shade, leaf.b * shade)
+		var seed := rng.randf()
+		var corners := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]
+		for uv: Vector2 in corners:
+			cs.set_color(col)
+			cs.set_normal(out)
+			cs.set_uv(uv)
+			cs.set_uv2(Vector2(size, seed))
+			cs.add_vertex(p)
+		reach = maxf(reach, size * 1.5)
+	cs.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, crown_mat)
+	# The corners spread out in the shader: grow the box to hold them.
+	mesh.custom_aabb = mesh.get_aabb().grow(reach)
+	return mesh
+
+## `n` clumps of half size `size` round `centre`, `r` out and `dy` up or down.
+static func _ring(clumps: Array, rng: RandomNumberGenerator, centre: Vector3, n: int, r: float, dy: float, size: float) -> void:
+	if n == 1:
+		clumps.append([centre, size])
+		return
+	var a0 := rng.randf() * TAU
+	for k in n:
+		var a := a0 + TAU * k / n + rng.randf_range(-0.3, 0.3)
+		var rr := r * rng.randf_range(0.7, 1.05)
+		clumps.append([centre + Vector3(cos(a) * rr, rng.randf_range(-dy, dy) * 0.6, sin(a) * rr), size * rng.randf_range(0.85, 1.15)])
+
+## The painted clumps: four clusters of leaf dabs in a 2 x 2 atlas. Each
+## pixel keeps its dab's brightness (R), its normal across the card (G, B:
+## the dab's own little dome bent round the clump's) and its cover (A).
+## Made once, at the first island.
+static func _leaf_atlas() -> ImageTexture:
+	if _atlas != null: return _atlas
+	const S := 128
+	var img := Image.create(S * 2, S * 2, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.7, 0.5, 0.5, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7071
+	for v in 4:
+		var ox := (v % 2) * S
+		var oy := (v / 2) * S
+		var dabs: Array = []
+		for d in 70:
+			var a := rng.randf() * TAU
+			var r := sqrt(rng.randf()) * 0.34
+			var p := Vector2(cos(a) * r, sin(a) * r * 0.92)
+			var z := sqrt(maxf(0.0, 0.1369 - p.length_squared()))
+			dabs.append([p, z, rng.randf_range(0.075, 0.13), rng.randf(), rng.randf() * TAU])
+		# Back dabs first, so the front ones paint over them.
+		dabs.sort_custom(func(x: Array, y: Array) -> bool: return x[1] < y[1])
+		for dab: Array in dabs:
+			var p: Vector2 = dab[0]
+			var rad: float = dab[2] * S
+			var cx: float = (p.x + 0.5) * S
+			var cy: float = (p.y + 0.5) * S
+			var g := Vector3(p.x, -p.y, dab[1]).normalized()
+			var lit: float = 0.35 + 0.5 * float(dab[3]) + 0.25 * g.y
+			for py in range(maxi(0, int(cy - rad * 1.3)), mini(S, int(cy + rad * 1.3) + 1)):
+				for px in range(maxi(0, int(cx - rad * 1.3)), mini(S, int(cx + rad * 1.3) + 1)):
+					var q := Vector2((px + 0.5 - cx) / rad, (py + 0.5 - cy) / rad)
+					var ang := atan2(q.y, q.x)
+					var edge := 1.0 + 0.22 * sin(ang * 5.0 + float(dab[4])) + 0.1 * sin(ang * 11.0 + float(dab[4]) * 2.0)
+					var d2 := q.length_squared() / (edge * edge)
+					if d2 >= 1.0: continue
+					var dn := Vector3(q.x, -q.y, sqrt(1.0 - d2)).normalized()
+					var n := (g * 0.55 + dn * 0.6).normalized()
+					var shade := clampf(lit * (0.82 + 0.18 * dn.z), 0.0, 1.0)
+					img.set_pixel(ox + px, oy + py, Color(shade, n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, 1.0))
+	img.generate_mipmaps()
+	_atlas = ImageTexture.create_from_image(img)
+	return _atlas
