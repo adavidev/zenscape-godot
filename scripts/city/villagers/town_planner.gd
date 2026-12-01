@@ -56,6 +56,14 @@ const PLAN_EVERY := 0.5
 const FED_PER_FOOD := 10
 ## Rooms kept spare for the town to grow into.
 const SPARE_ROOMS := 4
+## ...and one spare room per SPARE_PER villagers past that, so a bigger town
+## keeps building ahead of its settlers instead of standing still.
+const SPARE_PER := 8
+## Infill: a house first tries to open a lane into a gap inside the town
+## (open land with buildings within INFILL_GAP cells on both sides), at most
+## every INFILL_EVERY days, so the town thickens instead of only sprawling.
+const INFILL_GAP := 10
+const INFILL_EVERY := 2.0
 const PER_WOODCUTTER := 25
 const PER_QUARRY := 30
 const OIL_FROM := 25
@@ -76,6 +84,18 @@ const PLOTS_TRIED := 80
 ## How far (cells) a new street runs, and how far from the middle it may start.
 const STREET_LEN := 9
 const STREET_REACH := 40
+## Wider rings a new street may start from when the middle is full.
+const STREET_REACHES := [40, 70, 100]
+## Shortest street worth laying, and the steepest ground it climbs.
+const STREET_MIN := 3
+const STREET_SLOPE := 22.0
+## Lanes: each ALLEY_EVERY days the villagers pave up to ALLEY_CELLS open
+## cells that lie between buildings (a building within ALLEY_GAP cells on
+## both sides, across or along, or a door's step) and touch a road already,
+## so the gaps in the town fill with paving from the streets inward.
+const ALLEY_EVERY := 1.0
+const ALLEY_CELLS := 40
+const ALLEY_GAP := 3
 
 var sim: RefCounted
 var map: RefCounted
@@ -84,7 +104,12 @@ var villagers: RefCounted
 var last := ""
 var built := 0
 var streets := 0
+## Lane cells the villagers have paved between buildings.
+var alleys := 0
 var _t := 0.0
+var _alley_t := 0.0
+var _alley_seen := -1
+var _infill_t := 0.0
 var _no_fit: Dictionary = {}    # kind -> day it may be tried again
 
 func _init(city: RefCounted, folk: RefCounted) -> void:
@@ -103,6 +128,13 @@ func sites() -> Array:
 
 ## Called every sim step with the day.
 func step(day: float) -> void:
+	if day >= _alley_t:
+		_alley_t = day + ALLEY_EVERY
+		# Only when something was built since: the pass walks every building.
+		var seen: int = sim.buildings.size() * 7 + built
+		if seen != _alley_seen:
+			_alley_seen = seen
+			alleys += _pave_alleys()
 	if day < _t: return
 	_t = day + PLAN_EVERY
 	if sites().size() >= max_sites(): return
@@ -137,7 +169,7 @@ func facts() -> int:
 	var spare: int = sim.housing() - n
 	for b: Dictionary in sim.buildings.values():
 		if sim.is_site(b) and b.kind == "house": spare += int(Types.kind("house").residents) if not bool(b.get("done", true)) else Types.STOREY_RESIDENTS
-	if spare >= SPARE_ROOMS: s |= ROOM_OK
+	if spare >= maxi(SPARE_ROOMS, n / SPARE_PER): s |= ROOM_OK
 	if int(kinds.get("woodcutter", 0)) * PER_WOODCUTTER >= maxi(n, 1): s |= WOOD_OK
 	if int(kinds.get("quarry", 0)) * PER_QUARRY >= maxi(n, 1): s |= STONE_OK
 	if int(kinds.get("olive_grove", 0)) > int(kinds.get("press", 0)) or kinds.has("press"): s |= OLIVES_OK
@@ -177,6 +209,11 @@ func _start(what: String, day: float) -> bool:
 			return false
 		built += 1
 		return true
+	if what == "house" and day >= _infill_t:
+		_infill_t = day + INFILL_EVERY
+		if _lay_infill():
+			last = "lane into the town for a house"
+			return true
 	var spot := _site_for(what)
 	if not spot.is_empty():
 		var b: Dictionary = sim.place(what, spot.at, int(spot.rotation), true)
@@ -190,13 +227,24 @@ func _start(what: String, day: float) -> bool:
 	_no_fit[what] = day + 3.0
 	return false
 
-## The middle of town: the mean of its doors.
+## Kinds that sit away from the town (on the shore or other islands) and
+## so don't count toward where its middle is.
+const OUTLYING := ["airship_dock", "seaplane_slip", "harbour", "fishery", "farm", "olive_grove", "woodcutter", "quarry"]
+
+## The middle of town: the mean of its houses' doors (else every building's).
+## Docks and slipways stand on every island, so they'd pull it out to sea.
 func centre() -> Vector2i:
 	var sum := Vector2.ZERO
 	var n := 0
 	for b: Dictionary in sim.buildings.values():
+		if b.kind != "house": continue
 		sum += Vector2(b.door)
 		n += 1
+	if n == 0:
+		for b: Dictionary in sim.buildings.values():
+			if OUTLYING.has(b.kind): continue
+			sum += Vector2(b.door)
+			n += 1
 	return Vector2i(sum / n) if n > 0 else Vector2i(map.width / 2, map.height / 2)
 
 ## The finished house with room to rise nearest the middle, {} none.
@@ -225,16 +273,22 @@ func _site_for(kind: String) -> Dictionary:
 	tries = tries.slice(0, PLOTS_TRIED)
 	var found := _first_fit(kind, tries, home_isl)
 	if not found.is_empty(): return found
-	# Any cell along the roads near the middle.
+	# Any cell along the roads near the middle with open land beside it.
 	var near: Array = []
+	var far: int = STREET_REACHES[STREET_REACHES.size() - 1]
+	var fields: RefCounted = villagers.fields
 	for k in graph.field_from:
 		var c: Vector2i = graph.cell_of(k)
-		if (c - mid).length_squared() <= STREET_REACH * STREET_REACH: near.append(c)
+		if (c - mid).length_squared() > far * far: continue
+		for o: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+			if _open(c + o, fields):
+				near.append(c)
+				break
 	near.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - mid).length_squared() < (b - mid).length_squared())
 	var spots: Array = []
 	var seen := {}
 	var sz := Types.size(kind)
-	for c: Vector2i in near.slice(0, 400):
+	for c: Vector2i in near.slice(0, 160):
 		for o: Vector2i in [Vector2i(1, 0), Vector2i(-sz.x, 0), Vector2i(0, 1), Vector2i(0, -sz.y), Vector2i(1, -sz.y + 1), Vector2i(-sz.x, -sz.y + 1)]:
 			var at: Vector2i = c + o
 			if seen.has(at): continue
@@ -272,24 +326,126 @@ func _on_field(r: Rect2i, fields: RefCounted) -> bool:
 			if map.inside(c) and fields.field_of[map.index(c)] != 0: return true
 	return false
 
+## Paves the open cells between buildings that touch a road (see ALLEY_*),
+## growing inward from the streets a few rings a check. Returns cells paved.
+func _pave_alleys() -> int:
+	var fields: RefCounted = villagers.fields
+	var doors := {}
+	var want := {}
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == "harbour" or b.kind == "farm" or b.kind == "olive_grove": continue
+		var r: Rect2i = b.rect
+		doors[b.door] = true
+		for y in range(r.position.y - 2, r.end.y + 2):
+			for x in range(r.position.x - 2, r.end.x + 2):
+				var c := Vector2i(x, y)
+				if want.has(c) or not _alley_open(c, fields): continue
+				if doors.has(c) or _between(c): want[c] = true
+	var out: Array = []
+	# Rings outward from the roads: a cell joins once a neighbour is paved.
+	var added := {}
+	for ring in 4:
+		var grew := false
+		for c: Vector2i in want:
+			if added.has(c) or out.size() >= ALLEY_CELLS: continue
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var k := c + d
+				if sim.road_at(k) or added.has(k):
+					added[c] = true
+					out.append(c)
+					grew = true
+					break
+		if not grew or out.size() >= ALLEY_CELLS: break
+	return sim.pave(out) if not out.is_empty() else 0
+
+func _alley_open(c: Vector2i, fields: RefCounted) -> bool:
+	if not map.inside(c): return false
+	var i: int = map.index(c)
+	if sim.occupied[i] != 0 or sim.road_at(c): return false
+	if fields != null and fields.field_of[i] != 0: return false
+	return map.buildable(c) and map.slope_at(c) <= 24.0
+
+## Whether `c` lies between buildings: one within ALLEY_GAP cells each way
+## along x, or each way along y.
+func _between(c: Vector2i) -> bool:
+	for axis: Vector2i in [Vector2i(1, 0), Vector2i(0, 1)]:
+		if _built_within(c, axis) and _built_within(c, -axis): return true
+	return false
+
+func _built_within(c: Vector2i, dir: Vector2i) -> bool:
+	for k in range(1, ALLEY_GAP + 1):
+		var p := c + dir * k
+		if not map.inside(p): return false
+		var id: int = sim.occupied[map.index(p)]
+		if id == 0: continue
+		var b: Dictionary = sim.buildings.get(id - 1, {})
+		return not (b.is_empty() or b.kind == "farm" or b.kind == "olive_grove" or b.kind == "harbour")
+	return false
+
+## Opens a lane from a road into the biggest gap inside the town: of the
+## straight runs out of road cells near the middle, the one with the most
+## cells walled in by buildings on both sides (INFILL_GAP). True when laid.
+func _lay_infill() -> bool:
+	var mid := centre()
+	var graph: RefCounted = villagers.graph
+	var best: Array = []
+	var score := 2
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for k in graph.field_from:
+		var c: Vector2i = graph.cell_of(k)
+		if (c - mid).length_squared() > STREET_REACH * STREET_REACH: continue
+		for dir: Vector2i in dirs:
+			var run := _street_run(c, dir)
+			if run.size() < 3: continue
+			var inner := 0
+			for p: Vector2i in run:
+				if _walled(p, Vector2i(dir.y, dir.x)): inner += 1
+			if inner > score:
+				score = inner
+				best = run
+	if best.is_empty(): return false
+	var laid := 0
+	for c: Vector2i in best:
+		if sim.place(Types.ROAD, c).is_empty(): break
+		laid += 1
+	if laid > 0: streets += 1
+	return laid > 0
+
+## Whether buildings stand within INFILL_GAP of `p` both ways along `side`.
+func _walled(p: Vector2i, side: Vector2i) -> bool:
+	var hits := 0
+	for s: Vector2i in [side, -side]:
+		for k in range(1, INFILL_GAP + 1):
+			var q := p + s * k
+			if not map.inside(q): break
+			var id: int = sim.occupied[map.index(q)]
+			if id == 0: continue
+			var b: Dictionary = sim.buildings.get(id - 1, {})
+			if not b.is_empty() and b.kind != "farm" and b.kind != "olive_grove" and b.kind != "harbour": hits += 1
+			break
+	return hits == 2
+
 ## Lays a straight street of up to STREET_LEN cells out from a road cell
 ## near the middle into open, buildable, gentle land with room either side.
+## Once the middle is built up, out to the edge of town and beyond.
 func _lay_street() -> bool:
 	var mid := centre()
 	var graph: RefCounted = villagers.graph
 	var best: Array = []
 	var bd := INF
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-	for k in graph.field_from:
-		var c: Vector2i = graph.cell_of(k)
-		var d := (c - mid).length_squared()
-		if d > STREET_REACH * STREET_REACH or d >= bd: continue
-		for dir: Vector2i in dirs:
-			var run := _street_run(c, dir)
-			if run.size() < 4: continue
-			bd = d
-			best = run
-			break
+	for reach: int in STREET_REACHES:
+		for k in graph.field_from:
+			var c: Vector2i = graph.cell_of(k)
+			var d := (c - mid).length_squared()
+			if d > reach * reach or d >= bd: continue
+			for dir: Vector2i in dirs:
+				var run := _street_run(c, dir)
+				if run.size() < STREET_MIN: continue
+				bd = d
+				best = run
+				break
+		if not best.is_empty(): break
 	if best.is_empty(): return false
 	var laid := 0
 	for c: Vector2i in best:
@@ -306,7 +462,7 @@ func _street_run(c: Vector2i, dir: Vector2i) -> Array:
 	var fields: RefCounted = villagers.fields
 	for k in range(1, STREET_LEN + 1):
 		var p: Vector2i = c + dir * k
-		if not _open(p, fields) or map.slope_at(p) > 18.0: break
+		if not _open(p, fields) or map.slope_at(p) > STREET_SLOPE: break
 		# Something to build along it: open land on at least one side.
 		if k == 1 and not (_open(p + side * 2, fields) or _open(p - side * 2, fields)): break
 		out.append(p)

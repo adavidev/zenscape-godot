@@ -1378,7 +1378,10 @@ func _assign_jobs() -> void:
 		var b: Dictionary = sim.buildings.get(job[i], {})
 		var j_isl: int = graph.island_of(_door(job[i])) if not b.is_empty() else -1
 		var from: int = graph.island_of(_door(home[i])) if home[i] != 0 else island_here(i)
-		var stranded: bool = not b.is_empty() and sim.job_kind(b) != "site" and _apart(from, j_isl) and not housed.has(j_isl)
+		# Builders fly out only to raise an island's first houses: once it has
+		# homes, its own people build there (fliers spent the day on the ships).
+		var site: bool = not b.is_empty() and sim.job_kind(b) == "site"
+		var stranded: bool = not b.is_empty() and _apart(from, j_isl) and (housed.has(j_isl) if site else not housed.has(j_isl))
 		if b.is_empty() or stranded or age[i] < Defs.ADULT_AGE or int(_workers.get(job[i], 0)) >= sim.jobs_of(b):
 			job[i] = 0
 			continue
@@ -1386,7 +1389,9 @@ func _assign_jobs() -> void:
 	var idle: Array[int] = []
 	for i in alive.size():
 		if alive[i] != 0 and job[i] == 0 and age[i] >= Defs.ADULT_AGE: idle.append(i)
-	if idle.is_empty(): return
+	if idle.is_empty():
+		_staff_sites(housed)
+		return
 	var idle_at: Array[Vector2i] = []
 	var idle_isl: Array[int] = []
 	for k in idle:
@@ -1409,8 +1414,8 @@ func _assign_jobs() -> void:
 				for k in idle.size():
 					var d := Vector2(idle_at[k] - b.door).length_squared()
 					if _apart(idle_isl[k], b_isl):
-						# Builders may fly out to raise the first houses.
-						if not housed.has(b_isl) and kind != "site": continue
+						# Builders fly out only to raise an island's first houses.
+						if (kind == "site" and housed.has(b_isl)) or (kind != "site" and not housed.has(b_isl)): continue
 						d *= Defs.AWAY_PENALTY
 					if d < bd:
 						bd = d
@@ -1430,6 +1435,42 @@ func _assign_jobs() -> void:
 			if idle.is_empty(): break
 		if idle.is_empty(): break
 	_settle_near_work(moved)
+	_staff_sites(housed)
+
+## A site short of builders takes them from nearby trades (never the farms,
+## fisheries or other sites): the town grows even when everyone has a job.
+func _staff_sites(housed: Dictionary) -> void:
+	var rank := {}
+	for k in CitySim.JOB_ORDER.size(): rank[CitySim.JOB_ORDER[k]] = k
+	for b: Dictionary in sim.buildings.values():
+		if not sim.is_site(b): continue
+		var id := int(b.id)
+		var short: int = sim.jobs_of(b) - int(_workers.get(id, 0))
+		if short <= 0: continue
+		var b_isl: int = graph.island_of(_door(id))
+		var cands: Array = []
+		for i in alive.size():
+			if alive[i] == 0 or job[i] == 0 or age[i] < Defs.ADULT_AGE: continue
+			if act[i] == Defs.RIDE_HOME or act[i] == Defs.RIDE_WORK: continue
+			var w: Dictionary = sim.buildings.get(job[i], {})
+			if w.is_empty(): continue
+			var wk: String = sim.job_kind(w)
+			if wk == "site" or wk == "farm" or wk == "fishery": continue
+			if _apart(island_here(i), b_isl): continue
+			cands.append([Vector2(_cell(i) - b.door).length_squared(), i])
+		cands.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
+		for c: Array in cands.slice(0, short):
+			var i: int = c[1]
+			_workers[job[i]] = maxi(int(_workers.get(job[i], 0)) - 1, 0)
+			job[i] = id
+			_workers[id] = int(_workers.get(id, 0)) + 1
+			if act[i] == Defs.GO_WORK or act[i] == Defs.WORK:
+				# Off to the site now, not the old trade.
+				_let_go_task(i)
+				act[i] = -1
+				next[i] = -1
+				prog[i] = 0.0
+				_queue(i)
 
 ## Newly hired villagers who live far from work move, with their household,
 ## to the house with room nearest it, when that halves the walk.

@@ -243,6 +243,19 @@ func lay_track(c: Vector2i) -> void:
 	roads[map.index(c)] = 1
 	placed.emit({"id": 0, "kind": Types.ROAD, "rect": Rect2i(c, Vector2i.ONE), "rotation": 0, "door": c, "edge": "", "crew": 0})
 
+## Road cells the villagers pave themselves (the lanes between houses), all
+## at once and free: one change for the views, not one per cell.
+func pave(cells: Array) -> int:
+	var n := 0
+	var box := Rect2i()
+	for c: Vector2i in cells:
+		if not map.inside(c) or road_at(c) or occupied[map.index(c)] != 0: continue
+		roads[map.index(c)] = 1
+		box = Rect2i(c, Vector2i.ONE) if n == 0 else box.expand(c).expand(c + Vector2i.ONE)
+		n += 1
+	if n > 0: placed.emit({"id": 0, "kind": Types.ROAD, "rect": box, "rotation": 0, "door": box.position, "edge": "", "crew": 0})
+	return n
+
 ## Takes down what stands at `c` (a building or a player road); half the cost back.
 func demolish(c: Vector2i) -> bool:
 	if not map.inside(c): return false

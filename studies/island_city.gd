@@ -1473,8 +1473,8 @@ func _update_hud() -> void:
 		var tilled := ""
 		if villagers.fields != null and not villagers.fields.fields.is_empty():
 			tilled = "   Fields %d (%d cells tilled)" % [villagers.fields.fields.size(), villagers.fields.tilled_count()]
-		_hud.text += "\nBuilding: %s   Council: %s   Built %d, streets %d%s" % [
-			", ".join(going) if not going.is_empty() else "nothing", c.last if c.last != "" else "-", c.built, c.streets, tilled]
+		_hud.text += "\nBuilding: %s   Council: %s   Built %d, streets %d, lanes %d cells%s" % [
+			", ".join(going) if not going.is_empty() else "nothing", c.last if c.last != "" else "-", c.built, c.streets, c.alleys, tilled]
 	if fleet != null and not fleet.docks().is_empty():
 		_hud.text += "\nAirships %d (%d building, %d flying)   Docks %d   Waiting %d   Flown %d riders   Trade runs %d (+%d coin)" % [
 			fleet.ships.size() - fleet.count_state("hull"), fleet.count_state("hull"), fleet.count_state("flying") + fleet.count_state("homing"),
