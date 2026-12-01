@@ -13,8 +13,6 @@ const Defs = preload("res://scripts/city/villagers/villager_defs.gd")
 
 ## Days between redraws for crop growth.
 const GROW_REDRAW := 0.1
-const SOIL := Color("6b4a32")
-const RIDGE := Color("7d5a3e")
 const SPROUT := Color("5f8a34")
 const RIPE := Color("c9a95a")
 const RAIL := Color("8a7a66")
@@ -179,17 +177,55 @@ func _done(g: RefCounted) -> ArrayMesh:
 	m.surface_set_material(0, Kit.material())
 	return m
 
-## Ploughed ground: dark soil with ridges across the cell.
+## Ploughed ground: a deep block of soil whose top rises and falls in
+## furrows across the cell (crests under the crop rows), shaded by
+## shaders/tilled_soil.gdshader, which bump-maps the furrows, clods and
+## plough streaks onto it.
+const FURROW_RISE := 0.14
 func _soil_mesh(cell: float) -> ArrayMesh:
-	var g: RefCounted = Kit._Geo.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var h := cell * 0.5
-	# Deep, so the coarse ground mesh never shows through on a slope.
-	g.box(Vector3(-h, -1.2, -h), Vector3(h, 0.0, h), SOIL, false)
 	var rows := 5
-	for r in rows:
-		var z := -h + (r + 0.5) * cell / rows
-		g.box(Vector3(-h + 0.05, 0.0, z - 0.14), Vector3(h - 0.05, 0.1, z + 0.14), RIDGE, false)
-	return _done(g)
+	var steps := rows * 8
+	var pitch := cell / rows
+	var top := func(z: float) -> float: return FURROW_RISE * (0.5 - 0.5 * cos(TAU * (z + h) / pitch))
+	for k in steps:
+		var z0 := -h + cell * k / steps
+		var z1 := -h + cell * (k + 1) / steps
+		var y0: float = top.call(z0)
+		var y1: float = top.call(z1)
+		var n0 := Vector3(0, 1, -FURROW_RISE * 0.5 * TAU * sin(TAU * (z0 + h) / pitch) / pitch).normalized()
+		var n1 := Vector3(0, 1, -FURROW_RISE * 0.5 * TAU * sin(TAU * (z1 + h) / pitch) / pitch).normalized()
+		# Two triangles, wound clockwise seen from above (Godot's front).
+		for v: Array in [[Vector3(-h, y0, z0), n0], [Vector3(h, y0, z0), n0], [Vector3(h, y1, z1), n1],
+				[Vector3(-h, y0, z0), n0], [Vector3(h, y1, z1), n1], [Vector3(-h, y1, z1), n1]]:
+			st.set_normal(v[1])
+			st.add_vertex(v[0])
+	# Sides, down deep so the coarse ground mesh never shows through on a slope.
+	var lo := -1.2
+	var quads := [
+		[Vector3(-h, lo, h), Vector3(h, lo, h), Vector3(h, 0, h), Vector3(-h, 0, h), Vector3(0, 0, 1)],
+		[Vector3(h, lo, -h), Vector3(-h, lo, -h), Vector3(-h, 0, -h), Vector3(h, 0, -h), Vector3(0, 0, -1)],
+		[Vector3(h, lo, h), Vector3(h, lo, -h), Vector3(h, 0, -h), Vector3(h, 0, h), Vector3(1, 0, 0)],
+		[Vector3(-h, lo, -h), Vector3(-h, lo, h), Vector3(-h, 0, h), Vector3(-h, 0, -h), Vector3(-1, 0, 0)],
+	]
+	for q: Array in quads:
+		for idx in [0, 2, 1, 0, 3, 2]:
+			st.set_normal(q[4])
+			st.add_vertex(q[idx])
+	var m := st.commit()
+	m.surface_set_material(0, soil_material(cell))
+	return m
+
+static var _soil_mat: ShaderMaterial
+
+static func soil_material(cell: float) -> ShaderMaterial:
+	if _soil_mat == null:
+		_soil_mat = ShaderMaterial.new()
+		_soil_mat.shader = load("res://shaders/tilled_soil.gdshader")
+		_soil_mat.set_shader_parameter("cell", cell)
+	return _soil_mat
 
 ## The crop along the ridges (white: the instance colour paints it).
 func _crop_mesh(cell: float) -> ArrayMesh:
