@@ -198,8 +198,11 @@ const DURATION := {
 ## --- Fields and fences (fields.gd) ----------------------------------------
 
 const FIELDS_PER_FARM := 2
-## Field sizes tried, biggest first (cells; either way round).
-const FIELD_SIZES := [Vector2i(6, 4), Vector2i(5, 4), Vector2i(4, 4), Vector2i(4, 3), Vector2i(3, 3)]
+## Property lines: the land is split into Voronoi parcels round seeds
+## jittered on a grid PARCEL cells apart; a field is one parcel's open land.
+const PARCEL := 6.0
+const FIELD_MIN_CELLS := 10
+const FIELD_MAX_CELLS := 64
 ## Cells from the farm a field may lie.
 const FIELD_REACH := 8
 const FIELD_MAX_SLOPE := 28.0

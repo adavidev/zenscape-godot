@@ -1,8 +1,12 @@
 extends RefCounted
 ## Fields the farmers till on open land, and the fences round them.
 ##
-## Each farm lays out up to FIELDS_PER_FARM fields of empty land near it
-## (no building, no road, gentle enough to plough). Its crew walks out
+## The land is split into property lines like a Voronoi diagram: seeds
+## jittered on a grid Defs.PARCEL cells apart, each cell belonging to its
+## nearest seed. Each farm lays out up to FIELDS_PER_FARM fields, each the
+## open land of one parcel near it (no building, no road, gentle enough to
+## plough), so neighbouring fields share their boundaries and the lines run
+## at every angle, clipped by the roads and buildings. Its crew walks out
 ## through the field's gate to work them: till each cell, put up the fence
 ## edge by edge (split-rail of wood on the flat, dry stone on a hillside,
 ## one gate onto the road), and harvest the crop when it is ripe. Harvests
@@ -37,7 +41,11 @@ var field_of := PackedInt32Array()
 var fence := PackedByteArray()
 ## Per cell: bit 0 the east edge is built, bit 1 the south edge is built.
 var built := PackedByteArray()
-## Field id -> {id, farm, rect: Rect2i, kind, gate: edge id}
+## Field id -> {id, farm, rect: Rect2i (bounds), cells: PackedInt32Array
+## (in ploughing order: row by row across the plough's axis), pos: cell
+## index -> its place in cells, edges: PackedInt32Array (the fence line round
+## it), axis: Vector2 (the furrows' direction, in cells), parcel: Vector2i,
+## kind, gate: edge id}
 var fields: Dictionary = {}
 ## Bumps when anything a viewer draws changes.
 var version := 0
@@ -47,6 +55,9 @@ var _next_id := 1
 ## Task key (cell * 4 + kind) -> villager slot holding it.
 var _claims: Dictionary = {}
 var harvested := 0.0
+## Steps inside a field: target cell index -> each field cell's distance
+## (by its place in the field's cells) from it.
+var _dist: Dictionary = {}
 
 func _init(city: RefCounted) -> void:
 	sim = city
@@ -125,7 +136,53 @@ func claim(farm: int, slot: int, near: Vector2i, day: float) -> Dictionary:
 ## Field `f`'s gate cell: the field's cell just inside the gate.
 func gate_cell(f: Dictionary) -> Vector2i:
 	var two := edge_cells(int(f.gate))
-	return two[0] if (f.rect as Rect2i).has_point(two[0]) else two[1]
+	return two[0] if field_of[map.index(two[0])] == int(f.id) else two[1]
+
+## The next cell from `from` towards `to` inside field `f` (both its cells),
+## round any corner of its outline; (-1, -1) when there is none.
+func step(f: Dictionary, from: Vector2i, to: Vector2i) -> Vector2i:
+	if from == to: return to
+	var pos: Dictionary = f.pos
+	var ti: int = map.index(to)
+	var fi: int = map.index(from)
+	if not pos.has(ti) or not pos.has(fi): return Vector2i(-1, -1)
+	var dist: PackedInt32Array = _dist.get(ti, PackedInt32Array())
+	if dist.is_empty():
+		if _dist.size() > 512: _dist.clear()
+		dist = _flood(f, ti)
+		_dist[ti] = dist
+	var here: int = dist[pos[fi]]
+	var d := to - from
+	var order: Array[Vector2i] = [Vector2i(signi(d.x), 0), Vector2i(0, signi(d.y)), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	if absi(d.y) > absi(d.x):
+		order[0] = Vector2i(0, signi(d.y))
+		order[1] = Vector2i(signi(d.x), 0)
+	for s: Vector2i in order:
+		if s == Vector2i.ZERO: continue
+		var oi: int = map.index(from + s)
+		if pos.has(oi) and dist[pos[oi]] < here: return from + s
+	return Vector2i(-1, -1)
+
+## Each of field `f`'s cells' steps from cell index `ti`.
+func _flood(f: Dictionary, ti: int) -> PackedInt32Array:
+	var cells: PackedInt32Array = f.cells
+	var pos: Dictionary = f.pos
+	var dist := PackedInt32Array()
+	dist.resize(cells.size())
+	dist.fill(1 << 30)
+	dist[pos[ti]] = 0
+	var queue: Array[int] = [ti]
+	var head := 0
+	var w: int = map.width
+	while head < queue.size():
+		var i: int = queue[head]
+		head += 1
+		var di: int = dist[pos[i]]
+		for o: int in [i + 1, i - 1, i + w, i - w]:
+			if pos.has(o) and dist[pos[o]] > di + 1:
+				dist[pos[o]] = di + 1
+				queue.append(o)
+	return dist
 
 func release(slot: int) -> void:
 	for k: int in _claims.keys():
@@ -216,12 +273,9 @@ func plan(farm_ids: Array, road_at: Callable) -> bool:
 func clear_overlaps() -> bool:
 	var gone: Array = []
 	for f: Dictionary in fields.values():
-		var r: Rect2i = f.rect
 		var hit: bool = not sim.buildings.has(int(f.farm))
-		for y in range(r.position.y, r.end.y):
-			if hit: break
-			for x in range(r.position.x, r.end.x):
-				var i: int = map.index(Vector2i(x, y))
+		if not hit:
+			for i: int in f.cells:
 				if sim.occupied[i] != 0 or sim.roads[i] != 0 or map.road[i] != 0:
 					hit = true
 					break
@@ -230,13 +284,11 @@ func clear_overlaps() -> bool:
 	return not gone.is_empty()
 
 func _clear(f: Dictionary) -> void:
-	var r: Rect2i = f.rect
-	for y in range(r.position.y, r.end.y):
-		for x in range(r.position.x, r.end.x):
-			var i: int = map.index(Vector2i(x, y))
-			ground[i] = WILD
-			field_of[i] = 0
-	for e: int in _perimeter(r):
+	for i: int in f.cells:
+		ground[i] = WILD
+		field_of[i] = 0
+	_dist.clear()
+	for e: int in f.edges:
 		# An edge another field shares stays.
 		var two := edge_cells(e)
 		var keep := false
@@ -256,40 +308,33 @@ func _clear(f: Dictionary) -> void:
 
 func _untilled(f: Dictionary) -> int:
 	var n := 0
-	var r: Rect2i = f.rect
-	for y in range(r.position.y, r.end.y):
-		for x in range(r.position.x, r.end.x):
-			if ground[map.index(Vector2i(x, y))] == PLANNED: n += 1
+	for i: int in f.cells:
+		if ground[i] == PLANNED: n += 1
 	return n
 
 ## The first open task of field `f` (ripe crops, then tilling, then fence),
-## skipping what someone other than `slot` holds.
-func _first_task(f: Dictionary, day: float, slot: int, near: Vector2i) -> Dictionary:
-	var r: Rect2i = f.rect
+## skipping what someone other than `slot` holds. The plough goes row by row
+## (the cells' order), so the ploughed ground spreads across the field.
+func _first_task(f: Dictionary, day: float, slot: int, _near: Vector2i) -> Dictionary:
+	var w: int = map.width
+	var id := int(f.id)
 	var till := {"kind": T_NONE}
-	var td := INF
-	for y in range(r.position.y, r.end.y):
-		for x in range(r.position.x, r.end.x):
-			var c := Vector2i(x, y)
-			var i: int = map.index(c)
-			var kind := T_NONE
-			if ground[i] == TILLED and day - sown[i] >= Defs.GROW_DAYS: kind = T_HARVEST
-			elif ground[i] == PLANNED: kind = T_TILL
-			if kind == T_NONE: continue
-			var t := {"kind": kind, "cell": c, "edge": -1}
-			if _held(t, slot): continue
-			if kind == T_HARVEST: return t
-			var d := Vector2(c - near).length_squared()
-			if d < td:
-				td = d
-				till = t
+	for i: int in f.cells:
+		var kind := T_NONE
+		if ground[i] == TILLED and day - sown[i] >= Defs.GROW_DAYS: kind = T_HARVEST
+		elif ground[i] == PLANNED and till.kind == T_NONE: kind = T_TILL
+		if kind == T_NONE: continue
+		var t := {"kind": kind, "cell": Vector2i(i % w, i / w), "edge": -1}
+		if _held(t, slot): continue
+		if kind == T_HARVEST: return t
+		till = t
 	if till.kind != T_NONE: return till
-	for e: int in _perimeter(r):
+	for e: int in f.edges:
 		if edge_fence(e) == 0 or edge_built(e): continue
 		if not _can_pay(fence_cost(e)): return {"kind": T_NONE}
 		# Work from the side inside this field.
 		var two := edge_cells(e)
-		var inner: Vector2i = two[0] if r.has_point(two[0]) else two[1]
+		var inner: Vector2i = two[0] if field_of[map.index(two[0])] == id else two[1]
 		var t := {"kind": T_FENCE, "cell": inner, "edge": e}
 		if not _held(t, slot): return t
 	return {"kind": T_NONE}
@@ -307,17 +352,6 @@ func _can_pay(cost: Dictionary) -> bool:
 		if float(sim.goods.get(g, 0.0)) < float(cost[g]) + Defs.FENCE_RESERVE: return false
 	return true
 
-## The edges round rect `r`.
-func _perimeter(r: Rect2i) -> Array[int]:
-	var out: Array[int] = []
-	for x in range(r.position.x, r.end.x):
-		out.append(map.index(Vector2i(x, r.position.y - 1)) * 2 + 1)
-		out.append(map.index(Vector2i(x, r.end.y - 1)) * 2 + 1)
-	for y in range(r.position.y, r.end.y):
-		out.append(map.index(Vector2i(r.position.x - 1, y)) * 2)
-		out.append(map.index(Vector2i(r.end.x - 1, y)) * 2)
-	return out
-
 ## Whether cell `c` can be ploughed into a field.
 func _open(c: Vector2i) -> bool:
 	if not map.inside(c) or c.x < 1 or c.y < 1 or c.x >= map.width - 1 or c.y >= map.height - 1: return false
@@ -326,75 +360,203 @@ func _open(c: Vector2i) -> bool:
 	if not map.buildable(c): return false
 	return map.slope_at(c) <= Defs.FIELD_MAX_SLOPE
 
-## Finds the nearest rect of open land near farm `b` with a road on its edge
-## for the gate, and lays it out as a field. `nth` is the farm's field count.
+## --- Parcels ---------------------------------------------------------------
+
+## Parcel `k`'s seed (a key on the seed grid), in cell coordinates (a cell's
+## centre is its coordinates).
+func seed_at(k: Vector2i) -> Vector2:
+	return (Vector2(k) + Vector2(0.1 + 0.8 * _hash(k.x, k.y, 1), 0.1 + 0.8 * _hash(k.x, k.y, 2))) * Defs.PARCEL
+
+## The parcel cell `c` lies in: its nearest seed.
+func parcel_of(c: Vector2i) -> Vector2i:
+	var g := Vector2i(floori(c.x / Defs.PARCEL), floori(c.y / Defs.PARCEL))
+	var best := g
+	var bd := INF
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var k := g + Vector2i(dx, dy)
+			var d := seed_at(k).distance_squared_to(Vector2(c))
+			if d < bd:
+				bd = d
+				best = k
+	return best
+
+static func _hash(x: int, y: int, s: int) -> float:
+	var n: int = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791)
+	n = (n ^ (n >> 13)) * 1274126177
+	n = n ^ (n >> 16)
+	return float(n & 0xffff) / 65535.0
+
+## Lays out the open land of the nearest parcel to farm `b` that has room
+## and a road on its edge for the gate. `nth` is the farm's field count.
 func _lay_out(b: Dictionary, nth: int, road_at: Callable) -> bool:
 	var farm: Rect2i = b.rect
-	var centre := farm.get_center()
-	var best := {}
-	var bd := INF
-	for s: Vector2i in Defs.FIELD_SIZES:
-		for turn in 2:
-			var size := s if turn == 0 else Vector2i(s.y, s.x)
-			var reach := Defs.FIELD_REACH
-			for oy in range(-reach - size.y, reach + farm.size.y + 1):
-				for ox in range(-reach - size.x, reach + farm.size.x + 1):
-					var r := Rect2i(farm.position + Vector2i(ox, oy), size)
-					var d := Vector2(r.get_center() - centre).length_squared()
-					if d >= bd: continue
-					if r.intersects(farm.grow(0)): continue
-					var gate := _fits(r, road_at, b.door)
-					if gate < 0: continue
-					bd = d
-					best = {"rect": r, "gate": gate}
-		if not best.is_empty(): break     # the biggest size that fits wins
-	if best.is_empty(): return false
-	var rect: Rect2i = best.rect
+	var centre := Vector2(farm.get_center())
+	var reach := float(Defs.FIELD_REACH)
+	var lo := Vector2i(floori((farm.position.x - reach) / Defs.PARCEL) - 1, floori((farm.position.y - reach) / Defs.PARCEL) - 1)
+	var hi := Vector2i(floori((farm.end.x + reach) / Defs.PARCEL) + 1, floori((farm.end.y + reach) / Defs.PARCEL) + 1)
+	var keys: Array = []
+	for ky in range(lo.y, hi.y + 1):
+		for kx in range(lo.x, hi.x + 1):
+			var k := Vector2i(kx, ky)
+			var d := seed_at(k).distance_to(centre)
+			if d <= reach + Defs.PARCEL: keys.append([d, k])
+	keys.sort_custom(func(a: Array, c: Array) -> bool: return a[0] < c[0])
+	for e: Array in keys:
+		var got := _parcel(e[1], farm, road_at, b.door)
+		if got.is_empty(): continue
+		_add(b, nth, got)
+		return true
+	return false
+
+## Parcel `k`'s open land as a field, {set: cell index -> true, gate}, or {}
+## when there is too little of it or no road along it.
+func _parcel(k: Vector2i, farm: Rect2i, road_at: Callable, door: Vector2i) -> Dictionary:
+	var sd := seed_at(k)
+	var w: int = map.width
+	var start := Vector2i(-1, -1)
+	var sdist := INF
+	var r := int(ceil(Defs.PARCEL))
+	var sc := Vector2i(roundi(sd.x), roundi(sd.y))
+	for y in range(sc.y - r, sc.y + r + 1):
+		for x in range(sc.x - r, sc.x + r + 1):
+			var c := Vector2i(x, y)
+			if not _in_parcel(c, k, farm): continue
+			var d := Vector2(c).distance_squared_to(sd)
+			if d < sdist:
+				sdist = d
+				start = c
+	if start.x < 0: return {}
+	# Grow out from the seed over the parcel's open land.
+	var set := {map.index(start): true}
+	var queue: Array[Vector2i] = [start]
+	var head := 0
+	while head < queue.size() and set.size() < Defs.FIELD_MAX_CELLS:
+		var c := queue[head]
+		head += 1
+		for s: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var o := c + s
+			var oi: int = map.index(o)
+			if set.has(oi) or not _in_parcel(o, k, farm): continue
+			set[oi] = true
+			queue.append(o)
+			if set.size() >= Defs.FIELD_MAX_CELLS: break
+	if set.size() < Defs.FIELD_MIN_CELLS: return {}
+	# Fill any hole (a steep cell, a rock): fenced round, ploughed over. A
+	# hole with a building or road in it spoils the parcel.
+	var box := Rect2i(start, Vector2i.ONE)
+	for i: int in set: box = box.expand(Vector2i(i % w, i / w))
+	box.size += Vector2i.ONE
+	var outer := box.grow(1)
+	var out := {}
+	var edge: Array[Vector2i] = []
+	for x in range(outer.position.x, outer.end.x):
+		edge.append(Vector2i(x, outer.position.y))
+		edge.append(Vector2i(x, outer.end.y - 1))
+	for y in range(outer.position.y, outer.end.y):
+		edge.append(Vector2i(outer.position.x, y))
+		edge.append(Vector2i(outer.end.x - 1, y))
+	head = 0
+	for c: Vector2i in edge:
+		if map.inside(c): out[map.index(c)] = true
+	while head < edge.size():
+		var c := edge[head]
+		head += 1
+		for s: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var o := c + s
+			if not box.has_point(o): continue
+			var oi: int = map.index(o)
+			if out.has(oi) or set.has(oi): continue
+			out[oi] = true
+			edge.append(o)
+	for y in range(box.position.y, box.end.y):
+		for x in range(box.position.x, box.end.x):
+			var i: int = map.index(Vector2i(x, y))
+			if set.has(i) or out.has(i): continue
+			if field_of[i] != 0 or sim.occupied[i] != 0 or sim.roads[i] != 0 or map.road[i] != 0: return {}
+			set[i] = true
+	var gate := -1
+	var gd := INF
+	for e: int in _edges_round(set):
+		var two := edge_cells(e)
+		var outside: Vector2i = two[1] if set.has(map.index(two[0])) else two[0]
+		if not road_at.call(outside): continue
+		var d := Vector2(outside - door).length_squared()
+		if d < gd:
+			gd = d
+			gate = e
+	if gate < 0: return {}
+	return {"set": set, "gate": gate}
+
+func _in_parcel(c: Vector2i, k: Vector2i, farm: Rect2i) -> bool:
+	return not farm.has_point(c) and _open(c) and parcel_of(c) == k
+
+## The edges between the cells of `set` (cell index -> true) and the rest.
+func _edges_round(set: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var w: int = map.width
+	for i: int in set:
+		var c := Vector2i(i % w, i / w)
+		for s: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if not set.has(map.index(c + s)): out.append(edge_between(c, c + s))
+	return out
+
+## Lays parcel land `got` out as a field of farm `b`.
+func _add(b: Dictionary, nth: int, got: Dictionary) -> void:
+	var set: Dictionary = got.set
+	var w: int = map.width
+	# The furrows run along the parcel's length (its principal axis).
+	var mean := Vector2.ZERO
+	for i: int in set: mean += Vector2(i % w, i / w)
+	mean /= set.size()
+	var sxx := 0.0
+	var sxy := 0.0
+	var syy := 0.0
 	var slope := 0.0
-	for y in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			slope += map.slope_at(Vector2i(x, y))
-	slope /= rect.get_area()
+	for i: int in set:
+		var d := Vector2(i % w, i / w) - mean
+		sxx += d.x * d.x
+		sxy += d.x * d.y
+		syy += d.y * d.y
+		slope += map.slope_at(Vector2i(i % w, i / w))
+	slope /= set.size()
+	var axis := Vector2.from_angle(0.5 * atan2(2.0 * sxy, sxx - syy))
+	var across := Vector2(-axis.y, axis.x)
+	var order: Array = []
+	for i: int in set:
+		var c := Vector2(i % w, i / w)
+		order.append([roundi(c.dot(across)), c.dot(axis), i])
+	order.sort_custom(func(a: Array, c: Array) -> bool: return a[0] < c[0] or (a[0] == c[0] and a[1] < c[1]))
+	var cells := PackedInt32Array()
+	var pos := {}
+	var box := Rect2i(Vector2i(order[0][2] % w, order[0][2] / w), Vector2i.ONE)
+	for o: Array in order:
+		pos[int(o[2])] = cells.size()
+		cells.append(int(o[2]))
+		box = box.expand(Vector2i(o[2] % w, o[2] / w))
+	box.size += Vector2i.ONE
 	# Dry stone on a hillside (the stones come out of the ploughing), split
 	# rail on the flat; a farm's second field takes the other.
 	var kind := STONE if slope > Defs.STONE_SLOPE else WOOD
 	if nth % 2 == 1: kind = WOOD if kind == STONE else STONE
 	var id := _next_id
 	_next_id += 1
-	fields[id] = {"id": id, "farm": int(b.id), "rect": rect, "kind": kind, "gate": int(best.gate)}
-	for y in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var i: int = map.index(Vector2i(x, y))
-			ground[i] = PLANNED
-			field_of[i] = id
-	for e: int in _perimeter(rect):
-		if edge_fence(e) != 0: continue     # a neighbour's fence already
-		var v := kind | (GATE if e == int(best.gate) else 0)
+	var edges := _edges_round(set)
+	fields[id] = {"id": id, "farm": int(b.id), "rect": box, "cells": cells, "pos": pos, "edges": edges,
+		"axis": axis, "kind": kind, "gate": int(got.gate)}
+	for i: int in cells:
+		ground[i] = PLANNED
+		field_of[i] = id
+	for e: int in edges:
+		var v := kind | (GATE if e == int(got.gate) else 0)
+		var f := edge_fence(e)
+		if f != 0:
+			# A neighbour's fence already; the gate still opens in it.
+			if v & GATE == 0: continue
+			v = (f & 3) | GATE
 		var i := e >> 1
 		if e & 1: fence[i] = (fence[i] & 7) | (v << 3)
 		else: fence[i] = (fence[i] & ~7) | v
+	_dist.clear()
 	version += 1
 	layout_version += 1
-	return true
-
-## Whether rect `r` can be a field: the gate edge (onto a road, the one
-## nearest `door`), or -1.
-func _fits(r: Rect2i, road_at: Callable, door: Vector2i) -> int:
-	for y in range(r.position.y - 1, r.end.y + 1):
-		for x in range(r.position.x - 1, r.end.x + 1):
-			var c := Vector2i(x, y)
-			if r.has_point(c):
-				if not _open(c): return -1
-			elif map.inside(c) and field_of[map.index(c)] != 0:
-				return -1     # keep a lane between fields
-	var gate := -1
-	var gd := INF
-	for e: int in _perimeter(r):
-		var two := edge_cells(e)
-		var outer: Vector2i = two[1] if r.has_point(two[0]) else two[0]
-		if not road_at.call(outer): continue
-		var d := Vector2(outer - door).length_squared()
-		if d < gd:
-			gd = d
-			gate = e
-	return gate

@@ -131,19 +131,17 @@ func is_field(node: int) -> bool:
 ## Adds field `f`'s cells as nodes (see `fields`), unless its gate opens on
 ## no road node. Returns whether it did.
 func add_field(f: Dictionary) -> bool:
-	var r: Rect2i = f.rect
+	var id := int(f.id)
+	var inner: Vector2i = fields.gate_cell(f)
 	var two: Array[Vector2i] = fields.edge_cells(int(f.gate))
-	var inner: Vector2i = two[0] if r.has_point(two[0]) else two[1]
-	var outer: Vector2i = two[1] if r.has_point(two[0]) else two[0]
+	var outer: Vector2i = two[1] if two[0] == inner else two[0]
 	var out := node_at(outer)
 	if out < 0 or is_field(out) or node_at(inner) >= 0: return false
 	var w: int = map.width
 	var first := cells.size()
-	for y in range(r.position.y, r.end.y):
-		for x in range(r.position.x, r.end.x):
-			var i := y * w + x
-			cells.append(i)
-			node_of[i] = cells.size()
+	for i: int in f.cells:
+		cells.append(i)
+		node_of[i] = cells.size()
 	var count := cells.size()
 	links.resize(count * 8)
 	link_cost.resize(count * 8)
@@ -161,7 +159,7 @@ func add_field(f: Dictionary) -> bool:
 			var m := -1
 			var o: Vector2i = c + NEIGHBOURS[d]
 			if d < 4:
-				if r.has_point(o): m = node_of[o.y * w + o.x] - 1
+				if fields.field_of[o.y * w + o.x] == id: m = node_of[o.y * w + o.x] - 1
 				elif c == inner and o == outer: m = out
 			links[k * 8 + d] = m
 			link_cost[k * 8 + d] = FIELD_STEP if m >= 0 else 0

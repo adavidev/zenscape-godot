@@ -397,10 +397,9 @@ func _walk_field(i: int, budget: float) -> void:
 		var cost: int = WalkGraph.FIELD_STEP
 		if graph.is_field(node[i]):
 			if graph.field_id[node[i] - graph.field_from] == fid:
-				var here: Vector2i = graph.cell_of(node[i])
-				var d: Vector2i = Vector2i(t.cell) - here
-				var s := Vector2i(signi(d.x), 0) if d.x != 0 else Vector2i(0, signi(d.y))
-				nxt = graph.node_at(here + s)
+				var f: Dictionary = fields.fields.get(fid, {})
+				var s: Vector2i = fields.step(f, graph.cell_of(node[i]), t.cell) if not f.is_empty() else Vector2i(-1, -1)
+				nxt = graph.node_at(s) if s.x >= 0 else -1
 			else:
 				nxt = _field_exit(node[i])
 		elif node[i] == out:
@@ -438,9 +437,8 @@ func _field_exit(n: int) -> int:
 	var here: Vector2i = graph.cell_of(n)
 	var gate: Vector2i = fields.gate_cell(f)
 	if here == gate: return graph.gate_out(n)
-	var d := gate - here
-	var s := Vector2i(signi(d.x), 0) if d.x != 0 else Vector2i(0, signi(d.y))
-	return graph.node_at(here + s)
+	var s: Vector2i = fields.step(f, here, gate)
+	return graph.node_at(s) if s.x >= 0 else -1
 
 func _arrive(i: int) -> void:
 	next[i] = -1
