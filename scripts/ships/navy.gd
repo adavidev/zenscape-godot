@@ -48,6 +48,9 @@ const BERTH_EVERY := 8.0
 const RUN_IN := 330.0
 ## Most ships alongside the quays at once.
 const QUAY_SHIPS := 8
+## And 4 more for each harbour past the first, as the town builds more.
+const QUAY_PER_HARBOUR := 4
+const QUAY_SHIPS_MAX := 16
 ## Sea reads a physics step for the whole fleet.
 const SAMPLE_BUDGET := 10
 ## ...and at most this long (µs) a step: a read of the swing is ~0.5 ms on
@@ -1271,8 +1274,13 @@ func _recheck_quays() -> void:
 
 ## The harbour's own boats and small traders lie alongside its quays: each
 ## check one anchored ship (fishing boats first, then the small craft) is sent
-## in to a free berth that fits her, up to QUAY_SHIPS alongside at once.
+## in to a free berth that fits her, up to quay_ships() alongside at once.
 ## `now` puts her there at once, made fast (at spawn).
+## How many may lie alongside at once: more as the town builds harbours.
+func quay_ships() -> int:
+	var n: int = harbours.harbours.size() if harbours != null else 1
+	return mini(QUAY_SHIPS + QUAY_PER_HARBOUR * maxi(n - 1, 0), QUAY_SHIPS_MAX)
+
 func fill_quays(now: bool) -> int:
 	if harbours == null: return 0
 	if now:
@@ -1284,7 +1292,7 @@ func fill_quays(now: bool) -> int:
 	var placed := 0
 	for role: String in order:
 		for s in ships:
-			if at_quay >= QUAY_SHIPS: return placed
+			if at_quay >= quay_ships(): return placed
 			if String(s.role) != role or String(s.order.get("kind", "")) != "anchor": continue
 			if role == "navy" or (role != "fishing" and float(s.body.hull.length) > 40.0 and not s.body.has_engine()): continue
 			if not now and float(s.t_next) < 45.0: continue
