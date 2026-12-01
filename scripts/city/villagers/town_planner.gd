@@ -64,6 +64,13 @@ const FAITH_PER := 60
 ## Villagers before the town founds a harbour works; a kiln once its harbour
 ## is in its second round (harbours.gd REINFORCE_ROUND).
 const HARBOUR_FROM := 15
+## As the town grows it founds another harbour works for each HARBOUR_PER
+## villagers past the first (up to HARBOUR_MAX), once the ones it has are
+## past their first round, on its own stretch of shore: at least
+## HARBOUR_APART cells from any other (a harbour's works reach 40).
+const HARBOUR_PER := 50
+const HARBOUR_MAX := 4
+const HARBOUR_APART := 55
 ## Plots tried for a build, nearest the town's middle first.
 const PLOTS_TRIED := 80
 ## How far (cells) a new street runs, and how far from the middle it may start.
@@ -137,8 +144,8 @@ func facts() -> int:
 	if n < OIL_FROM or kinds.has("press"): s |= OIL_OK
 	if n < TRADE_FROM or kinds.has("market"): s |= TRADE_OK
 	if int(kinds.get("chapel", 0)) * FAITH_PER >= n - 20: s |= FAITH_OK
-	if n < HARBOUR_FROM or kinds.has("harbour") or not sim.has_meta("harbours"): s |= HARBOUR_OK
 	var hb: Object = sim.get_meta("harbours") if sim.has_meta("harbours") else null
+	if n < HARBOUR_FROM or hb == null or int(kinds.get("harbour", 0)) >= _harbours_wanted(n, hb) or sited.has("harbour"): s |= HARBOUR_OK
 	var due := false
 	if hb != null:
 		for h: Dictionary in hb.harbours.values():
@@ -148,6 +155,17 @@ func facts() -> int:
 	if float(sim.goods.get("stone", 0.0)) >= 15.0: s |= HAS_STONE
 	if float(sim.goods.get("coin", 0.0)) >= 20.0: s |= HAS_COIN
 	return s
+
+## Harbour works the town wants at `n` villagers: one from HARBOUR_FROM, and
+## one more each HARBOUR_PER, while every one it has is past its first round.
+func _harbours_wanted(n: int, hb: Object) -> int:
+	var have := 0
+	var grown := true
+	for h: Dictionary in hb.harbours.values():
+		have += 1
+		if int(h.round) < 1: grown = false
+	var want := mini(1 + maxi(n - HARBOUR_FROM, 0) / HARBOUR_PER, HARBOUR_MAX)
+	return want if grown or have == 0 else have
 
 ## Starts building `what`: true when a site (or a storey, or a street toward
 ## one) went down.
@@ -233,10 +251,18 @@ func _first_fit(kind: String, spots: Array, home_isl: int) -> Dictionary:
 			if f.why != "": continue
 			var r: Rect2i = f.rect
 			if _on_field(r, fields): continue
+			if kind == "harbour" and _near_harbour(r): continue
 			var door_node: int = graph.nearest(f.door, 2)
 			if door_node < 0 or (home_isl >= 0 and graph.island_of(door_node) != home_isl): continue
 			return {"at": at, "rotation": rot}
 	return {}
+
+## Whether a harbour yard at `r` would crowd another's works.
+func _near_harbour(r: Rect2i) -> bool:
+	for b: Dictionary in sim.buildings.values():
+		if String(b.kind) != "harbour": continue
+		if Vector2(((b.rect as Rect2i).get_center() - r.get_center())).length() < HARBOUR_APART: return true
+	return false
 
 func _on_field(r: Rect2i, fields: RefCounted) -> bool:
 	if fields == null: return false
