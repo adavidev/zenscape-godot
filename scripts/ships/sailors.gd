@@ -153,7 +153,7 @@ func _start_runs() -> void:
 	if runs.size() >= MAX_RUNS or navy.harbours == null: return
 	for s in navy.ships:
 		if runs.size() >= MAX_RUNS: return
-		if not _navy_ship(s) or String(s.order.get("kind", "")) != "anchor": continue
+		if not _navy_ship(s) or String(s.order.get("kind", "")) != "anchor" or s.get("rival", false) or s.get("battle", false): continue
 		if float(s.get("stores", 1.0)) >= LOW and float(s.get("shot", 1.0)) >= LOW: continue
 		if runs.any(func(r: Dictionary) -> bool: return r.ship == s): continue
 		var land := _landing_for(s.body.origin())

@@ -40,6 +40,7 @@ const Model = preload("res://scripts/ships/battleship_model.gd")
 const Sailors = preload("res://scripts/ships/sailors.gd")
 const VesselModel = preload("res://scripts/ships/vessel_model.gd")
 const Wake = preload("res://scripts/ships/ship_wake.gd")
+const Gunnery = preload("res://scripts/ships/gunnery.gd")
 const LinerAir = preload("res://scripts/ships/liner_air.gd")
 
 const SHOAL := 14.0              ## m of water a battleship wants under her
@@ -227,7 +228,7 @@ func _roads_spot(near: Vector3, hull: RefCounted, role: String, spots: Array) ->
 	return best
 
 ## A vessel of a ship_types.gd kind on the water at `at`, heading `heading`.
-func add_vessel(kind: String, at: Vector3, heading: float) -> Dictionary:
+func add_vessel(kind: String, at: Vector3, heading: float, paint := {}) -> Dictionary:
 	var sp: Dictionary = Types.spec(kind)
 	var hull := _hull_of(sp)
 	var body := Warship.new(hull, sp)
@@ -245,7 +246,7 @@ func add_vessel(kind: String, at: Vector3, heading: float) -> Dictionary:
 	else:
 		model = VesselModel.new()
 		var lv: Array = sp.get("liveries", [{}])
-		model.build_vessel(hull, sp, lv[n % lv.size()])
+		model.build_vessel(hull, sp, paint if not paint.is_empty() else lv[n % lv.size()])
 	model.name = body.name.replace(" ", "").replace("'", "")
 	add_child(model)
 	var wake := Wake.new()
@@ -269,6 +270,20 @@ func add_vessel(kind: String, at: Vector3, heading: float) -> Dictionary:
 		air.setup(self, s)
 		s.air = air
 	return s
+
+## Takes a vessel out of the world (a Rival ship gone or sunk).
+func remove_vessel(s: Dictionary) -> void:
+	ships.erase(s)
+	for k in ["model", "wake", "air"]:
+		if s.has(k) and s[k] is Node and is_instance_valid(s[k]): (s[k] as Node).queue_free()
+
+## Ships join the land battles (gunnery.gd) of `walkers` (walkers.gd).
+var gunnery: Node3D
+func join_battles(walkers: Node3D) -> void:
+	gunnery = Gunnery.new()
+	gunnery.name = "Gunnery"
+	add_child(gunnery)
+	gunnery.setup(self, walkers)
 
 ## Back-compatible: a battleship (index picks her name and bands).
 func add_ship(at: Vector3, heading: float, _index: int, order: Dictionary) -> Dictionary:
@@ -317,7 +332,7 @@ func _physics_process(step_dt: float) -> void:
 		# Bad numbers or flung clear of the sea: refloated at once (the
 		# rest of _stranded is checked on her berth tick).
 		var o2: Vector3 = b.pos
-		if not (is_finite(o2.y) and absf(o2.y - sea_y) < 30.0): _rescue(s)
+		if not (is_finite(o2.y) and absf(o2.y - sea_y) < 30.0) and not s.get("sinking", false): _rescue(s)
 		s.cur = b.transform()
 		s.stepped = _tick
 
@@ -546,7 +561,7 @@ func _captain(s: Dictionary, dt: float) -> void:
 			# A ship with a working party ashore waits for it before sailing.
 			if float(s.t_next) <= 0.0 and not bool(s.get("working", false)): _errand(s)
 		"go":
-			_go_step(s)
+			_go_step(s, dt)
 		"fish":
 			b.sail_order = 0.0
 			b.rudder_order = 0.0
@@ -614,8 +629,8 @@ func _errand(s: Dictionary) -> void:
 		s.order = {"kind": "anchor"}
 		s.t_next = _wait(role)
 
-func _go(s: Dictionary, to: Vector3, then: String) -> void:
-	s.order = {"kind": "go", "to": to, "then": then, "since": clock, "best": INF}
+func _go(s: Dictionary, to: Vector3, then: String, routed := false) -> void:
+	s.order = {"kind": "go", "to": to, "then": then, "since": clock, "best": INF, "routed": routed}
 
 func _home(s: Dictionary) -> void:
 	_go(s, s.home, "anchor")
@@ -650,7 +665,7 @@ func _open_point(from: Vector3, dist: float, need: float, lane := 0.0) -> Vector
 
 ## Making for o.to: steer for it (round shoals; tacking if it is to windward),
 ## steam or sail at a speed for how far is left, and at the end do o.then.
-func _go_step(s: Dictionary) -> void:
+func _go_step(s: Dictionary, dt := 0.0) -> void:
 	var o: Dictionary = s.order
 	var b: RefCounted = s.body
 	var p: Vector3 = b.pos
@@ -658,6 +673,13 @@ func _go_step(s: Dictionary) -> void:
 	var rel := Vector3(to.x - p.x, 0.0, to.z - p.z)
 	var left := rel.length()
 	var L: float = b.hull.length
+	# A routed passage (a steamer sent round islands): the water route's
+	# corners first, counting each one rounded as headway.
+	if bool(o.get("routed", false)) and b.has_engine() and left > L * 4.0:
+		var n := (o.get("route", PackedVector3Array()) as PackedVector3Array).size()
+		if _follow_route(s, to, dt):
+			if (o.route as PackedVector3Array).size() < n or b.speed_ahead() > 1.5: o.since = clock
+			return
 	var anchoring := String(o.then) == "anchor"
 	# Giving up: no nearer in two minutes (or hard aground) and she stops here.
 	if left < float(o.best) - 25.0:
@@ -690,7 +712,8 @@ func _go_step(s: Dictionary) -> void:
 		b.sail_order = 1.0 if left > L * 6.0 else (0.45 if left > L * 3.0 else (0.0 if anchoring else 0.3))
 	if left < arrive:
 		if anchoring:
-			if absf(v) < 0.7: _arrived(s)
+			# (In action she lets go with way still on her: the cable checks her.)
+			if absf(v) < 0.7 or bool(s.get("battle", false)): _arrived(s)
 		else:
 			_arrived(s)
 
@@ -699,7 +722,7 @@ func _arrived(s: Dictionary) -> void:
 	match String(o.then):
 		"anchor":
 			_let_go(s)
-			s.t_next = _wait(String(s.role))
+			s.t_next = 1.0e9 if bool(s.get("battle", false)) else _wait(String(s.role))
 		"fish":
 			s.order = {"kind": "fish", "until": clock + rng.randf_range(120.0, 300.0)}
 		_:
@@ -1150,7 +1173,7 @@ func _quay_log() -> void:
 ## Why she can't carry on as she is ("" if she can): driven up on the land
 ## or onto the works, over on her beam ends, or lost to bad numbers.
 func _stranded(s: Dictionary) -> String:
-	if String(s.order.get("kind", "")) == "helm": return ""
+	if String(s.order.get("kind", "")) == "helm" or s.get("sinking", false): return ""
 	var b: RefCounted = s.body
 	var p: Vector3 = b.origin()
 	if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z)) or not (b.vel as Vector3).is_finite(): return "lost"
