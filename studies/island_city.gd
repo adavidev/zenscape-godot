@@ -25,6 +25,11 @@ extends Node3D
 ## over a dock orders another ship. G takes the helm of the nearest moored
 ## airship (scripts/city/airships/airship_pilot.gd; G again moors it at a
 ## dock in reach, or lets it fly itself home).
+## Walking ironclads (scripts/walkers/): with no tool in hand, left drag
+## selects yours, right click moves them or attacks an enemy, Ctrl+right
+## click attack-moves, Ctrl+A selects all, V raises another at the town.
+## Raiders walk in from the far side now and then (--no-raids, --raid-now,
+## --no-walkers).
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
@@ -67,6 +72,7 @@ const Transit = preload("res://scripts/city/transit.gd")
 const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
 const BuildingLights = preload("res://scripts/city/building_lights.gd")
 const Hours = preload("res://scripts/city/building_hours.gd")
+const Walkers = preload("res://scripts/walkers/walkers.gd")
 
 ## Real seconds per sim day at speed 1.
 const DAY_SECONDS := 10.0
@@ -122,6 +128,8 @@ var _hitches: Array[float] = []
 var _pace_log_t := 0.0
 var _hud_t := 0.0
 var ship_helm: Node3D
+## Walking ironclads under RTS orders (scripts/walkers/), null with --no-walkers.
+var walkers: Node3D
 var _flash := ""
 var _flash_t := 0.0
 
@@ -234,6 +242,7 @@ func _ready() -> void:
 	helm.setup(map)
 	if not "--no-ships" in args: _build_navy()
 	_build_hud()
+	if not "--no-walkers" in args: _build_walkers(args)
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
 		sim.step(minf(days, 0.01))
@@ -346,6 +355,25 @@ func _build_navy() -> void:
 	ship_helm.name = "ShipHelm"
 	add_child(ship_helm)
 	ship_helm.setup(navy)
+
+## Walking ironclads (scripts/walkers/walkers.gd): a platoon by the town under
+## your orders, and raiders that come in from the far side of the island.
+## --no-raids keeps the raiders away, --raid-now sends one in 5 s in.
+func _build_walkers(args: PackedStringArray) -> void:
+	walkers = Walkers.new()
+	walkers.name = "Walkers"
+	add_child(walkers)
+	var centre: Vector3 = cam.pivot if town_centre.x < 0 else map.world_at(town_centre)
+	walkers.setup(map, sim, cam, centre)
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	walkers.set_overlay_layer(layer)
+	walkers.raids = not "--no-raids" in args
+	if "--raid-now" in args: walkers._raid_t = 5.0
+	walkers.log_events = true
+	walkers.said.connect(_say)
+	print("island city: %d walkers by the town, %d raid spots" % [walkers.spawn_platoon(4), walkers._raid_spots.size()])
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -803,6 +831,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			_next_village()
 			return
 	if _flying() or _at_helm() or _at_ship(): return
+	# With no tool in hand, the mouse commands the walkers.
+	if walkers != null and tool == "" and not demolishing and walkers.handle(e): return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_B:
 			_order_ship()
@@ -1488,6 +1518,8 @@ func _update_hud() -> void:
 			seaplanes.docks().size(), seaplanes.waiting.size(), seaplanes.riders_flown, seaplanes.trade_runs]
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
+	if walkers != null:
+		_hud.text += "\n%s   drag to select, right click moves or attacks (Ctrl: attack-move), V raises one" % walkers.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()
