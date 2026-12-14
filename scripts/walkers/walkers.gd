@@ -26,6 +26,7 @@ extends Node3D
 const Model = preload("res://scripts/walkers/walker_model.gd")
 const Trenches = preload("res://scripts/walkers/trenches.gd")
 const TroopView = preload("res://scripts/walkers/troop_view.gd")
+const Commander = preload("res://scripts/walkers/commander.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -60,6 +61,8 @@ var cam: Camera3D
 var units: Array = []
 var selected: Array = []
 var home := Vector3.ZERO
+## Each side's home: the town (0) and, in a battle, the rival's camp (1).
+var homes: Array = [Vector3.ZERO, Vector3.ZERO]
 var raids := true
 var _next_id := 1
 var _astar := AStarGrid2D.new()
@@ -70,6 +73,8 @@ var _fx: Array = []
 var _marks: Array = []
 var _raid_t := RAID_FIRST
 var _raid_spots: Array[Vector2i] = []
+## Path nodes' steps from the town over open ground (-1: not reachable).
+var _reach := PackedInt32Array()
 var _bhits := {}
 var _overlay: Control
 var _drag_from := Vector2.ZERO
@@ -89,6 +94,28 @@ var _think_t := 0.0
 var trench_tool := false
 var _plan_from: Variant = null
 var _plan_to: Variant = null
+## A battle (start_battle): both sides under AI commanders (commander.gd),
+## reinforced as it goes, a winner, then a rematch.
+var battle := false
+var commanders: Array = []
+var wins := [0, 0]
+var battle_no := 0
+var _reinforce_t := 0.0
+var _over_t := -1.0
+## Where the fighting is (the battle camera's point), and how fresh.
+var hot := Vector3.ZERO
+var heat := 0.0
+const REINFORCE_EVERY := 70.0
+const REINFORCE_FOR := 300.0  # s of a battle with reinforcements; then it's to the last
+const BATTLE_MAX := 720.0     # s, then it's won on strength
+## The town keeps a garrison outside battles: a squad when riflemen run low,
+## sappers, a walker (paid from the stores), every MUSTER_EVERY s (--no-muster).
+const MUSTER_EVERY := 60.0
+var muster := true
+var _muster_t := MUSTER_EVERY
+var _battle_t := 0.0
+const MAX_WALKERS := 6
+const MAX_MEN := 24
 
 signal said(text: String)
 
@@ -97,6 +124,7 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	sim = s
 	cam = camera
 	home = centre
+	homes[0] = centre
 	_ground = func(x: float, z: float) -> float: return float(map.ground_y(x, z))
 	_gw = int(map.width) / K
 	_gh = int(map.height) / K
@@ -184,6 +212,12 @@ func world_of(n: Vector2i) -> Vector3:
 	p.y = float(map.ground_y(p.x, p.z))
 	return p
 
+## Open ground the town's men can walk to (on the town's walk island).
+func reachable(p: Vector3) -> bool:
+	var n := node_of(p)
+	if _reach.is_empty(): return walkable(p)
+	return _reach[n.y * _gw + n.x] >= 0 and not _astar.is_point_solid(n)
+
 func walkable(p: Vector3) -> bool:
 	var n := node_of(p)
 	return not _astar.is_point_solid(n)
@@ -236,6 +270,7 @@ func _find_raid_spots() -> void:
 			if dist[m.y * _gw + m.x] >= 0: continue
 			dist[m.y * _gw + m.x] = d0 + 1
 			q.append(m)
+	_reach = dist
 	var cell_m := float(map.cell_size) * K
 	var best: Array[Vector2i] = []
 	var far: Array[Vector2i] = []
@@ -307,20 +342,25 @@ func raise_squad() -> String:
 
 ## The sappers' own first front, facing the way raids come from: a line
 ## `dist` m out from the town, `length` m long.
-func plan_front(dist := 70.0, length := 64.0) -> Dictionary:
-	if _raid_spots.is_empty(): return {}
-	var mean := Vector3.ZERO
-	for n: Vector2i in _raid_spots: mean += world_of(n)
-	mean /= _raid_spots.size()
-	var d := Vector3(mean.x - home.x, 0.0, mean.z - home.z)
-	if d.length() < 60.0: d = world_of(_raid_spots[_raid_spots.size() / 2]) - home
+func plan_front(dist := 70.0, length := 64.0, side_of := 0, toward: Variant = null) -> Dictionary:
+	if _raid_spots.is_empty() and toward == null: return {}
+	var from: Vector3 = homes[side_of]
+	var d: Vector3
+	if toward != null:
+		d = (toward as Vector3) - from
+	else:
+		var mean := Vector3.ZERO
+		for n: Vector2i in _raid_spots: mean += world_of(n)
+		mean /= _raid_spots.size()
+		d = Vector3(mean.x - from.x, 0.0, mean.z - from.z)
+		if d.length() < 60.0: d = world_of(_raid_spots[_raid_spots.size() / 2]) - from
 	d.y = 0.0
 	d = d.normalized()
 	# Out along it until there is open ground for a line.
 	for k in 6:
-		var mid := home + d * (dist + k * 15.0)
+		var mid := from + d * (dist + k * 15.0)
 		var side := d.cross(Vector3.UP)
-		var line: Dictionary = trenches.plan(mid - side * length * 0.5, mid + side * length * 0.5)
+		var line: Dictionary = trenches.plan(mid - side * length * 0.5, mid + side * length * 0.5, true, side_of)
 		if not line.is_empty() and (line.segs as Array).size() > 20: return line
 		if not line.is_empty(): trenches.lines.erase(line)
 	return {}
@@ -392,10 +432,11 @@ func unit_at(screen: Vector2, side := -1) -> Dictionary:
 	return best
 
 ## Moves the selection to `to` in a block facing the way they go.
-func order_move(to: Vector3, attack_move := false) -> void:
-	if selected.is_empty(): return
-	var tanks := selected.filter(func(u: Dictionary) -> bool: return u.kind == "walker")
-	var foot := selected.filter(func(u: Dictionary) -> bool: return u.kind != "walker")
+func order_move(to: Vector3, attack_move := false, group: Variant = null) -> void:
+	var who: Array = selected if group == null else group
+	if who.is_empty(): return
+	var tanks := who.filter(func(u: Dictionary) -> bool: return u.kind == "walker")
+	var foot := who.filter(func(u: Dictionary) -> bool: return u.kind != "walker")
 	var back := Vector3.ZERO
 	if not tanks.is_empty():
 		_formation(tanks, to, attack_move, 12.0)
@@ -406,9 +447,10 @@ func order_move(to: Vector3, attack_move := false) -> void:
 	for u: Dictionary in foot:
 		u.free = false
 		_release(u)
-	_mark(to, "attack" if attack_move else "move")
+	if group == null: _mark(to, "attack" if attack_move else "move")
 
 func _formation(group: Array, to: Vector3, attack_move: bool, spacing: float) -> void:
+	for u: Dictionary in group: _release(u)
 	var mid := Vector3.ZERO
 	for u: Dictionary in group: mid += u.pos
 	mid /= group.size()
@@ -510,6 +552,12 @@ func handle(e: InputEvent) -> bool:
 		if e.physical_keycode == KEY_V:
 			said.emit(raise_walker())
 			return true
+		if e.physical_keycode == KEY_F2:
+			if battle:
+				stop_battle()
+				said.emit("Battle stopped")
+			else: start_battle()
+			return true
 		if e.physical_keycode == KEY_I:
 			said.emit(raise_squad())
 			return true
@@ -608,7 +656,10 @@ func _process(delta: float) -> void:
 	if map == null: return
 	delta = minf(delta, 0.1)
 	_clock += delta
-	if raids: _raid_step(delta)
+	if raids and not battle: _raid_step(delta)
+	if muster and not battle: _muster_step(delta)
+	if battle: _battle_step(delta)
+	heat = maxf(heat - delta * 0.15, 0.0)
 	_think_t -= delta
 	var slow := _think_t <= 0.0
 	if slow: _think_t = 0.5
@@ -619,7 +670,7 @@ func _process(delta: float) -> void:
 			continue
 		_think(u, delta)
 		if u.kind != "walker":
-			if slow and int(u.side) == 0 and u.free: _soldier_job(u)
+			if slow and u.free: _soldier_job(u)
 			_move(u, delta)
 			_soldier_step(u, delta)
 			continue
@@ -791,13 +842,13 @@ func _soldier_job(u: Dictionary) -> void:
 		if not foe.is_empty():
 			if u.mode != "flee":
 				_release(u)
-				var away: Vector3 = home + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
+				var away: Vector3 = (homes[int(u.side)] as Vector3) + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
 				_send(u, away, "move")
 				u.mode = "flee"
 			return
 		if u.mode == "flee": u.mode = "idle"
 		if u.mode == "dig" and not (u.job as Array).is_empty(): return
-		var job: Array = trenches.next_dig(u.pos, int(u.id))
+		var job: Array = trenches.next_dig(u.pos, int(u.id), int(u.side))
 		if job.is_empty(): return
 		var s: Dictionary = job[0].segs[job[1]]
 		s.claim = u.id
@@ -809,7 +860,7 @@ func _soldier_job(u: Dictionary) -> void:
 			u.path = PackedVector3Array()
 		return
 	if u.kind == "rifle" and (u.post as Array).is_empty() and u.mode == "idle":
-		var post: Array = trenches.free_post(u.pos)
+		var post: Array = trenches.free_post(u.pos, {}, int(u.side))
 		if not post.is_empty(): _take_post(u, post)
 
 func _hurt(t: Dictionary, dmg: float) -> void:
@@ -949,6 +1000,8 @@ func _kill(u: Dictionary) -> void:
 	said.emit("Our walker is down" if int(u.side) == 0 else "A raiding walker is wrecked")
 
 func _burst(at: Vector3, big: bool, size := 1.0) -> void:
+	hot = at if heat <= 0.05 else hot.lerp(at, 0.25)
+	heat = 1.0
 	_puff(at, (2.2 if big else 1.4) * size, Color(0.25, 0.22, 0.2, 0.85))
 	if big: _puff(at + Vector3.UP, 1.2 * size, Color(1.0, 0.6, 0.25, 0.9), 0.5)
 
@@ -1021,6 +1074,7 @@ func _bearing(p: Vector3) -> String:
 	return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][int(round(a / 45.0)) % 8]
 
 func summary() -> String:
+	if battle: return battle_summary()
 	var mine := alive(0, "walker").size()
 	var foes := alive(1).size()
 	var m: Vector2 = trenches.metres()
@@ -1059,3 +1113,127 @@ class _Overlay extends Control:
 			draw_rect(Rect2(p - Vector2(w * 0.5, 0), Vector2(w, 5)), Color(0, 0, 0, 0.6), true)
 			var c := Color(0.4, 0.9, 0.4) if int(u.side) == 0 else Color(0.95, 0.35, 0.25)
 			draw_rect(Rect2(p - Vector2(w * 0.5 - 1, -1), Vector2((w - 2) * k, 3)), c, true)
+
+# --- battles ----------------------------------------------------------------
+
+## Clears the field and sets two armies against each other: ours at the town,
+## the rival's camped `dist` m off across the island, each with walkers, two
+## squads and a front its sappers dig facing the other.
+func start_battle(walkers_each := 4, dist := 450.0) -> bool:
+	for u: Dictionary in units:
+		if u.model != null: (u.model as Node3D).queue_free()
+	units.clear()
+	selected.clear()
+	for sh: Dictionary in _shells: (sh.node as Node).queue_free()
+	_shells.clear()
+	trenches.clear()
+	# The rival's camp: open ground about `dist` from the town by road.
+	if _raid_spots.is_empty(): return false
+	var best := _raid_spots[0]
+	var bd := INF
+	for n: Vector2i in _raid_spots:
+		var d := absf(world_of(n).distance_to(home) - dist)
+		if d < bd:
+			bd = d
+			best = n
+	homes[1] = world_of(best)
+	battle = true
+	battle_no += 1
+	_over_t = -1.0
+	_battle_t = 0.0
+	_reinforce_t = REINFORCE_EVERY
+	for side in 2:
+		var at: Vector3 = homes[side]
+		var other: Vector3 = homes[1 - side]
+		var toward := (other - at)
+		toward.y = 0.0
+		toward = toward.normalized()
+		var across := toward.cross(Vector3.UP)
+		var face := atan2(-toward.x, -toward.z)
+		for i in walkers_each:
+			var p := at + toward * 25.0 + across * (i - (walkers_each - 1) * 0.5) * SPACING
+			var c := _nearest_open(node_of(p), 6)
+			if c.x >= 0: spawn(side, world_of(c), face)
+		spawn_squad(side, at - across * 14.0)
+		spawn_squad(side, at + across * 14.0)
+		plan_front(60.0, 70.0, side, other)
+	commanders = [Commander.new(self, 0), Commander.new(self, 1)]
+	hot = (homes[0] + homes[1]) * 0.5
+	heat = 0.5
+	said.emit("Battle %d: the Navy holds the town, the Rival camps to the %s" % [battle_no, _bearing(homes[1])])
+	if log_events: print("walkers: battle %d, rival camp at %s (%.0f m)" % [battle_no, homes[1], homes[1].distance_to(home)])
+	return true
+
+func stop_battle() -> void:
+	battle = false
+	commanders.clear()
+
+func say_battle(text: String, at: Vector3) -> void:
+	said.emit(text)
+	if log_events: print("walkers: ", text)
+	hot = at
+	heat = maxf(heat, 0.6)
+
+func _battle_step(delta: float) -> void:
+	for c: RefCounted in commanders: c.step(delta)
+	if _over_t >= 0.0:
+		_over_t -= delta
+		if _over_t < 0.0: start_battle()
+		return
+	_battle_t += delta
+	# Reinforcements, both sides alike, up to a cap, for the battle's first part.
+	_reinforce_t -= delta
+	if _reinforce_t <= 0.0 and _battle_t < REINFORCE_FOR:
+		_reinforce_t = REINFORCE_EVERY
+		for side in 2:
+			# None through to a camp the enemy has reached: an assault can finish.
+			var overrun := false
+			for o: Dictionary in alive(1 - side):
+				if (o.pos as Vector3).distance_to(homes[side]) < 90.0: overrun = true
+			if overrun: continue
+			if alive(side, "rifle").size() + alive(side, "sapper").size() < MAX_MEN:
+				spawn_squad(side, homes[side], 6, 1)
+			if alive(side, "walker").size() < MAX_WALKERS and randf() < 0.6:
+				var c := _nearest_open(node_of(homes[side]), 8)
+				if c.x >= 0: spawn(side, world_of(c), 0.0)
+	if _battle_t > BATTLE_MAX:
+		var a: float = commanders[0].strength(0)
+		var b: float = commanders[1].strength(1)
+		var w := 0 if a >= b else 1
+		wins[w] += 1
+		_over_t = 20.0
+		say_battle("Time: %s wins battle %d on strength (Navy %d, Rival %d). A new battle in 20 s" % [
+			"the Navy" if w == 0 else "the Rival", battle_no, wins[0], wins[1]], homes[1 - w])
+		return
+	# A side with no walkers and no riflemen has lost.
+	for side in 2:
+		if alive(side, "walker").is_empty() and alive(side, "rifle").is_empty():
+			wins[1 - side] += 1
+			_over_t = 20.0
+			say_battle("%s wins battle %d (Navy %d, Rival %d). A new battle in 20 s" % [
+				"The Navy" if side == 1 else "The Rival", battle_no, wins[0], wins[1]], homes[side])
+			return
+
+func battle_summary() -> String:
+	var s := "BATTLE %d   Navy %d walkers %d men (%s)  vs  Rival %d walkers %d men (%s)   wins %d-%d" % [battle_no,
+		alive(0, "walker").size(), alive(0, "rifle").size() + alive(0, "sapper").size(), commanders[0].phase if commanders.size() > 0 else "-",
+		alive(1, "walker").size(), alive(1, "rifle").size() + alive(1, "sapper").size(), commanders[1].phase if commanders.size() > 1 else "-",
+		wins[0], wins[1]]
+	return s
+
+func _muster_step(delta: float) -> void:
+	_muster_t -= delta
+	if _muster_t > 0.0: return
+	_muster_t = MUSTER_EVERY
+	var g: Dictionary = sim.goods
+	if alive(0, "rifle").size() < 6 and float(g.get("food", 0.0)) >= 60.0 and float(g.get("coin", 0.0)) >= 40.0:
+		g.food = float(g.food) - float(SQUAD_COST.food)
+		g.coin = float(g.coin) - float(SQUAD_COST.coin)
+		var need_sappers := maxi(2 - alive(0, "sapper").size(), 0)
+		spawn_squad(0, home + Vector3(0, 0, 30), 6, need_sappers)
+		said.emit("The town musters a rifle squad")
+	elif alive(0, "sapper").size() < 2 and float(g.get("food", 0.0)) >= 20.0:
+		g.food = float(g.food) - 10.0
+		spawn_squad(0, home + Vector3(0, 0, 30), 0, 1)
+	if alive(0, "walker").size() < 2 and float(g.get("stone", 0.0)) >= 400.0 and float(g.get("coin", 0.0)) >= 100.0:
+		raise_walker()
