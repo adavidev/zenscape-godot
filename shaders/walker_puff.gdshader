@@ -34,5 +34,7 @@ void fragment() {
 	float r = length(UV * 2.0 - 1.0);
 	float a = clamp(1.0 - r, 0.0, 1.0);
 	ALBEDO = COLOR.rgb;
-	ALPHA = COLOR.a * a * a * fade;
+	float al = COLOR.a * a * a * fade;
+	if (al < 0.015) discard;
+	ALPHA = al;
 }

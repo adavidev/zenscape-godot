@@ -43,7 +43,11 @@ func _process(delta: float) -> void:
 ## and grown to a size set by `size`, `col` fading out over `life` s.
 func puff(at: Vector3, size: float, col: Color, life := 2.2, amount := 10) -> void:
 	var mm := multimesh
-	for k in amount:
+	# Fewer, slightly larger puffs than asked for: the smoke's cost on the
+	# Air is the overdraw of its quads, and a few big ones read the same.
+	var n := maxi(int(ceil(amount * 0.55)), 1)
+	size *= 1.12
+	for k in n:
 		var th := randf() * TAU
 		var ph := randf() * deg_to_rad(60.0)
 		var v := Vector3(sin(ph) * cos(th), cos(ph), sin(ph) * sin(th)) * randf_range(2.0, 5.0) * size

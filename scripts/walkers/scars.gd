@@ -33,7 +33,10 @@ func _layer(nm: String, tex: Texture2D, lift: float) -> MultiMesh:
 	q.size = Vector2(1.0, 1.0)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = tex
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# Hashed alpha: drawn in the opaque pass (no blending, no sorting, the
+	# depth prepass culls what's hidden), which on the Air costs far less
+	# than hundreds of blended, lit decals; the dither softens the edges.
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
 	mat.roughness = 1.0
 	mat.render_priority = 1 if lift > 0.1 else 0
 	q.material = mat
