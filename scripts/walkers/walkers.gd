@@ -1,5 +1,7 @@
 extends Node3D
-## Walking ironclads under RTS orders (walker_model.gd draws one).
+## The town's army under RTS orders: walking ironclads (walker_model.gd),
+## riflemen and sappers (troop_view.gd), and the trench lines the sappers dig
+## (trenches.gd).
 ##
 ## Yours start as a platoon by the town; a rival's raiding column walks in
 ## from the far side of the island now and then, shelling your walkers and
@@ -9,11 +11,21 @@ extends Node3D
 ##   right click    move there in formation; on an enemy, attack it
 ##   Ctrl+right     attack-move: walk there, fighting whatever comes in range
 ##   Ctrl+A         select all yours, Esc deselects, V raises a new walker at
-##                  the town (stone, wood and coin from the town's stores)
+##                  the town (stone, wood and coin from the town's stores),
+##                  I raises a squad (6 riflemen, 2 sappers; food and coin)
+##   O              the trench planner: drag a line, the sappers dig it
+##   right click a trench with riflemen selected: they man it
+## Free sappers dig the planned lines from the town end outwards and fall back
+## when an enemy comes within SAPPER_FLEE; free riflemen man a line once
+## GARRISON_AT of it is dug, a post every few metres, and take half damage in
+## it (a shell's blast a third). A riflemen you order is yours until you send
+## him back to a trench.
 ## Walkers pick their way round water, cliffs and buildings on a coarse grid
 ## (AStarGrid2D, 2x2 map cells a node); idle ones fire at anything in range.
 
 const Model = preload("res://scripts/walkers/walker_model.gd")
+const Trenches = preload("res://scripts/walkers/trenches.gd")
+const TroopView = preload("res://scripts/walkers/troop_view.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -30,6 +42,17 @@ const RAID_FIRST := 75.0     # s until the first raid
 const RAID_EVERY := 180.0
 const COST := {"stone": 80.0, "wood": 40.0, "coin": 30.0}
 const BUILDING_HITS := 4     # shell hits that bring a building down
+## Per kind: speed (m/s), turn (rad/s), range, reload (s), hp, spacing (m).
+const STATS := {
+	"walker": {"speed": 7.0, "turn": 1.1, "range": 150.0, "reload": 4.0, "hp": 100.0, "spacing": 12.0},
+	"rifle": {"speed": 3.2, "turn": 8.0, "range": 110.0, "reload": 2.6, "hp": 10.0, "spacing": 3.0},
+	"sapper": {"speed": 3.2, "turn": 8.0, "range": 0.0, "reload": 0.0, "hp": 10.0, "spacing": 3.0},
+}
+const SQUAD_COST := {"food": 30.0, "coin": 20.0}
+const DIG_TIME := 2.0        # s a sapper takes on a trench segment
+const SAPPER_FLEE := 45.0    # m: an enemy this close sends sappers back
+const COVER := 0.5           # damage taken in a trench
+const BLAST := 7.0           # m a shell's blast reaches infantry
 
 var map: RefCounted
 var sim: RefCounted
@@ -57,6 +80,15 @@ var _shell_mesh: SphereMesh
 var _ring_mesh: TorusMesh
 var _ring_mats := {}
 var log_events := false
+var trenches: Node3D
+var troops: Node3D
+var _squad := 1
+var _clock := 0.0
+var _think_t := 0.0
+## The trench planner (O): on, and the drag's ends on the ground.
+var trench_tool := false
+var _plan_from: Variant = null
+var _plan_to: Variant = null
 
 signal said(text: String)
 
@@ -107,6 +139,13 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 			"move": Color(0.55, 0.9, 1.0, 0.9), "attack": Color(1.0, 0.45, 0.3, 0.9)}[k]
 		_ring_mats[k] = rm
 	_find_raid_spots()
+	trenches = Trenches.new()
+	trenches.name = "Trenches"
+	add_child(trenches)
+	trenches.setup(self)
+	troops = TroopView.new()
+	troops.name = "Troops"
+	add_child(troops)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -210,6 +249,7 @@ func _find_raid_spots() -> void:
 # --- units ------------------------------------------------------------------
 
 func spawn(side: int, at: Vector3, yaw := 0.0) -> Dictionary:
+	var u := _unit(side, "walker", at, yaw)
 	var model := Model.new()
 	model.build("navy" if side == 0 else "rival")
 	add_child(model)
@@ -224,12 +264,66 @@ func spawn(side: int, at: Vector3, yaw := 0.0) -> Dictionary:
 	ring.top_level = true
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	model.add_child(ring)
-	var u := {"id": _next_id, "side": side, "model": model, "pos": at, "yaw": yaw, "vel": Vector3.ZERO,
-		"hp": HP, "path": PackedVector3Array(), "mode": "idle", "target": 0, "reload": randf() * RELOAD,
-		"ring": ring, "dead": false, "dead_t": 0.0, "goal": at, "stuck": 0.0}
+	u.model = model
+	u.ring = ring
+	return u
+
+func _unit(side: int, kind: String, at: Vector3, yaw: float) -> Dictionary:
+	at.y = float(map.ground_y(at.x, at.z))
+	var st: Dictionary = STATS[kind]
+	var u := {"id": _next_id, "side": side, "kind": kind, "model": null, "ring": null, "pos": at, "yaw": yaw,
+		"vel": Vector3.ZERO, "hp": st.hp, "path": PackedVector3Array(), "mode": "idle", "target": 0,
+		"reload": randf() * maxf(float(st.reload), 0.1), "dead": false, "dead_t": 0.0, "goal": at, "stuck": 0.0,
+		"squad": 0, "free": true, "job": [], "post": [], "cover": false, "digging": false}
 	_next_id += 1
 	units.append(u)
 	return u
+
+## A squad of `rifles` riflemen and `sappers` sappers round `at`.
+func spawn_squad(side: int, at: Vector3, rifles := 6, sappers := 2) -> Array:
+	var made := []
+	var c := _nearest_open(node_of(at))
+	if c.x < 0: return made
+	var base := world_of(c)
+	var sq := _squad
+	_squad += 1
+	for i in rifles + sappers:
+		var p := base + Vector3((i % 4 - 1.5) * 3.0, 0.0, (i / 4) * 3.0)
+		if not walkable(p): p = base
+		var u := _unit(side, "rifle" if i < rifles else "sapper", p, PI)
+		u.squad = sq
+		made.append(u)
+	return made
+
+## I: a squad by the town, if the stores can pay.
+func raise_squad() -> String:
+	for k: String in SQUAD_COST:
+		if float(sim.goods.get(k, 0.0)) < float(SQUAD_COST[k]):
+			return "A squad needs %d food and %d coin" % [SQUAD_COST.food, SQUAD_COST.coin]
+	for k: String in SQUAD_COST: sim.goods[k] = float(sim.goods[k]) - float(SQUAD_COST[k])
+	var got := spawn_squad(0, home + Vector3(0, 0, 30))
+	select(got, false)
+	return "A squad musters: %d riflemen and 2 sappers" % (got.size() - 2)
+
+## The sappers' own first front, facing the way raids come from: a line
+## `dist` m out from the town, `length` m long.
+func plan_front(dist := 70.0, length := 64.0) -> Dictionary:
+	if _raid_spots.is_empty(): return {}
+	var mean := Vector3.ZERO
+	for n: Vector2i in _raid_spots: mean += world_of(n)
+	mean /= _raid_spots.size()
+	var d := Vector3(mean.x - home.x, 0.0, mean.z - home.z)
+	if d.length() < 60.0: d = world_of(_raid_spots[_raid_spots.size() / 2]) - home
+	d.y = 0.0
+	d = d.normalized()
+	# Out along it until there is open ground for a line.
+	for k in 6:
+		var mid := home + d * (dist + k * 15.0)
+		var side := d.cross(Vector3.UP)
+		var line: Dictionary = trenches.plan(mid - side * length * 0.5, mid + side * length * 0.5)
+		if not line.is_empty() and (line.segs as Array).size() > 20: return line
+		if not line.is_empty(): trenches.lines.erase(line)
+	return {}
 
 ## The starting platoon, in a line by the town.
 func spawn_platoon(n := 4) -> int:
@@ -262,22 +356,23 @@ func by_id(id: int) -> Dictionary:
 		if int(u.id) == id: return u
 	return {}
 
-func alive(side: int) -> Array:
-	return units.filter(func(u: Dictionary) -> bool: return int(u.side) == side and not u.dead)
+func alive(side: int, kind := "") -> Array:
+	return units.filter(func(u: Dictionary) -> bool: return int(u.side) == side and not u.dead and (kind == "" or u.kind == kind))
 
 # --- orders -----------------------------------------------------------------
 
 func select(list: Array, add: bool) -> void:
 	if not add:
-		for u: Dictionary in selected: (u.ring as MeshInstance3D).visible = false
+		for u: Dictionary in selected:
+			if u.ring != null: (u.ring as MeshInstance3D).visible = false
 		selected.clear()
 	for u: Dictionary in list:
 		if u.dead or int(u.side) != 0 or selected.has(u): continue
 		selected.append(u)
-		(u.ring as MeshInstance3D).visible = true
+		if u.ring != null: (u.ring as MeshInstance3D).visible = true
 
 func _screen_of(u: Dictionary) -> Variant:
-	var p: Vector3 = u.model.global_position + Vector3.UP * 5.0
+	var p: Vector3 = (u.model.global_position + Vector3.UP * 5.0) if u.model != null else (u.pos as Vector3) + Vector3.UP * 1.6
 	if cam.is_position_behind(p): return null
 	return cam.unproject_position(p)
 
@@ -290,6 +385,7 @@ func unit_at(screen: Vector2, side := -1) -> Dictionary:
 		if s == null: continue
 		var d := (s as Vector2).distance_to(screen)
 		var reach := bd * clampf(240.0 / maxf(cam.global_position.distance_to(u.pos), 1.0), 0.6, 2.5)
+		if u.kind != "walker": reach *= 0.5
 		if d < reach and d < bd * 2.5:
 			bd = d
 			best = u
@@ -298,13 +394,28 @@ func unit_at(screen: Vector2, side := -1) -> Dictionary:
 ## Moves the selection to `to` in a block facing the way they go.
 func order_move(to: Vector3, attack_move := false) -> void:
 	if selected.is_empty(): return
+	var tanks := selected.filter(func(u: Dictionary) -> bool: return u.kind == "walker")
+	var foot := selected.filter(func(u: Dictionary) -> bool: return u.kind != "walker")
+	var back := Vector3.ZERO
+	if not tanks.is_empty():
+		_formation(tanks, to, attack_move, 12.0)
+		var mid := Vector3.ZERO
+		for u: Dictionary in tanks: mid += u.pos
+		back = Vector3(mid.x / tanks.size() - to.x, 0.0, mid.z / tanks.size() - to.z).normalized() * 22.0
+	if not foot.is_empty(): _formation(foot, to + back, attack_move, 3.2)
+	for u: Dictionary in foot:
+		u.free = false
+		_release(u)
+	_mark(to, "attack" if attack_move else "move")
+
+func _formation(group: Array, to: Vector3, attack_move: bool, spacing: float) -> void:
 	var mid := Vector3.ZERO
-	for u: Dictionary in selected: mid += u.pos
-	mid /= selected.size()
+	for u: Dictionary in group: mid += u.pos
+	mid /= group.size()
 	var fwd := Vector3(to.x - mid.x, 0.0, to.z - mid.z)
 	fwd = fwd.normalized() if fwd.length() > 1.0 else Vector3.FORWARD
 	var right := fwd.cross(Vector3.UP)
-	var n := selected.size()
+	var n := group.size()
 	var cols := ceili(sqrt(n * 2.0))
 	var rows := ceili(float(n) / cols)
 	var slots: Array[Vector3] = []
@@ -312,18 +423,20 @@ func order_move(to: Vector3, attack_move := false) -> void:
 		var col := i % cols
 		var row := i / cols
 		var in_row := mini(cols, n - row * cols)
-		slots.append(to + right * (col - (in_row - 1) * 0.5) * SPACING - fwd * (row - (rows - 1) * 0.5) * SPACING)
+		slots.append(to + right * (col - (in_row - 1) * 0.5) * spacing - fwd * (row - (rows - 1) * 0.5) * spacing)
 	# Left-hand walkers to left-hand slots, front ones to the front.
-	var order := selected.duplicate()
+	var order := group.duplicate()
 	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return (a.pos as Vector3).dot(right) - (a.pos as Vector3).dot(fwd) * 0.01 < (b.pos as Vector3).dot(right) - (b.pos as Vector3).dot(fwd) * 0.01)
 	for i in n:
 		var u: Dictionary = order[i]
 		_send(u, slots[i], "amove" if attack_move else "move")
-	_mark(to, "attack" if attack_move else "move")
 
 func order_attack(target: Dictionary) -> void:
 	for u: Dictionary in selected:
+		if u.kind == "sapper": continue
+		u.free = false
+		_release(u)
 		u.mode = "attack"
 		u.target = target.id
 		u.path = PackedVector3Array()
@@ -334,9 +447,47 @@ func _send(u: Dictionary, to: Vector3, mode: String) -> void:
 	u.mode = mode
 	u.goal = to
 	u.target = 0
-	u.path = _path(u.pos, to)
+	var path := _path(u.pos, to)
+	# The last stretch straight to the spot itself (the grid's nodes are 6 m).
+	to.y = float(map.ground_y(to.x, to.z))
+	if walkable(to) and (path.is_empty() or path[path.size() - 1].distance_to(to) > 0.5):
+		if not path.is_empty() or Vector2(to.x - u.pos.x, to.z - u.pos.z).length() > 0.5: path.append(to)
+	u.path = path
 	u.stuck = 0.0
-	if u.path.is_empty(): u.mode = "idle"
+	# Already there (or no way): a move ends; a post or a dig starts where he stands.
+	if u.path.is_empty() and mode != "post" and mode != "dig": u.mode = "idle"
+
+## Riflemen to posts along `line` (right click on a trench).
+func order_man(line: Dictionary) -> int:
+	var n := 0
+	for u: Dictionary in selected:
+		if u.kind != "rifle": continue
+		_release(u)
+		u.free = true
+		var post: Array = trenches.free_post(u.pos, line)
+		if post.is_empty(): continue
+		_take_post(u, post)
+		n += 1
+	_mark(line.mid, "move")
+	return n
+
+func _take_post(u: Dictionary, post: Array) -> void:
+	var s: Dictionary = post[0].segs[post[1]]
+	s.post = u.id
+	u.post = post
+	_send(u, s.p, "post")
+
+## Lets go of a sapper's dig or a rifleman's post.
+func _release(u: Dictionary) -> void:
+	if not (u.job as Array).is_empty():
+		var s: Dictionary = u.job[0].segs[u.job[1]]
+		if int(s.claim) == int(u.id): s.claim = 0
+		u.job = []
+	if not (u.post as Array).is_empty():
+		var s: Dictionary = u.post[0].segs[u.post[1]]
+		if int(s.post) == int(u.id): s.post = 0
+		u.post = []
+	u.digging = false
 
 func _mark(at: Vector3, kind: String) -> void:
 	var m := MeshInstance3D.new()
@@ -359,6 +510,39 @@ func handle(e: InputEvent) -> bool:
 		if e.physical_keycode == KEY_V:
 			said.emit(raise_walker())
 			return true
+		if e.physical_keycode == KEY_I:
+			said.emit(raise_squad())
+			return true
+		if e.physical_keycode == KEY_O:
+			trench_tool = not trench_tool
+			_plan_from = null
+			said.emit("Trench planner: drag a line on the ground (right click or O to put it away)" if trench_tool else "Trench planner put away")
+			return true
+		if e.physical_keycode == KEY_ESCAPE and trench_tool:
+			trench_tool = false
+			_plan_from = null
+			return true
+	if trench_tool:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			var hit: Variant = cam.call("ground_hit", e.position)
+			if e.pressed:
+				_plan_from = hit
+				_plan_to = hit
+			elif _plan_from != null:
+				if hit != null: _plan_to = hit
+				var line: Dictionary = trenches.plan(_plan_from, _plan_to)
+				_plan_from = null
+				if line.is_empty(): said.emit("No room for a trench there")
+				else: said.emit("Trench line planned: %d m" % roundi((line.segs as Array).size() * Trenches.SEG))
+			return true
+		if e is InputEventMouseMotion and _plan_from != null:
+			var hit: Variant = cam.call("ground_hit", e.position)
+			if hit != null: _plan_to = hit
+			return true
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed and not (cam.get("orbited") == true):
+			trench_tool = false
+			_plan_from = null
+			return true
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		if e.pressed:
 			_dragging = true
@@ -380,7 +564,10 @@ func handle(e: InputEvent) -> bool:
 		if not hit.is_empty():
 			if add and selected.has(hit):
 				selected.erase(hit)
-				(hit.ring as MeshInstance3D).visible = false
+				if hit.ring != null: (hit.ring as MeshInstance3D).visible = false
+			elif hit.kind != "walker":
+				# A soldier: his whole squad.
+				select(alive(0).filter(func(o: Dictionary) -> bool: return int(o.squad) == int(hit.squad)), add)
 			else: select([hit], add)
 			return true
 		if not add and not selected.is_empty():
@@ -397,9 +584,19 @@ func handle(e: InputEvent) -> bool:
 			return true
 		var p: Variant = cam.call("ground_hit", e.position)
 		if p == null: return false
+		var has_rifles := selected.any(func(u: Dictionary) -> bool: return u.kind == "rifle")
+		var line: Dictionary = trenches.line_near(p, 6.0) if has_rifles else {}
+		if not line.is_empty() and order_man(line) > 0: return true
 		order_move(p, e.ctrl_pressed)
 		return true
 	return false
+
+func plan_line() -> Variant:
+	if not trench_tool or _plan_from == null or _plan_to == null: return null
+	var a: Vector3 = _plan_from
+	var b: Vector3 = _plan_to
+	if cam.is_position_behind(a) or cam.is_position_behind(b): return null
+	return [cam.unproject_position(a), cam.unproject_position(b)]
 
 func drag_rect() -> Variant:
 	if not _dragging or _drag_from.distance_to(_drag_to) <= 8.0: return null
@@ -410,13 +607,22 @@ func drag_rect() -> Variant:
 func _process(delta: float) -> void:
 	if map == null: return
 	delta = minf(delta, 0.1)
+	_clock += delta
 	if raids: _raid_step(delta)
-	for u: Dictionary in units:
+	_think_t -= delta
+	var slow := _think_t <= 0.0
+	if slow: _think_t = 0.5
+	for u: Dictionary in units.duplicate():
 		if u.dead:
 			u.dead_t += delta
-			u.model.step(delta, Vector3.ZERO, _ground)
+			if u.model != null: u.model.step(delta, Vector3.ZERO, _ground)
 			continue
 		_think(u, delta)
+		if u.kind != "walker":
+			if slow and int(u.side) == 0 and u.free: _soldier_job(u)
+			_move(u, delta)
+			_soldier_step(u, delta)
+			continue
 		_move(u, delta)
 		_aim_and_fire(u, delta)
 		var model: Node3D = u.model
@@ -437,13 +643,15 @@ func _process(delta: float) -> void:
 			_marks.remove_at(i)
 	# Drop wrecks after a while.
 	for i in range(units.size() - 1, -1, -1):
-		if units[i].dead and units[i].dead_t > 120.0:
-			(units[i].model as Node3D).queue_free()
+		if units[i].dead and (units[i].dead_t > 120.0 or units[i].model == null):
+			if units[i].model != null: (units[i].model as Node3D).queue_free()
 			units.remove_at(i)
+	troops.draw(units, _clock)
 	if _overlay != null: _overlay.queue_redraw()
 
 func _think(u: Dictionary, delta: float) -> void:
-	var foe := _nearest_foe(u, RANGE)
+	var reach := float(STATS[u.kind].range)
+	var foe := _nearest_foe(u, reach) if reach > 0.0 else {}
 	if u.mode == "attack":
 		var t := by_id(int(u.target))
 		if t.is_empty() or t.dead:
@@ -451,13 +659,14 @@ func _think(u: Dictionary, delta: float) -> void:
 			u.path = PackedVector3Array()
 			return
 		var d := (t.pos as Vector3).distance_to(u.pos)
-		if d < RANGE * 0.85:
+		if d < reach * 0.85:
 			u.path = PackedVector3Array()
 		elif u.path.is_empty() or (t.pos as Vector3).distance_to(u.goal) > 20.0:
 			u.goal = t.pos
 			u.path = _path(u.pos, t.pos)
 	# Attack-moving: stop to fight whatever is in range, then walk on.
-	u["path_hold"] = u.mode == "amove" and not foe.is_empty()
+	# (Men close to 80 m, walkers to 120, before they stop.)
+	u["path_hold"] = u.mode == "amove" and not foe.is_empty() and (foe.pos as Vector3).distance_to(u.pos) < reach * (0.73 if u.kind != "walker" else 0.8)
 
 func _nearest_foe(u: Dictionary, reach: float) -> Dictionary:
 	var best := {}
@@ -477,32 +686,42 @@ func _move(u: Dictionary, delta: float) -> void:
 	if not path.is_empty() and not hold:
 		var wp := path[0]
 		var to := Vector3(wp.x - u.pos.x, 0.0, wp.z - u.pos.z)
-		var reach := 3.0 if path.size() == 1 else 7.0
+		var small: bool = u.kind != "walker"
+		var reach := (0.6 if small else 3.0) if path.size() == 1 else (2.5 if small else 7.0)
 		if to.length() < reach:
 			path.remove_at(0)
 			u.path = path
 			if path.is_empty():
-				if u.mode != "attack": u.mode = "idle"
+				if u.mode != "attack" and u.mode != "post" and u.mode != "dig": u.mode = "idle"
+				if u.kind == "sapper" and u.mode == "idle": u.free = true
 		else:
 			want = to.normalized()
 	# Turn to face the way, then walk; slow on a slope or when not yet facing.
 	var speed := 0.0
+	var st: Dictionary = STATS[u.kind]
 	if want != Vector3.ZERO:
 		var face := atan2(-want.x, -want.z)
 		var dy := wrapf(face - float(u.yaw), -PI, PI)
-		u.yaw = float(u.yaw) + clampf(dy, -TURN * delta, TURN * delta)
+		u.yaw = float(u.yaw) + clampf(dy, -float(st.turn) * delta, float(st.turn) * delta)
 		var facing := maxf(cos(dy), 0.0)
 		var sl := float(map.slope_at(map.cell_at(u.pos)))
-		speed = SPEED * facing * facing * clampf(1.1 - sl / 60.0, 0.4, 1.0)
+		speed = float(st.speed) * facing * facing * clampf(1.1 - sl / 60.0, 0.4, 1.0)
 	var fwd := Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw)))
 	var v := fwd * speed
-	# Keep apart from each other.
-	for o: Dictionary in units:
-		if o == u or o.dead: continue
-		var d := Vector3(u.pos.x - o.pos.x, 0.0, u.pos.z - o.pos.z)
-		var l := d.length()
-		if l < SPACING * 0.8 and l > 0.01:
-			v += d / l * (SPACING * 0.8 - l) * 0.8
+	# Keep apart from each other (men at a post or digging hold their place).
+	var holding: bool = u.kind != "walker" and path.is_empty() and (u.mode == "post" or u.mode == "dig")
+	if not holding:
+		var near := 0
+		for o: Dictionary in units:
+			if o == u or o.dead: continue
+			var keep := (float(st.spacing) + float(STATS[o.kind].spacing)) * 0.4
+			var d := Vector3(u.pos.x - o.pos.x, 0.0, u.pos.z - o.pos.z)
+			if absf(d.x) > keep or absf(d.z) > keep: continue
+			var l := d.length()
+			if l < keep and l > 0.01:
+				v += d / l * (keep - l) * 0.8
+				near += 1
+				if near > 6: break
 	var next: Vector3 = u.pos + v * delta
 	if not walkable(next):
 		# Slide along whichever axis is open.
@@ -525,11 +744,89 @@ func _move(u: Dictionary, delta: float) -> void:
 		u.stuck = 0.0
 	u.pos = next
 
+## Infantry: cover, rifle fire, digging.
+func _soldier_step(u: Dictionary, delta: float) -> void:
+	u.cover = trenches.in_cover(u.pos)
+	u.digging = false
+	if u.kind == "sapper":
+		if u.mode == "dig" and not (u.job as Array).is_empty() and (u.path as PackedVector3Array).is_empty():
+			var s: Dictionary = u.job[0].segs[u.job[1]]
+			var d := Vector2(s.p.x - u.pos.x, s.p.z - u.pos.z).length()
+			if d >= 2.5 and (u.vel as Vector3).length() < 0.2:
+				# The grid left him short: straight to the segment itself.
+				u.path = PackedVector3Array([s.p])
+			elif d < 2.5:
+				u.digging = true
+				var n := Vector3(s.n)
+				u.yaw = atan2(-n.x, -n.z)
+				if trenches.dig(u.job, delta / DIG_TIME):
+					_release(u)
+					u.mode = "idle"
+					u.free = true
+					_soldier_job(u)
+		return
+	u.reload = maxf(float(u.reload) - delta, 0.0)
+	var target := {}
+	if u.mode == "attack": target = by_id(int(u.target))
+	var reach := float(STATS.rifle.range)
+	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > reach: target = _nearest_foe(u, reach)
+	if target.is_empty(): return
+	if (u.vel as Vector3).length() < 0.3:
+		var dd: Vector3 = target.pos - u.pos
+		u.yaw = atan2(-dd.x, -dd.z)
+	if u.reload > 0.0 or (u.vel as Vector3).length() > 0.3: return
+	u.reload = float(STATS.rifle.reload) * randf_range(0.85, 1.25)
+	var at: Vector3 = (u.pos as Vector3) + Vector3.UP * (0.4 if u.cover else 1.4)
+	_puff(at + Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw))) * 0.8, 0.25, Color(0.9, 0.88, 0.8, 0.7), 0.7, 3)
+	if target.kind == "walker":
+		if randf() < 0.55: _hurt(target, randf_range(0.5, 0.9))
+	else:
+		var chance := 0.3 * (0.45 if target.cover else 1.0) * (0.7 if (target.vel as Vector3).length() > 0.5 else 1.0)
+		if randf() < chance: _hurt(target, randf_range(4.0, 7.0))
+
+## A free soldier's next job: sappers dig, riflemen man a dug line.
+func _soldier_job(u: Dictionary) -> void:
+	if u.kind == "sapper":
+		var foe := _nearest_foe(u, SAPPER_FLEE)
+		if not foe.is_empty():
+			if u.mode != "flee":
+				_release(u)
+				var away: Vector3 = home + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
+				_send(u, away, "move")
+				u.mode = "flee"
+			return
+		if u.mode == "flee": u.mode = "idle"
+		if u.mode == "dig" and not (u.job as Array).is_empty(): return
+		var job: Array = trenches.next_dig(u.pos, int(u.id))
+		if job.is_empty(): return
+		var s: Dictionary = job[0].segs[job[1]]
+		s.claim = u.id
+		u.job = job
+		# Stand behind the segment (the town side), facing the front.
+		_send(u, (s.p as Vector3) - Vector3(s.n) * 1.1, "dig")
+		if u.mode == "idle":
+			u.mode = "dig"
+			u.path = PackedVector3Array()
+		return
+	if u.kind == "rifle" and (u.post as Array).is_empty() and u.mode == "idle":
+		var post: Array = trenches.free_post(u.pos)
+		if not post.is_empty(): _take_post(u, post)
+
+func _hurt(t: Dictionary, dmg: float) -> void:
+	if t.dead: return
+	if t.kind != "walker" and t.cover: dmg *= COVER
+	t.hp = float(t.hp) - dmg
+	if t.hp <= 0.0: _kill(t)
+
 func _aim_and_fire(u: Dictionary, delta: float) -> void:
 	u.reload = maxf(float(u.reload) - delta, 0.0)
 	var target := {}
 	if u.mode == "attack": target = by_id(int(u.target))
 	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > RANGE: target = _nearest_foe(u, RANGE)
+	if not target.is_empty() and target.kind != "walker":
+		# A walker's gun at men: only the nearest walker, else the nearest knot of men.
+		var w := _nearest_foe_kind(u, RANGE, "walker")
+		if not w.is_empty(): target = w
 	var model: Node3D = u.model
 	var aim_at := Vector3.ZERO
 	var building := {}
@@ -553,7 +850,13 @@ func _aim_and_fire(u: Dictionary, delta: float) -> void:
 	var from: Vector3 = (model.muzzle as Node3D).global_position
 	var moving: bool = not target.is_empty() and (target.vel as Vector3).length() > 0.5
 	var hit := randf() < (0.5 if moving else 0.72)
-	var to := aim_at + Vector3.UP * 2.5
+	var small: bool = not target.is_empty() and target.kind != "walker"
+	var to := aim_at + (Vector3.UP * 0.3 if small else Vector3.UP * 2.5)
+	if small:
+		# At men it's a blast on the ground, near them or not.
+		to += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 3.0 if hit else 9.0)
+		to.y = float(map.ground_y(to.x, to.z))
+		hit = false
 	if not hit:
 		to += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(6.0, 14.0)
 		to.y = float(map.ground_y(to.x, to.z))
@@ -594,11 +897,11 @@ func _shell_step(delta: float) -> void:
 		(s.node as Node3D).queue_free()
 		_shells.remove_at(i)
 		_burst(s.to, bool(s.hit))
+		_blast(s.to)
 		if not s.hit: continue
 		var t := by_id(int(s.target))
-		if not t.is_empty() and not t.dead:
-			t.hp = float(t.hp) - randf_range(18.0, 26.0)
-			if t.hp <= 0.0: _kill(t)
+		if not t.is_empty() and not t.dead and t.kind == "walker":
+			_hurt(t, randf_range(18.0, 26.0))
 		elif int(s.building) >= 0 and sim.buildings.has(int(s.building)):
 			var bid := int(s.building)
 			_bhits[bid] = int(_bhits.get(bid, 0)) + 1
@@ -607,7 +910,34 @@ func _shell_step(delta: float) -> void:
 				said.emit("Raiders shelled a %s to rubble" % String(b.kind).replace("_", " "))
 				sim.demolish((b.rect as Rect2i).position)
 
+## A shell's blast on the men near where it lands; a trench takes most of it.
+func _blast(at: Vector3) -> void:
+	for o: Dictionary in units:
+		if o.dead or o.kind == "walker": continue
+		var d := Vector2(o.pos.x - at.x, o.pos.z - at.z).length()
+		if d > BLAST: continue
+		var dmg := 16.0 * (1.0 - d / BLAST)
+		if o.cover: dmg *= 0.35 / COVER   # with _hurt's COVER: 35% of the blast in a trench
+		_hurt(o, dmg)
+
+func _nearest_foe_kind(u: Dictionary, reach: float, kind: String) -> Dictionary:
+	var best := {}
+	var bd := reach
+	for o: Dictionary in units:
+		if o.dead or int(o.side) == int(u.side) or o.kind != kind: continue
+		var d := (o.pos as Vector3).distance_to(u.pos)
+		if d < bd:
+			bd = d
+			best = o
+	return best
+
 func _kill(u: Dictionary) -> void:
+	if u.kind != "walker":
+		u.dead = true
+		_release(u)
+		selected.erase(u)
+		troops.grave(Vector3(u.pos.x, float(map.ground_y(u.pos.x, u.pos.z)), u.pos.z), float(u.yaw))
+		return
 	u.dead = true
 	u.dead_t = 0.0
 	u.path = PackedVector3Array()
@@ -622,11 +952,12 @@ func _burst(at: Vector3, big: bool, size := 1.0) -> void:
 	_puff(at, (2.2 if big else 1.4) * size, Color(0.25, 0.22, 0.2, 0.85))
 	if big: _puff(at + Vector3.UP, 1.2 * size, Color(1.0, 0.6, 0.25, 0.9), 0.5)
 
-func _puff(at: Vector3, size: float, col: Color, life := 2.2) -> void:
+func _puff(at: Vector3, size: float, col: Color, life := 2.2, amount := 10) -> void:
+	if _fx.size() > 60: return   # a cap on the smoke nodes in a big fight
 	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.explosiveness = 0.9
-	p.amount = 10
+	p.amount = amount
 	p.lifetime = life
 	p.direction = Vector3.UP
 	p.spread = 60.0
@@ -676,7 +1007,11 @@ func raid(n: int) -> int:
 		var u := spawn(1, q, atan2(-d.x, -d.z))
 		_send(u, home + Vector3(randf_range(-20, 20), 0, randf_range(-20, 20)), "amove")
 		made += 1
-	said.emit("Raiders! %d walkers coming in from the %s" % [made, _bearing(p)])
+	# Infantry walk in behind them.
+	for m: Dictionary in spawn_squad(1, p - (home - p).normalized() * 20.0, 6, 0):
+		_send(m, home + Vector3(randf_range(-30, 30), 0, randf_range(-30, 30)), "amove")
+		m.free = false
+	said.emit("Raiders! %d walkers and a rifle squad coming in from the %s" % [made, _bearing(p)])
 	if log_events: print("walkers: raid of %d at %s" % [made, p])
 	return made
 
@@ -686,11 +1021,13 @@ func _bearing(p: Vector3) -> String:
 	return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][int(round(a / 45.0)) % 8]
 
 func summary() -> String:
-	var mine := alive(0).size()
+	var mine := alive(0, "walker").size()
 	var foes := alive(1).size()
-	var s := "Walkers: %d" % mine
+	var m: Vector2 = trenches.metres()
+	var s := "Walkers %d   Riflemen %d   Sappers %d   Trenches %d / %d m dug" % [mine, alive(0, "rifle").size(), alive(0, "sapper").size(), roundi(m.x), roundi(m.y)]
+	if trench_tool: s += "   [TRENCH PLANNER: drag a line]"
 	if not selected.is_empty(): s += " (%d selected)" % selected.size()
-	if foes > 0: s += "   RAIDERS: %d" % foes
+	if foes > 0: s += "   RAIDERS: %d walkers, %d men" % [alive(1, "walker").size(), alive(1, "rifle").size()]
 	else: s += "   next raid in %ds" % int(_raid_t)
 	return s
 
@@ -702,8 +1039,16 @@ class _Overlay extends Control:
 		if r != null:
 			draw_rect(r, Color(0.5, 1.0, 0.5, 0.12), true)
 			draw_rect(r, Color(0.6, 1.0, 0.6, 0.9), false, 1.5)
+		var pl: Variant = walkers.plan_line()
+		if pl != null:
+			draw_line(pl[0], pl[1], Color(0.95, 0.8, 0.45, 0.95), 3.0)
 		for u: Dictionary in walkers.units:
 			if u.dead: continue
+			if u.kind != "walker":
+				if walkers.selected.has(u):
+					var ss: Variant = walkers._screen_of(u)
+					if ss != null: draw_circle(ss, 4.0, Color(0.5, 1.0, 0.5, 0.9))
+				continue
 			var hurt := float(u.hp) < HP
 			if not (walkers.selected.has(u) or hurt or int(u.side) == 1): continue
 			var s: Variant = walkers._screen_of(u)

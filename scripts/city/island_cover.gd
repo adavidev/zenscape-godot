@@ -21,6 +21,8 @@ var sim: RefCounted
 var flora: Node3D
 var grass: Node3D
 var _bare := PackedByteArray()
+## More cells kept bare (the army's trenches, scripts/walkers/trenches.gd).
+var extra := PackedByteArray()
 
 ## `look` is the EndlessLook (null on the plain look); `on_land` whether the
 ## ground is the engine's LandStream (the grass grows only there).
@@ -61,7 +63,7 @@ func sync() -> void:
 	var lo := Vector2i(map.width, map.height)
 	var hi := Vector2i(-1, -1)
 	for i in n:
-		var b := 1 if (i < roads.size() and roads[i] != 0) or (i < occupied.size() and occupied[i] != 0) else 0
+		var b := 1 if (i < roads.size() and roads[i] != 0) or (i < occupied.size() and occupied[i] != 0) or (i < extra.size() and extra[i] != 0) else 0
 		now[i] = b
 		if b != _bare[i]:
 			var x: int = i % map.width
@@ -72,6 +74,29 @@ func sync() -> void:
 	_bare = now
 	MedIsland.set_bare(now.duplicate())
 	if hi.x < 0 or grass == null: return
+	var cs: float = map.cell_size
+	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs
+	grass.regrow(Rect2(p, Vector2(hi - lo + Vector2i(3, 3)) * cs))
+
+## A few cells made bare at once (a trench dug), without sync's whole-island
+## pass: their plants cleared, the stamp told, the grass over them regrown.
+func clear_cells(cells: Array[Vector2i]) -> void:
+	if cells.is_empty(): return
+	if extra.size() != _bare.size(): extra.resize(_bare.size())
+	var lo := Vector2i(map.width, map.height)
+	var hi := Vector2i(-1, -1)
+	for c in cells:
+		if not map.inside(c): continue
+		var i: int = map.index(c)
+		extra[i] = 1
+		if _bare[i] == 1: continue
+		_bare[i] = 1
+		flora.clear_rect(Rect2i(c.x, c.y, 1, 1))
+		lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
+		hi = Vector2i(maxi(hi.x, c.x), maxi(hi.y, c.y))
+	if hi.x < 0: return
+	MedIsland.set_bare(_bare.duplicate())
+	if grass == null: return
 	var cs: float = map.cell_size
 	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs
 	grass.regrow(Rect2(p, Vector2(hi - lo + Vector2i(3, 3)) * cs))

@@ -28,8 +28,10 @@ extends Node3D
 ## Walking ironclads (scripts/walkers/): with no tool in hand, left drag
 ## selects yours, right click moves them or attacks an enemy, Ctrl+right
 ## click attack-moves, Ctrl+A selects all, V raises another at the town.
-## Raiders walk in from the far side now and then (--no-raids, --raid-now,
-## --no-walkers).
+## I raises a squad of riflemen and sappers, O plans a trench line (drag it);
+## the sappers dig it and free riflemen man it. Right click a trench with
+## riflemen selected to man it. Raiders walk in from the far side now and
+## then (--no-raids, --raid-now, --no-walkers, --no-front).
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
@@ -373,7 +375,14 @@ func _build_walkers(args: PackedStringArray) -> void:
 	if "--raid-now" in args: walkers._raid_t = 5.0
 	walkers.log_events = true
 	walkers.said.connect(_say)
+	# Dug trenches clear the plants and grass over them.
+	if cover != null: walkers.trenches.opened.connect(cover.clear_cells)
 	print("island city: %d walkers by the town, %d raid spots" % [walkers.spawn_platoon(4), walkers._raid_spots.size()])
+	# A squad of riflemen and sappers, and (--no-front to leave it to you) a
+	# first trench line the sappers plan facing the way raids come in.
+	var squad: Array = walkers.spawn_squad(0, centre + Vector3(0, 0, 30))
+	var front: Dictionary = {} if "--no-front" in args else walkers.plan_front()
+	print("island city: a squad of %d, a front of %d m planned" % [squad.size(), roundi((front.get("segs", []) as Array).size() * 1.6)])
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -1519,7 +1528,7 @@ func _update_hud() -> void:
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
-		_hud.text += "\n%s   drag to select, right click moves or attacks (Ctrl: attack-move), V raises one" % walkers.summary()
+		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner" % walkers.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()

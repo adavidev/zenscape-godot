@@ -2,7 +2,8 @@ extends Node3D
 ## A steam walking ironclad, code-built: a riveted casemate on four jointed
 ## legs, a turret with one gun, a funnel. In the spirit of the "land
 ## ironclads" of 1903, painted in a navy's livery of the 1890s (black hull,
-## white upperworks, buff funnel) or a rival's grey with a red band.
+## white upperworks, buff funnel) or a rival's grey with a red band, all of it
+## in shaders/walker_paint.gdshader's painted look (soft, warm, weathered).
 ##
 ## The model only draws. walkers.gd moves `global_position`/`yaw` and calls
 ## `step(delta, ground)` each frame, which plants the feet on the ground,
@@ -10,7 +11,7 @@ extends Node3D
 ## by two-bone IK and bobs and tilts the body over the feet.
 ## Forward is -z. Sizes are metres.
 
-const PLATES := preload("res://shaders/ship_plates.gdshader")
+const PAINT := preload("res://shaders/walker_paint.gdshader")
 
 const UPPER := 3.8      # hip to knee
 const LOWER := 4.6      # knee to foot
@@ -25,8 +26,8 @@ const PAIR := [0, 1, 1, 0]
 const STRIDE := 2.6
 
 const LIVERIES := {
-	"navy": {"hull": Color(0.07, 0.07, 0.075), "upper": Color(0.93, 0.92, 0.87), "funnel": Color(0.92, 0.74, 0.47), "band": Color(0.07, 0.07, 0.075), "leg": Color(0.11, 0.11, 0.115)},
-	"rival": {"hull": Color(0.36, 0.38, 0.35), "upper": Color(0.47, 0.49, 0.45), "funnel": Color(0.3, 0.31, 0.29), "band": Color(0.62, 0.12, 0.08), "leg": Color(0.22, 0.23, 0.21)},
+	"navy": {"hull": Color(0.2, 0.19, 0.19), "upper": Color(0.86, 0.82, 0.72), "funnel": Color(0.86, 0.68, 0.44), "band": Color(0.7, 0.62, 0.42), "leg": Color(0.26, 0.24, 0.22)},
+	"rival": {"hull": Color(0.44, 0.45, 0.4), "upper": Color(0.56, 0.56, 0.5), "funnel": Color(0.36, 0.35, 0.32), "band": Color(0.62, 0.22, 0.14), "leg": Color(0.34, 0.33, 0.3)},
 }
 
 var livery := "navy"
@@ -204,15 +205,15 @@ static func _parts(kind: String) -> Dictionary:
 	if _cache.has(kind): return _cache[kind]
 	var lv: Dictionary = LIVERIES.get(kind, LIVERIES.navy)
 	var mats := {
-		"hull": _plates(lv.hull),
-		"upper": _std(lv.upper, 0.65),
-		"funnel": _std(lv.funnel, 0.7),
-		"band": _std(lv.band, 0.6),
-		"black": _std(Color(0.05, 0.05, 0.055), 0.6, 0.2),
-		"gun": _std(Color(0.16, 0.17, 0.18), 0.4, 0.6),
-		"brass": _std(Color(0.72, 0.58, 0.28), 0.35, 0.8),
-		"leg": _plates(lv.leg),
-		"wood": _std(Color(0.5, 0.36, 0.22), 0.85),
+		"hull": _paint(lv.hull),
+		"upper": _paint(lv.upper),
+		"funnel": _paint(lv.funnel),
+		"band": _paint(lv.band),
+		"black": _paint(Color(0.16, 0.15, 0.15)),
+		"gun": _paint(Color(0.3, 0.3, 0.3)),
+		"brass": _paint(Color(0.78, 0.62, 0.34), 0.08),
+		"leg": _paint(lv.leg),
+		"wood": _paint(Color(0.55, 0.42, 0.28)),
 	}
 	var out := {}
 	# Hull: a casemate with sloped glacis plates fore and aft, a deck house, a funnel.
@@ -261,20 +262,11 @@ static func _parts(kind: String) -> Dictionary:
 	_cache[kind] = out
 	return out
 
-static func _plates(c: Color) -> ShaderMaterial:
+static func _paint(c: Color, stroke := 0.14) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = PLATES
-	m.set_shader_parameter("paint", Vector3(c.r, c.g, c.b))
-	m.set_shader_parameter("scuttle_on", 0.0)
-	m.set_shader_parameter("plate", Vector2(1.8, 0.6))
-	m.set_shader_parameter("roughness_v", 0.6)
-	return m
-
-static func _std(c: Color, rough := 0.7, metal := 0.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = rough
-	m.metallic = metal
+	m.shader = PAINT
+	m.set_shader_parameter("paint", c)
+	m.set_shader_parameter("stroke", stroke)
 	return m
 
 func _smoke() -> CPUParticles3D:
