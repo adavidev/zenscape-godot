@@ -111,6 +111,10 @@ var _alley_t := 0.0
 var _alley_seen := -1
 var _infill_t := 0.0
 var _no_fit: Dictionary = {}    # kind -> day it may be tried again
+## Streets laid out with nothing built along them yet (arrays of cells).
+var _empty_streets: Array = []
+## No new street while this many laid ones still stand empty.
+const EMPTY_STREETS_MAX := 2
 
 func _init(city: RefCounted, folk: RefCounted) -> void:
 	sim = city
@@ -271,7 +275,11 @@ func _site_for(kind: String) -> Dictionary:
 		tries.append(Vector2i(int(p.rect.x), int(p.rect.y)))
 	tries.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - mid).length_squared() < (b - mid).length_squared())
 	tries = tries.slice(0, PLOTS_TRIED)
-	var found := _first_fit(kind, tries, home_isl)
+	# First along the streets laid for new building.
+	var along := _beside_empty_streets(kind)
+	var found := _first_fit(kind, along, home_isl)
+	if not found.is_empty(): return found
+	found = _first_fit(kind, tries, home_isl)
 	if not found.is_empty(): return found
 	# Any cell along the roads near the middle with open land beside it.
 	var near: Array = []
@@ -386,6 +394,8 @@ func _built_within(c: Vector2i, dir: Vector2i) -> bool:
 ## straight runs out of road cells near the middle, the one with the most
 ## cells walled in by buildings on both sides (INFILL_GAP). True when laid.
 func _lay_infill() -> bool:
+	_prune_streets()
+	if _empty_streets.size() >= EMPTY_STREETS_MAX: return false
 	var mid := centre()
 	var graph: RefCounted = villagers.graph
 	var best: Array = []
@@ -408,7 +418,9 @@ func _lay_infill() -> bool:
 	for c: Vector2i in best:
 		if sim.place(Types.ROAD, c).is_empty(): break
 		laid += 1
-	if laid > 0: streets += 1
+	if laid > 0:
+		streets += 1
+		_empty_streets.append(best.slice(0, laid))
 	return laid > 0
 
 ## Whether buildings stand within INFILL_GAP of `p` both ways along `side`.
@@ -429,6 +441,9 @@ func _walled(p: Vector2i, side: Vector2i) -> bool:
 ## near the middle into open, buildable, gentle land with room either side.
 ## Once the middle is built up, out to the edge of town and beyond.
 func _lay_street() -> bool:
+	# Fill the streets already laid before laying more.
+	_prune_streets()
+	if _empty_streets.size() >= EMPTY_STREETS_MAX: return false
 	var mid := centre()
 	var graph: RefCounted = villagers.graph
 	var best: Array = []
@@ -451,8 +466,33 @@ func _lay_street() -> bool:
 	for c: Vector2i in best:
 		if sim.place(Types.ROAD, c).is_empty(): break
 		laid += 1
-	if laid > 0: streets += 1
+	if laid > 0:
+		streets += 1
+		_empty_streets.append(best.slice(0, laid))
 	return laid > 0
+
+## Drops streets that now have a building beside them.
+func _prune_streets() -> void:
+	var keep: Array = []
+	for st: Array in _empty_streets:
+		var used := false
+		for c: Vector2i in st:
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q := c + o
+				if map.inside(q) and sim.occupied[map.index(q)] != 0: used = true
+			if used: break
+		if not used: keep.append(st)
+	_empty_streets = keep
+
+## Plots beside the empty streets, for `kind`.
+func _beside_empty_streets(kind: String) -> Array:
+	var out: Array = []
+	var sz := Types.size(kind)
+	for st: Array in _empty_streets:
+		for c: Vector2i in st:
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(-sz.x, 0), Vector2i(0, 1), Vector2i(0, -sz.y), Vector2i(1, -sz.y + 1), Vector2i(-sz.x, -sz.y + 1)]:
+				out.append(c + o)
+	return out
 
 ## The cells a street from road cell `c` heading `dir` would take: open,
 ## buildable and gentle, with open land beside it to build on.
