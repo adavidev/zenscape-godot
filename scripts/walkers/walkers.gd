@@ -22,11 +22,18 @@ extends Node3D
 ## him back to a trench.
 ## Walkers pick their way round water, cliffs and buildings on a coarse grid
 ## (AStarGrid2D, 2x2 map cells a node); idle ones fire at anything in range.
+## Walkers show their hurts (scarred, sooted paint, smoke past half, fire past
+## three quarters, a limp below LIMP_HP), and a wrecked one may cook off
+## (COOK_OFF): the turret blown off, a fireball, the ammunition popping, a
+## tall black column. Every shell leaves a crater and scorch (scars.gd), so
+## the ground where the fighting was stays battle-scarred.
+## Other guns (ships) land shells through incoming_shell().
 
 const Model = preload("res://scripts/walkers/walker_model.gd")
 const Trenches = preload("res://scripts/walkers/trenches.gd")
 const TroopView = preload("res://scripts/walkers/troop_view.gd")
 const Commander = preload("res://scripts/walkers/commander.gd")
+const Scars = preload("res://scripts/walkers/scars.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -86,6 +93,7 @@ var _ring_mesh: TorusMesh
 var _ring_mats := {}
 var log_events := false
 var trenches: Node3D
+var scars: Node3D
 var troops: Node3D
 var _squad := 1
 var _clock := 0.0
@@ -115,6 +123,9 @@ var muster := true
 var _muster_t := MUSTER_EVERY
 var _battle_t := 0.0
 const MAX_WALKERS := 6
+## A walker's hurts: a limp below LIMP_HP; a wreck cooks off this often.
+const LIMP_HP := 35.0
+const COOK_OFF := 0.5
 const MAX_MEN := 24
 
 signal said(text: String)
@@ -174,6 +185,10 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	troops = TroopView.new()
 	troops.name = "Troops"
 	add_child(troops)
+	scars = Scars.new()
+	scars.name = "Scars"
+	add_child(scars)
+	scars.setup(map)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -309,7 +324,8 @@ func _unit(side: int, kind: String, at: Vector3, yaw: float) -> Dictionary:
 	var u := {"id": _next_id, "side": side, "kind": kind, "model": null, "ring": null, "pos": at, "yaw": yaw,
 		"vel": Vector3.ZERO, "hp": st.hp, "path": PackedVector3Array(), "mode": "idle", "target": 0,
 		"reload": randf() * maxf(float(st.reload), 0.1), "dead": false, "dead_t": 0.0, "goal": at, "stuck": 0.0,
-		"squad": 0, "free": true, "job": [], "post": [], "cover": false, "digging": false}
+		"squad": 0, "free": true, "job": [], "post": [], "cover": false, "digging": false,
+		"cook": -1.0, "pops": 0.0, "pop_t": 0.0}
 	_next_id += 1
 	units.append(u)
 	return u
@@ -666,6 +682,7 @@ func _process(delta: float) -> void:
 	for u: Dictionary in units.duplicate():
 		if u.dead:
 			u.dead_t += delta
+			if u.kind == "walker": _wreck_step(u, delta)
 			if u.model != null: u.model.step(delta, Vector3.ZERO, _ground)
 			continue
 		_think(u, delta)
@@ -679,6 +696,7 @@ func _process(delta: float) -> void:
 		var model: Node3D = u.model
 		model.global_position = u.pos
 		model.yaw = u.yaw
+		model.set_damage(1.0 - float(u.hp) / float(STATS.walker.hp))
 		model.step(delta, u.vel, _ground)
 		if (u.ring as MeshInstance3D).visible:
 			(u.ring as MeshInstance3D).global_transform = Transform3D(Basis(), u.pos + Vector3.UP * 0.5)
@@ -757,6 +775,7 @@ func _move(u: Dictionary, delta: float) -> void:
 		var facing := maxf(cos(dy), 0.0)
 		var sl := float(map.slope_at(map.cell_at(u.pos)))
 		speed = float(st.speed) * facing * facing * clampf(1.1 - sl / 60.0, 0.4, 1.0)
+		if u.kind == "walker" and float(u.hp) < LIMP_HP: speed *= 0.65
 	var fwd := Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw)))
 	var v := fwd * speed
 	# Keep apart from each other (men at a post or digging hold their place).
@@ -863,6 +882,27 @@ func _soldier_job(u: Dictionary) -> void:
 		var post: Array = trenches.free_post(u.pos, {}, int(u.side))
 		if not post.is_empty(): _take_post(u, post)
 
+## Damage from outside (the ships' guns): `cause` is for the log only.
+func hurt(t: Dictionary, dmg: float, cause := "") -> void:
+	if log_events and cause != "": print("walkers: %s hurts %s %d for %.0f" % [cause, t.kind, int(t.id), dmg])
+	_hurt(t, dmg)
+
+## A shell from another gun (a ship's) landing at `at`: smoke, the blast on
+## the men round it, a crater. `power` 1 is a walker's gun (a battleship's
+## big gun maybe 2 to 3); `direct` a unit it struck square.
+func incoming_shell(at: Vector3, power := 1.0, direct := {}) -> void:
+	power = maxf(power, 0.2)
+	_burst(at, power >= 1.5 or not direct.is_empty(), sqrt(power))
+	_blast(at, power)
+	if not direct.is_empty() and not direct.dead:
+		if direct.kind == "walker":
+			_sparks(at)
+			_hurt(direct, 20.0 * power * randf_range(0.9, 1.3))
+		else:
+			_hurt(direct, 100.0)
+	var gy := float(map.ground_y(at.x, at.z))
+	if at.y - gy < 1.5: scars.shell(Vector3(at.x, gy, at.z), 3.5 * sqrt(power))
+
 func _hurt(t: Dictionary, dmg: float) -> void:
 	if t.dead: return
 	if t.kind != "walker" and t.cover: dmg *= COVER
@@ -949,9 +989,14 @@ func _shell_step(delta: float) -> void:
 		_shells.remove_at(i)
 		_burst(s.to, bool(s.hit))
 		_blast(s.to)
+		var t := by_id(int(s.target)) if s.hit else {}
+		var on_walker: bool = not t.is_empty() and not t.dead and t.kind == "walker"
+		if not on_walker:
+			var to: Vector3 = s.to
+			scars.shell(Vector3(to.x, float(map.ground_y(to.x, to.z)), to.z), randf_range(3.0, 4.2))
 		if not s.hit: continue
-		var t := by_id(int(s.target))
-		if not t.is_empty() and not t.dead and t.kind == "walker":
+		if on_walker:
+			_sparks(s.to)
 			_hurt(t, randf_range(18.0, 26.0))
 		elif int(s.building) >= 0 and sim.buildings.has(int(s.building)):
 			var bid := int(s.building)
@@ -962,12 +1007,13 @@ func _shell_step(delta: float) -> void:
 				sim.demolish((b.rect as Rect2i).position)
 
 ## A shell's blast on the men near where it lands; a trench takes most of it.
-func _blast(at: Vector3) -> void:
+func _blast(at: Vector3, power := 1.0) -> void:
+	var reach := BLAST * sqrt(power)
 	for o: Dictionary in units:
 		if o.dead or o.kind == "walker": continue
 		var d := Vector2(o.pos.x - at.x, o.pos.z - at.z).length()
-		if d > BLAST: continue
-		var dmg := 16.0 * (1.0 - d / BLAST)
+		if d > reach: continue
+		var dmg := 16.0 * power * (1.0 - d / reach)
 		if o.cover: dmg *= 0.35 / COVER   # with _hurt's COVER: 35% of the blast in a trench
 		_hurt(o, dmg)
 
@@ -997,7 +1043,49 @@ func _kill(u: Dictionary) -> void:
 	selected.erase(u)
 	(u.model as Node3D).call("wreck")
 	_burst(u.pos + Vector3.UP * 5.0, true, 2.2)
+	scars.burn(u.pos, 9.0)
+	if randf() < COOK_OFF: u.cook = randf_range(1.0, 4.0)
 	said.emit("Our walker is down" if int(u.side) == 0 else "A raiding walker is wrecked")
+
+## A wreck's last act: the cook-off (if its magazine catches) and the
+## ammunition popping after it.
+func _wreck_step(u: Dictionary, delta: float) -> void:
+	if float(u.cook) > 0.0:
+		u.cook = float(u.cook) - delta
+		if float(u.cook) <= 0.0: _cook_off(u)
+	if float(u.pops) > 0.0:
+		u.pops = float(u.pops) - delta
+		u.pop_t = float(u.pop_t) - delta
+		if float(u.pop_t) <= 0.0:
+			u.pop_t = randf_range(0.12, 0.6)
+			var at: Vector3 = u.pos + Vector3(randf_range(-2, 2), randf_range(3.0, 5.5), randf_range(-2, 2))
+			_puff(at, randf_range(0.5, 0.9), Color(1.0, 0.82, 0.5, 0.95), 0.35, 5)
+			if randf() < 0.4: _puff(at, 0.8, Color(0.15, 0.14, 0.13, 0.8), 2.0, 4)
+
+func _cook_off(u: Dictionary) -> void:
+	u.cook = -1.0
+	u.pops = randf_range(3.5, 7.0)
+	u.dead_t = minf(float(u.dead_t), 20.0)   # the column stands a good while
+	var at: Vector3 = u.pos + Vector3.UP * 4.0
+	if u.model != null: (u.model as Node3D).call("cook_off", _ground)
+	hot = at
+	heat = 1.0
+	_puff(at, 4.2, Color(1.0, 0.62, 0.22, 0.95), 0.9, 16)
+	_puff(at + Vector3.UP * 2.0, 3.0, Color(1.0, 0.85, 0.55, 0.9), 0.5, 10)
+	_puff(at, 3.6, Color(0.08, 0.07, 0.06, 0.9), 5.0, 14)
+	_blast(u.pos, 3.0)
+	for o: Dictionary in units:
+		if o.dead or o.kind != "walker": continue
+		var d := (o.pos as Vector3).distance_to(u.pos)
+		if d < 15.0: _hurt(o, 14.0 * (1.0 - d / 15.0))
+	scars.burn(u.pos, 18.0)
+	scars.shell(u.pos, 6.0)
+	said.emit("Our walker cooks off!" if int(u.side) == 0 else "A raiding walker cooks off!")
+
+## Sparks and a shower of flakes where a shell strikes armour.
+func _sparks(at: Vector3) -> void:
+	_puff(at, 0.7, Color(1.0, 0.9, 0.6, 1.0), 0.3, 8)
+	_puff(at, 0.9, Color(0.35, 0.3, 0.26, 0.8), 1.4, 6)
 
 func _burst(at: Vector3, big: bool, size := 1.0) -> void:
 	hot = at if heat <= 0.05 else hot.lerp(at, 0.25)

@@ -386,6 +386,7 @@ func _build_walkers(args: PackedStringArray) -> void:
 	walkers.said.connect(_say)
 	# Dug trenches clear the plants and grass over them.
 	if cover != null: walkers.trenches.opened.connect(cover.clear_cells)
+	if cover != null: walkers.scars.opened.connect(cover.clear_cells)
 	print("island city: %d walkers by the town, %d raid spots" % [walkers.spawn_platoon(4), walkers._raid_spots.size()])
 	# A squad of riflemen and sappers, and (--no-front to leave it to you) a
 	# first trench line the sappers plan facing the way raids come in.

@@ -37,6 +37,17 @@ var yaw := 0.0
 var turret_yaw := 0.0
 var gun_pitch := 0.0
 var wrecked := false
+## Battle damage, 0 to 1 (set_damage): scarred paint, then smoke, then fire.
+var damage := 0.0
+var _hurt_smoke: CPUParticles3D
+var _fire: CPUParticles3D
+var _fire_light: OmniLight3D
+var _fire_t := 0.0
+## The turret when a cook-off has thrown it: flying, then lying where it fell.
+var _thrown: Node3D
+var _thrown_v := Vector3.ZERO
+var _thrown_spin := Vector3.ZERO
+var _thrown_ground: Callable
 
 var body: Node3D
 var turret: Node3D
@@ -161,10 +172,14 @@ func step(delta: float, vel: Vector3, ground: Callable) -> void:
 	body.position = Vector3(0.0, fy - global_position.y + STAND + _bob + sink, 0.0)
 	body.basis = _tilt * (Basis(Vector3.BACK, 0.18) * Basis(Vector3.RIGHT, 0.12) if wrecked else Basis())
 	# Turret, gun, recoil, flash.
-	turret.rotation.y = turret_yaw
+	if not turret.top_level: turret.rotation.y = turret_yaw
 	gun.rotation.x = gun_pitch
 	_recoil = maxf(_recoil - delta * 2.5, 0.0)
 	gun.position.z = -1.1 + _recoil * 0.6
+	if _fire_light != null and _fire_light.visible:
+		_fire_t += delta
+		_fire_light.light_energy = 3.0 + 1.6 * sin(_fire_t * 17.0) * sin(_fire_t * 5.3) + randf() * 0.8
+	if _thrown != null: _fly(delta)
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		_flash.light_energy = maxf(_flash_t, 0.0) * 40.0
@@ -319,6 +334,7 @@ static func puff_mesh() -> QuadMesh:
 ## Leaves the walker a wreck: down on its belly, legs splayed, black smoke.
 func wreck() -> void:
 	wrecked = true
+	set_damage(maxf(damage, 0.85))
 	for i in 4:
 		var f := _rest(i, Vector3.ZERO) + (Basis(Vector3.UP, yaw) * Vector3(signf((FEET[i] as Vector3).x) * 1.2, 0.0, 0.0))
 		_legs[i].foot = Vector3(f.x, _legs[i].foot.y, f.z)
@@ -332,6 +348,142 @@ func wreck() -> void:
 	ramp.set_color(0, Color(0.05, 0.05, 0.05, 0.85))
 	ramp.set_color(1, Color(0.3, 0.3, 0.3, 0.0))
 	smoke.color_ramp = ramp
+
+## The marks of the fight: the paint scarred and sooted as `d` goes 0 to 1,
+## grey smoke from the hull past half, black smoke and flames past three
+## quarters.
+func set_damage(d: float) -> void:
+	d = clampf(d, 0.0, 1.0)
+	if absf(d - damage) < 0.02 and d < 1.0: return
+	damage = d
+	_tint(self, d)
+	if d > 0.5 and _hurt_smoke == null:
+		_hurt_smoke = _plume(Color(0.3, 0.29, 0.27, 0.55), 10, 3.5, 1.0)
+		_hurt_smoke.position = Vector3(0.6, 2.4, -0.4)
+		body.add_child(_hurt_smoke)
+	if d > 0.75 and _fire == null:
+		_hurt_smoke.color_ramp = _ramp(Color(0.06, 0.055, 0.05, 0.8), Color(0.25, 0.24, 0.23, 0.0))
+		_hurt_smoke.amount = 18
+		_hurt_smoke.lifetime = 6.0
+		_fire = _flames(10, 0.9)
+		_fire.position = Vector3(-0.8, 2.3, 0.6)
+		body.add_child(_fire)
+		_fire_light = OmniLight3D.new()
+		_fire_light.light_color = Color(1.0, 0.55, 0.22)
+		_fire_light.omni_range = 11.0
+		_fire_light.position = Vector3(-0.8, 3.2, 0.6)
+		body.add_child(_fire_light)
+	# Mended at home: the fire's put out, the smoke dies away.
+	if _hurt_smoke != null: _hurt_smoke.emitting = d > 0.45
+	if _fire != null:
+		_fire.emitting = d > 0.7
+		_fire_light.visible = d > 0.7
+
+static func _tint(n: Node, d: float) -> void:
+	for c in n.get_children():
+		if c is GeometryInstance3D and not c is CPUParticles3D:
+			(c as GeometryInstance3D).set_instance_shader_parameter("damage", d)
+		_tint(c, d)
+
+## The ammunition goes up: the turret is blown off and thrown (up and to a
+## side, tumbling), the hull burns out under a tall column of black smoke.
+func cook_off(ground: Callable) -> void:
+	set_damage(1.0)
+	var t := turret.global_transform
+	turret.top_level = true
+	turret.global_transform = t
+	_thrown = turret
+	_thrown_ground = ground
+	var a := randf() * TAU
+	_thrown_v = Vector3(cos(a) * randf_range(3.0, 7.0), randf_range(16.0, 22.0), sin(a) * randf_range(3.0, 7.0))
+	_thrown_spin = Vector3(randf_range(-4, 4), randf_range(-2, 2), randf_range(-4, 4))
+	# A tall column: big, slow, long-lived, leaning on the wind.
+	smoke.amount = 60
+	smoke.lifetime = 16.0
+	smoke.position = Vector3(0.0, 3.5, 0.0)
+	smoke.initial_velocity_min = 4.0
+	smoke.initial_velocity_max = 6.5
+	smoke.gravity = Vector3(0.9, 0.9, 0.3)
+	smoke.damping_min = 0.3
+	smoke.damping_max = 0.5
+	smoke.scale_amount_min = 2.6
+	smoke.scale_amount_max = 4.2
+	smoke.color_ramp = _ramp(Color(0.04, 0.035, 0.03, 0.92), Color(0.32, 0.31, 0.3, 0.0))
+	if _fire != null:
+		_fire.amount = 24
+		_fire.scale_amount_min = 1.4
+		_fire.scale_amount_max = 2.6
+		_fire.position = Vector3(0.0, 2.6, -0.4)
+		_fire_light.omni_range = 18.0
+
+func _fly(delta: float) -> void:
+	_thrown_v.y -= 18.0 * delta
+	var p := _thrown.global_position + _thrown_v * delta
+	var gy := float(_thrown_ground.call(p.x, p.z)) + 0.5
+	var b := _thrown.global_basis
+	if p.y <= gy and _thrown_v.y < 0.0:
+		p.y = gy
+		if absf(_thrown_v.y) < 4.0:
+			# Lies where it fell, canted.
+			_thrown.global_transform = Transform3D(b.orthonormalized(), p)
+			_thrown = null
+			return
+		_thrown_v = Vector3(_thrown_v.x * 0.4, -_thrown_v.y * 0.3, _thrown_v.z * 0.4)
+		_thrown_spin *= 0.4
+	b = Basis.from_euler(_thrown_spin * delta) * b
+	_thrown.global_transform = Transform3D(b.orthonormalized(), p)
+
+static func _ramp(a: Color, b: Color) -> Gradient:
+	var g := Gradient.new()
+	g.set_color(0, a)
+	g.set_color(1, b)
+	return g
+
+func _plume(col: Color, amount: int, life: float, size: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.local_coords = false
+	p.direction = Vector3.UP
+	p.spread = 14.0
+	p.gravity = Vector3(0.6, 0.6, 0.2)
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 2.8
+	p.scale_amount_min = 1.0 * size
+	p.scale_amount_max = 1.6 * size
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 0.5))
+	curve.add_point(Vector2(1.0, 3.0))
+	p.scale_amount_curve = curve
+	p.color_ramp = _ramp(col, Color(0.45, 0.45, 0.45, 0.0))
+	p.mesh = puff_mesh()
+	return p
+
+func _flames(amount: int, size: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = 0.7
+	p.local_coords = false
+	p.direction = Vector3.UP
+	p.spread = 18.0
+	p.gravity = Vector3(0, 3.0, 0)
+	p.initial_velocity_min = 0.8
+	p.initial_velocity_max = 2.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.7
+	p.scale_amount_min = 0.7 * size
+	p.scale_amount_max = 1.3 * size
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 1.0))
+	curve.add_point(Vector2(1.0, 0.2))
+	p.scale_amount_curve = curve
+	var g := Gradient.new()
+	g.set_color(0, Color(1.0, 0.85, 0.45, 0.95))
+	g.set_color(1, Color(0.6, 0.15, 0.05, 0.0))
+	g.add_point(0.4, Color(1.0, 0.45, 0.12, 0.8))
+	p.color_ramp = g
+	p.mesh = puff_mesh()
+	return p
 
 class _Builder:
 	var mats: Dictionary

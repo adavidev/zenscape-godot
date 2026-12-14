@@ -3,10 +3,11 @@ extends Node3D
 ## dug by sappers a segment at a time from the town end outwards, manned by
 ## riflemen at posts along the fire bays.
 ##
-## A line is fire bays BAY m long, every other one stepped STEP_BACK m back
-## towards the town (the traverses between them stop a shell or a raider in
-## the trench from raking all of it), with a communication trench back from
-## its middle towards the town. The front, away from the town, gets a sandbag
+## A line is fire bays about BAY m long, every other one stepped STEP_BACK m
+## back towards the town in slanting traverses (they stop a shell or a raider
+## in the trench from raking all of it), with a winding communication trench
+## back from its middle towards the town. Nothing is ruled straight: the line
+## wanders, bends along the contour, and is smoothed into one curve. The front, away from the town, gets a sandbag
 ## parapet; the back the spoil. Drawn as MultiMeshes (floor, sandbags, spoil,
 ## stakes for what is only planned), rebuilt when a segment's digging moves on.
 
@@ -56,24 +57,47 @@ func plan(a: Vector3, b: Vector3, with_comm := true, side := 0) -> Dictionary:
 	var n := Vector3(-along.z, 0.0, along.x)
 	var to_home := Vector3(home.x - mid.x, 0.0, home.z - mid.z)
 	if n.dot(to_home) > 0.0: n = -n   # n points to the front, away from home
-	# The bays and traverses, as a polyline.
+	# Not ruled straight: the line wanders, keeps to the lie of the ground
+	# (it bends along the contour rather than up and down the slope), and its
+	# bays step back and forth in slanting traverses, all of it smoothed into
+	# one curve.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(a.x), roundi(a.z))) ^ hash(Vector2i(roundi(b.x), roundi(b.z)))
+	var ph := [rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU]
+	var level := (float(army.map.ground_y(a.x, a.z)) + float(army.map.ground_y(b.x, b.z))) * 0.5
 	var pts: Array[Vector3] = []
-	var bays := maxi(ceili(length / BAY), 1)
-	for i in bays:
-		var off := -n * (STEP_BACK if i % 2 == 1 else 0.0)
-		var s0 := a + along * minf(i * BAY, length) + off
-		var s1 := a + along * minf((i + 1) * BAY, length) + off
-		pts.append(s0)
-		pts.append(s1)
+	var steps := maxi(ceili(length / 4.0), 2)
+	for i in steps + 1:
+		var t := length * i / steps
+		var wob := sin(t * 0.045 + ph[0]) * 3.2 + sin(t * 0.11 + ph[1]) * 1.4
+		var base := a + along * t + n * wob
+		# Along the contour: of the spots across the line, the one nearest the level.
+		var best := base
+		var bd := INF
+		for k in range(-3, 4):
+			var q := base + n * (k * 2.0)
+			var d := absf(float(army.map.ground_y(q.x, q.z)) - level) + absf(k) * 0.6
+			if d < bd:
+				bd = d
+				best = q
+		# The bays: every other one set back, slanting traverses between.
+		var bay := t / BAY + sin(t * 0.07 + ph[2]) * 0.25
+		var f := fposmod(bay, 2.0)
+		var back_share := smoothstep(0.75, 1.0, f) - smoothstep(1.75, 2.0, f)
+		pts.append(best - n * STEP_BACK * back_share)
 	var segs: Array = []
-	_resample(pts, n, true, segs)
+	_resample(_smooth(pts), n, true, segs)
 	if with_comm and to_home.length() > 10.0:
 		var back := to_home.normalized()
-		var c0 := mid - n * (STEP_BACK if (bays / 2) % 2 == 1 else 0.0)
-		var c1 := c0 + back * minf(COMM, to_home.length() - 6.0)
-		# A zig in it, so it can't be fired down end to end.
+		var c0 := _nearest_of(pts, mid)
+		var reach := minf(COMM, to_home.length() - 6.0)
 		var zig := back.cross(Vector3.UP)
-		_resample([c0, c0.lerp(c1, 0.5) + zig * 3.0, c1], zig, false, segs)
+		# It winds, so it can't be fired down end to end.
+		var cp: Array[Vector3] = []
+		for i in 7:
+			var t := reach * i / 6.0
+			cp.append(c0 + back * t + zig * sin(i * 1.3 + ph[1]) * (0.0 if i == 0 else 3.0))
+		_resample(_smooth(cp), zig, false, segs)
 	var keep: Array = []
 	for s: Dictionary in segs:
 		var p: Vector3 = s.p
@@ -96,20 +120,50 @@ func plan(a: Vector3, b: Vector3, with_comm := true, side := 0) -> Dictionary:
 	_dirty = true
 	return line
 
+## A segment every SEG m along the curve `pts`, each turned along it there.
+## A traverse (across the front) is a fire step too, its front still `front`.
 func _resample(pts: Array, front: Vector3, fire: bool, out: Array) -> void:
-	for i in range(pts.size() - 1):
-		var p0: Vector3 = pts[i]
-		var p1: Vector3 = pts[i + 1]
-		var d := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
-		var l := d.length()
-		if l < 0.1: continue
-		var k := maxi(roundi(l / SEG), 1)
-		var dir := d / l
-		var yaw := atan2(-dir.x, -dir.z)
-		# A traverse (across the front) is a fire step too, its front still `front`.
+	var total := 0.0
+	var cum: Array[float] = [0.0]
+	for i in range(1, pts.size()):
+		total += Vector2((pts[i] as Vector3).x - (pts[i - 1] as Vector3).x, (pts[i] as Vector3).z - (pts[i - 1] as Vector3).z).length()
+		cum.append(total)
+	if total < SEG: return
+	var k := maxi(roundi(total / SEG), 1)
+	var j := 0
+	for m in k:
+		var at := total * (m + 0.5) / k
+		while j < cum.size() - 2 and cum[j + 1] < at: j += 1
+		var p0: Vector3 = pts[j]
+		var p1: Vector3 = pts[j + 1]
+		var seg_l := maxf(cum[j + 1] - cum[j], 0.001)
+		var p := p0.lerp(p1, (at - cum[j]) / seg_l)
+		var d := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
+		out.append({"p": p, "yaw": atan2(-d.x, -d.z), "n": front, "dug": 0.0, "claim": 0, "post": 0, "fire": fire})
+
+## Catmull-Rom through `pts`, a point every metre or so.
+static func _smooth(pts: Array) -> Array:
+	var out: Array = []
+	var n := pts.size()
+	for i in range(n - 1):
+		var p0: Vector3 = pts[maxi(i - 1, 0)]
+		var p1: Vector3 = pts[i]
+		var p2: Vector3 = pts[i + 1]
+		var p3: Vector3 = pts[mini(i + 2, n - 1)]
+		var k := maxi(ceili(p1.distance_to(p2)), 1)
 		for j in k:
-			var p := p0 + dir * (l * (j + 0.5) / k)
-			out.append({"p": p, "yaw": yaw, "n": front, "dug": 0.0, "claim": 0, "post": 0, "fire": fire})
+			var t := float(j) / k
+			var t2 := t * t
+			var t3 := t2 * t
+			out.append(0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3))
+	out.append(pts[n - 1])
+	return out
+
+static func _nearest_of(pts: Array, p: Vector3) -> Vector3:
+	var best: Vector3 = pts[0]
+	for q: Vector3 in pts:
+		if q.distance_squared_to(p) < best.distance_squared_to(p): best = q
+	return best
 
 func _key(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x / 6.0), floori(p.z / 6.0))
