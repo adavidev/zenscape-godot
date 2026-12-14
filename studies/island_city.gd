@@ -33,7 +33,8 @@ extends Node3D
 ## riflemen selected to man it. Raiders walk in from the far side now and
 ## then (--no-raids, --raid-now, --no-walkers, --no-front). F2 (or --battle)
 ## sets two AI armies fighting (scripts/walkers/commander.gd), the camera
-## following the fighting (F3 lets go).
+## following the fighting (F3 lets go); --no-battle-smoke and --no-scars hide
+## its smoke puffs and craters, for perf A/B.
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
@@ -387,6 +388,9 @@ func _build_walkers(args: PackedStringArray) -> void:
 	# Dug trenches clear the plants and grass over them.
 	if cover != null: walkers.trenches.opened.connect(cover.clear_cells)
 	if cover != null: walkers.scars.opened.connect(cover.clear_cells)
+	# Perf A/B for the battles: hide the smoke puffs, or the craters.
+	if args.has("--no-battle-smoke"): walkers.puffs.visible = false
+	if args.has("--no-scars"): walkers.scars.visible = false
 	# The men-of-war join the battles (scripts/ships/gunnery.gd).
 	if navy != null: navy.join_battles(walkers)
 	print("island city: %d walkers by the town, %d raid spots" % [walkers.spawn_platoon(4), walkers._raid_spots.size()])

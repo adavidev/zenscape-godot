@@ -34,6 +34,7 @@ const Trenches = preload("res://scripts/walkers/trenches.gd")
 const TroopView = preload("res://scripts/walkers/troop_view.gd")
 const Commander = preload("res://scripts/walkers/commander.gd")
 const Scars = preload("res://scripts/walkers/scars.gd")
+const Puffs = preload("res://scripts/walkers/puffs.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -77,6 +78,7 @@ var _gw := 0
 var _gh := 0
 var _shells: Array = []
 var _fx: Array = []
+var _buckets := {}
 var _marks: Array = []
 var _raid_t := RAID_FIRST
 var _raid_spots: Array[Vector2i] = []
@@ -94,6 +96,7 @@ var _ring_mats := {}
 var log_events := false
 var trenches: Node3D
 var scars: Node3D
+var puffs: MultiMeshInstance3D
 var troops: Node3D
 var _squad := 1
 var _clock := 0.0
@@ -123,6 +126,10 @@ var muster := true
 var _muster_t := MUSTER_EVERY
 var _battle_t := 0.0
 const MAX_WALKERS := 6
+## How often a unit looks afresh for its nearest foe (s), and the side of the
+## buckets units are sorted into each frame for keeping apart (m).
+const FOE_EVERY := 0.3
+const BUCKET := 16.0
 ## A walker's hurts: a limp below LIMP_HP; a wreck cooks off this often.
 const LIMP_HP := 35.0
 const COOK_OFF := 0.5
@@ -189,6 +196,9 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	scars.name = "Scars"
 	add_child(scars)
 	scars.setup(map)
+	puffs = Puffs.new()
+	puffs.name = "Puffs"
+	add_child(puffs)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -679,6 +689,7 @@ func _process(delta: float) -> void:
 	_think_t -= delta
 	var slow := _think_t <= 0.0
 	if slow: _think_t = 0.5
+	_bucket_units()
 	for u: Dictionary in units.duplicate():
 		if u.dead:
 			u.dead_t += delta
@@ -720,7 +731,7 @@ func _process(delta: float) -> void:
 
 func _think(u: Dictionary, delta: float) -> void:
 	var reach := float(STATS[u.kind].range)
-	var foe := _nearest_foe(u, reach) if reach > 0.0 else {}
+	var foe := _foe(u, reach) if reach > 0.0 else {}
 	if u.mode == "attack":
 		var t := by_id(int(u.target))
 		if t.is_empty() or t.dead:
@@ -736,6 +747,18 @@ func _think(u: Dictionary, delta: float) -> void:
 	# Attack-moving: stop to fight whatever is in range, then walk on.
 	# (Men close to 80 m, walkers to 120, before they stop.)
 	u["path_hold"] = u.mode == "amove" and not foe.is_empty() and (foe.pos as Vector3).distance_to(u.pos) < reach * (0.73 if u.kind != "walker" else 0.8)
+
+## The nearest foe within `reach`, looked for afresh only every FOE_EVERY s
+## (each unit at its own moment) and kept in between while it lives and
+## stays in reach: the search over every unit is the army's dearest step.
+func _foe(u: Dictionary, reach: float) -> Dictionary:
+	var f: Dictionary = u.get("foe", {})
+	if _clock >= float(u.get("foe_at", 0.0)):
+		u.foe_at = _clock + FOE_EVERY * randf_range(0.8, 1.2)
+		f = _nearest_foe(u, reach)
+		u.foe = f
+	if f.is_empty() or f.dead or (f.pos as Vector3).distance_to(u.pos) > reach: return {}
+	return f
 
 func _nearest_foe(u: Dictionary, reach: float) -> Dictionary:
 	var best := {}
@@ -782,7 +805,7 @@ func _move(u: Dictionary, delta: float) -> void:
 	var holding: bool = u.kind != "walker" and path.is_empty() and (u.mode == "post" or u.mode == "dig")
 	if not holding:
 		var near := 0
-		for o: Dictionary in units:
+		for o: Dictionary in _near(u.pos):
 			if o == u or o.dead: continue
 			var keep := (float(st.spacing) + float(STATS[o.kind].spacing)) * 0.4
 			var d := Vector3(u.pos.x - o.pos.x, 0.0, u.pos.z - o.pos.z)
@@ -839,7 +862,7 @@ func _soldier_step(u: Dictionary, delta: float) -> void:
 	var target := {}
 	if u.mode == "attack": target = by_id(int(u.target))
 	var reach := float(STATS.rifle.range)
-	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > reach: target = _nearest_foe(u, reach)
+	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > reach: target = _foe(u, reach)
 	if target.is_empty(): return
 	if (u.vel as Vector3).length() < 0.3:
 		var dd: Vector3 = target.pos - u.pos
@@ -913,7 +936,7 @@ func _aim_and_fire(u: Dictionary, delta: float) -> void:
 	u.reload = maxf(float(u.reload) - delta, 0.0)
 	var target := {}
 	if u.mode == "attack": target = by_id(int(u.target))
-	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > RANGE: target = _nearest_foe(u, RANGE)
+	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > RANGE: target = _foe(u, RANGE)
 	if not target.is_empty() and target.kind != "walker":
 		# A walker's gun at men: only the nearest walker, else the nearest knot of men.
 		var w := _nearest_foe_kind(u, RANGE, "walker")
@@ -922,7 +945,12 @@ func _aim_and_fire(u: Dictionary, delta: float) -> void:
 	var aim_at := Vector3.ZERO
 	var building := {}
 	if target.is_empty() and int(u.side) == 1:
-		building = _building_in_range(u)
+		# The town's buildings: looked for twice a second, not every frame.
+		if _clock >= float(u.get("bld_at", 0.0)):
+			u.bld_at = _clock + 0.5
+			u.bld = _building_in_range(u)
+		building = u.bld
+		if not building.is_empty() and not sim.buildings.has(int(building.id)): building = {}
 		if not building.is_empty(): aim_at = _building_pos(building)
 	elif not target.is_empty():
 		aim_at = target.pos
@@ -1017,6 +1045,25 @@ func _blast(at: Vector3, power := 1.0) -> void:
 		if o.cover: dmg *= 0.35 / COVER   # with _hurt's COVER: 35% of the blast in a trench
 		_hurt(o, dmg)
 
+func _bucket_units() -> void:
+	_buckets.clear()
+	for u: Dictionary in units:
+		if u.dead: continue
+		var k := Vector2i(floori(u.pos.x / BUCKET), floori(u.pos.z / BUCKET))
+		var b: Array = _buckets.get(k, [])
+		if b.is_empty(): _buckets[k] = b
+		b.append(u)
+
+## The live units in the buckets round p (within a bucket's side).
+func _near(p: Vector3) -> Array:
+	var k := Vector2i(floori(p.x / BUCKET), floori(p.z / BUCKET))
+	var out := []
+	for j in range(-1, 2):
+		for i in range(-1, 2):
+			var b: Array = _buckets.get(k + Vector2i(i, j), [])
+			if not b.is_empty(): out.append_array(b)
+	return out
+
 func _nearest_foe_kind(u: Dictionary, reach: float, kind: String) -> Dictionary:
 	var best := {}
 	var bd := reach
@@ -1094,30 +1141,7 @@ func _burst(at: Vector3, big: bool, size := 1.0) -> void:
 	if big: _puff(at + Vector3.UP, 1.2 * size, Color(1.0, 0.6, 0.25, 0.9), 0.5)
 
 func _puff(at: Vector3, size: float, col: Color, life := 2.2, amount := 10) -> void:
-	if _fx.size() > 60: return   # a cap on the smoke nodes in a big fight
-	var p := CPUParticles3D.new()
-	p.one_shot = true
-	p.explosiveness = 0.9
-	p.amount = amount
-	p.lifetime = life
-	p.direction = Vector3.UP
-	p.spread = 60.0
-	p.gravity = Vector3(0, 0.8, 0)
-	p.initial_velocity_min = 2.0 * size
-	p.initial_velocity_max = 5.0 * size
-	p.damping_min = 2.0
-	p.damping_max = 3.0
-	p.scale_amount_min = 1.5 * size
-	p.scale_amount_max = 2.6 * size
-	var ramp := Gradient.new()
-	ramp.set_color(0, col)
-	ramp.set_color(1, Color(col.r, col.g, col.b, 0.0))
-	p.color_ramp = ramp
-	p.mesh = Model.puff_mesh()
-	add_child(p)
-	p.global_position = at
-	p.emitting = true
-	_fx.append({"node": p, "t": life + 0.5})
+	puffs.puff(at, size, col, life, amount)
 
 func _fx_step(delta: float) -> void:
 	for i in range(_fx.size() - 1, -1, -1):
