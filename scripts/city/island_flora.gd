@@ -32,6 +32,8 @@ const CANOPY := preload("res://shaders/island_canopy.gdshader")
 ## The kinds drawn as painted cards (unless --trees=old).
 const CARDED := ["olive", "cypress", "stone_pine", "maquis"]
 const TREES := ["olive", "cypress", "stone_pine"]
+## How many differently grown crowns each carded kind has (picked per plant).
+const VARIANTS := 6
 
 const BLOCK := 48
 const NEAR := 420.0
@@ -231,11 +233,20 @@ func _draw_block(key: Vector2i) -> void:
 					s *= 1.0 + 0.5 * near
 					if kind == "maquis": s *= 1.0 + 1.1 * near
 				var basis := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + 0.2 * r1), s))
-				if not per.has(kind):
-					per[kind] = []
-					tints[kind] = []
-				(per[kind] as Array).append(Transform3D(basis, Vector3(wx, gy - 0.15, wz)))
-				if carded: (tints[kind] as Array).append(_tint(wx, wz, r1, r2))
+				var group := kind
+				if carded:
+					# One of the kind's grown crowns, stretched its own way:
+					# wider one way than the other, taller or squatter.
+					var r3 := float((h >> 11) & 1023) / 1023.0
+					var r4 := float((h >> 21) & 1023) / 1023.0
+					group = "%s#%d" % [kind, int(r3 * VARIANTS) % VARIANTS]
+					var hs := 0.78 + 0.5 * r4 if kind != "cypress" else 0.8 + 0.45 * r4
+					basis = Basis(Vector3.UP, yaw).scaled(Vector3(s * (0.82 + 0.36 * r3), s * hs, s * (1.18 - 0.36 * r3)))
+				if not per.has(group):
+					per[group] = []
+					tints[group] = []
+				(per[group] as Array).append(Transform3D(basis, Vector3(wx, gy - 0.15, wz)))
+				if carded: (tints[group] as Array).append(_tint(wx, wz, r1, r2))
 	if per.is_empty(): return
 	var node := Node3D.new()
 	node.name = "Block%d_%d" % [key.x, key.y]
@@ -245,9 +256,11 @@ func _draw_block(key: Vector2i) -> void:
 	# measure from the block, not the world's origin.
 	var centre := Vector3(map.origin.x + (x0 + BLOCK * 0.5) * cs, 0.0, map.origin.y + (y0 + BLOCK * 0.5) * cs)
 	node.position = centre
-	for kind: String in per:
-		var list: Array = per[kind]
+	for group: String in per:
+		var list: Array = per[group]
+		var kind := group.get_slice("#", 0)
 		var spec: Array = _meshes[kind]
+		var variant := group.get_slice("#", 1).to_int() if "#" in group else -1
 		# The busy low plants (wheat's many stalks most of all) swap to their
 		# plain far look sooner.
 		var near_end := NEAR * (0.3 if kind == "wheat" else (0.5 if kind in ["maquis", "prickly_pear", "vineyard"] else 0.8))
@@ -256,11 +269,11 @@ func _draw_block(key: Vector2i) -> void:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = carded
-			mm.mesh = spec[lod]
+			mm.mesh = (spec[lod] as Array)[variant] if variant >= 0 else spec[lod]
 			mm.instance_count = list.size()
 			for n in list.size(): mm.set_instance_transform(n, (list[n] as Transform3D).translated(-centre))
 			if carded:
-				var tl: Array = tints[kind]
+				var tl: Array = tints[group]
 				for n in list.size(): mm.set_instance_color(n, tl[n])
 			var mi := MultiMeshInstance3D.new()
 			mi.multimesh = mm
@@ -322,7 +335,12 @@ func _build_meshes() -> void:
 			trunk_mat.shader = SHADER
 			trunk_mat.set_shader_parameter("sway", float(specs[kind][1]))
 			var per_cell: int = _meshes[kind][2]
-			_meshes[kind] = [_card_tree(kind, bark_l, leaf, false, trunk_mat, cm), _card_tree(kind, bark_l, leaf, true, trunk_mat, cm), per_cell, specs[kind][1]]
+			var nears: Array = []
+			var fars: Array = []
+			for v in VARIANTS:
+				nears.append(_card_tree(kind, bark_l, leaf, false, trunk_mat, cm, v))
+				fars.append(_card_tree(kind, bark_l, leaf, true, trunk_mat, cm, v))
+			_meshes[kind] = [nears, fars, per_cell, specs[kind][1]]
 	for kind: String in _meshes:
 		var m := ShaderMaterial.new()
 		m.shader = SHADER
@@ -498,47 +516,87 @@ static func _wheat(low: Color, top: Color, far: bool) -> ArrayMesh:
 
 ## A carded plant: its trunk (faceted, the flora shader) and its crown of leaf
 ## clumps (the canopy shader), as one mesh of two surfaces.
-static func _card_tree(kind: String, bark: Color, leaf: Color, far: bool, trunk_mat: Material, crown_mat: Material) -> ArrayMesh:
+static func _card_tree(kind: String, bark: Color, leaf: Color, far: bool, trunk_mat: Material, crown_mat: Material, variant := 0) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	var clumps: Array = []   # [centre, half size, (the way out of the crown)]
 	var crown := Vector3.ZERO
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(kind) + (1 if far else 0)
+	# The near and far looks of one variant grow from the same seed, so the
+	# tree keeps its outline when it swaps.
+	rng.seed = hash(kind) * 31 + variant * 7907
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lean_a := rng.randf() * TAU
 	match kind:
 		"stone_pine":
-			# A tall leaning trunk under a broad, lumpy, flat-bottomed crown.
-			_trunk(st, Vector3.ZERO, Vector3(0.5, 4.6, 0.2), 0.33, 0.22, bark, 4 if far else 6)
-			if not far:
-				_trunk(st, Vector3(0.5, 4.4, 0.2), Vector3(1.7, 5.6, 0.6), 0.18, 0.1, bark, 4)
-				_trunk(st, Vector3(0.5, 4.4, 0.2), Vector3(-0.9, 5.5, -0.5), 0.18, 0.1, bark, 4)
-			crown = Vector3(0.5, 6.2, 0.2)
-			_ring(clumps, rng, crown, 3 if far else 9, 2.5, 0.8, 2.2 if far else 1.55)
-			if not far: _ring(clumps, rng, crown + Vector3(0, 0.7, 0), 3, 1.0, 0.3, 1.4)
+			# A tall trunk leaning its own way, forking into two to four
+			# limbs, each carrying a flat lump of crown: an umbrella with
+			# lobes and gaps, lopsided, never quite round.
+			var lean := rng.randf_range(0.2, 1.3)
+			var tall := rng.randf_range(3.6, 5.6)
+			var top := Vector3(cos(lean_a) * lean, tall, sin(lean_a) * lean)
+			_trunk(st, Vector3.ZERO, top, 0.33, 0.22, bark, 4 if far else 6)
+			var lobes := rng.randi_range(2, 4)
+			var a0 := rng.randf() * TAU
+			var spread := rng.randf_range(1.4, 2.6)
+			crown = top + Vector3(0, 1.4, 0)
+			for l in lobes:
+				var a := a0 + TAU * l / lobes + rng.randf_range(-0.5, 0.5)
+				var r := spread * rng.randf_range(0.55, 1.1)
+				var lc := top + Vector3(cos(a) * r, rng.randf_range(0.9, 2.0), sin(a) * r)
+				if not far: _trunk(st, top - Vector3(0, 0.3, 0), lc - Vector3(0, 0.4, 0), 0.17, 0.09, bark, 4)
+				var lr := rng.randf_range(1.2, 2.0)
+				if far: clumps.append([lc, lr * 1.25])
+				else:
+					_ring(clumps, rng, lc, rng.randi_range(3, 5), lr * 0.75, 0.35, lr * 0.62)
+					clumps.append([lc + Vector3(0, 0.45, 0), lr * 0.55])
 		"olive":
-			_trunk(st, Vector3.ZERO, Vector3(0.25, 1.3, 0.1), 0.3, 0.22, bark, 4 if far else 5)
-			if not far:
-				_trunk(st, Vector3(0.25, 1.3, 0.1), Vector3(0.9, 2.2, 0.4), 0.18, 0.11, bark, 4)
-				_trunk(st, Vector3(0.25, 1.3, 0.1), Vector3(-0.6, 2.1, -0.3), 0.16, 0.1, bark, 4)
-			crown = Vector3(0.15, 2.9, 0.05)
-			_ring(clumps, rng, crown, 2 if far else 6, 1.25, 0.55, 1.5 if far else 1.05)
-			if not far: clumps.append([crown + Vector3(0, 0.6, 0), 1.0])
+			# A short gnarled trunk, twisting, two or three limbs, a ragged
+			# crown of a few uneven lumps, sometimes leaning hard.
+			var lean := rng.randf_range(0.1, 0.9)
+			var fork := Vector3(cos(lean_a) * lean * 0.5, rng.randf_range(0.9, 1.6), sin(lean_a) * lean * 0.5)
+			_trunk(st, Vector3.ZERO, fork, 0.32, 0.22, bark, 4 if far else 5)
+			var limbs := rng.randi_range(2, 3)
+			var a0 := rng.randf() * TAU
+			crown = fork + Vector3(cos(lean_a) * lean * 0.5, 1.3, sin(lean_a) * lean * 0.5)
+			for l in limbs:
+				var a := a0 + TAU * l / limbs + rng.randf_range(-0.6, 0.6)
+				var r := rng.randf_range(0.6, 1.5)
+				var lc := fork + Vector3(cos(a) * r + cos(lean_a) * lean * 0.4, rng.randf_range(1.0, 1.9), sin(a) * r + sin(lean_a) * lean * 0.4)
+				if not far: _trunk(st, fork, lc - Vector3(0, 0.5, 0), 0.17, 0.09, bark, 4)
+				var lr := rng.randf_range(0.8, 1.4)
+				if far: clumps.append([lc, lr * 1.3])
+				else:
+					_ring(clumps, rng, lc, rng.randi_range(2, 4), lr * 0.6, 0.35, lr * 0.72)
 		"cypress":
+			# A flame, but each its own: taller or stouter, a slight bend, now
+			# and then a second leader at the top.
+			var hgt := rng.randf_range(7.0, 10.5)
+			var wide := rng.randf_range(0.8, 1.3)
+			var bend := Vector3(cos(lean_a), 0, sin(lean_a)) * rng.randf_range(0.0, 0.5)
 			_trunk(st, Vector3.ZERO, Vector3(0, 1.2, 0), 0.18, 0.14, bark, 4)
-			crown = Vector3(0, 5.0, 0)
-			var n := 4 if far else 12
+			crown = Vector3(0, hgt * 0.5, 0)
+			var n := 4 if far else rng.randi_range(10, 14)
 			for k in n:
 				var t := float(k) / (n - 1)
-				var r := lerpf(1.15, 0.4, t * t) * (1.3 if far else 1.0)
-				var j := Vector3(rng.randf_range(-0.12, 0.12), 0, rng.randf_range(-0.12, 0.12))
+				var r := lerpf(1.15, 0.5, pow(t, rng.randf_range(1.4, 2.4))) * wide * (1.3 if far else 1.0)
+				var j := Vector3(rng.randf_range(-0.18, 0.18), 0, rng.randf_range(-0.18, 0.18)) * wide
 				# A column, not a ball: each clump faces out sideways
 				# (and more up near the tip), not out from one middle.
 				var a := rng.randf() * TAU
-				clumps.append([Vector3(0, lerpf(1.9, 9.0, t), 0) + j, r, Vector3(cos(a), 0.2 + 0.6 * t, sin(a))])
+				clumps.append([Vector3(0, lerpf(1.9, hgt - 0.4, t), 0) + bend * t * t + j, r * rng.randf_range(0.85, 1.15), Vector3(cos(a), 0.2 + 0.6 * t, sin(a))])
+			if not far and rng.randf() < 0.35:
+				clumps.append([Vector3(0.45 * wide, hgt * 0.82, 0.1) + bend * 0.6, 0.5 * wide, Vector3(1, 0.6, 0)])
 		"maquis":
+			# A low sprawl of two to five lumps, never a single ball.
 			crown = Vector3(0, 0.55, 0)
-			_ring(clumps, rng, crown, 1 if far else 3, 0.45, 0.15, 0.95 if far else 0.7)
+			if far: clumps.append([crown + Vector3(rng.randf_range(-0.2, 0.2), 0, 0), rng.randf_range(0.8, 1.1)])
+			else:
+				var n := rng.randi_range(2, 5)
+				for k in n:
+					var a := rng.randf() * TAU
+					var r := rng.randf_range(0.0, 0.75)
+					clumps.append([Vector3(cos(a) * r, rng.randf_range(0.35, 0.85), sin(a) * r), rng.randf_range(0.45, 0.8)])
 	var have_trunk := kind != "maquis"
 	if have_trunk:
 		st.generate_normals()
