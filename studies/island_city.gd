@@ -392,7 +392,7 @@ func _build_walkers(args: PackedStringArray) -> void:
 	if args.has("--no-battle-smoke"): walkers.puffs.visible = false
 	if args.has("--no-scars"): walkers.scars.visible = false
 	# The men-of-war join the battles (scripts/ships/gunnery.gd).
-	if navy != null: navy.join_battles(walkers)
+	if navy != null and not "--no-fleet-battle" in args: navy.join_battles(walkers)
 	print("island city: %d walkers by the town, %d raid spots" % [walkers.spawn_platoon(4), walkers._raid_spots.size()])
 	# A squad of riflemen and sappers, and (--no-front to leave it to you) a
 	# first trench line the sappers plan facing the way raids come in.

@@ -281,8 +281,8 @@ func _fire(e: Dictionary, from: Vector3, t: Dictionary) -> void:
 	var dist := from.distance_to(to)
 	_shells.append({"node": node, "from": from, "to": to, "t": 0.0, "dur": maxf(dist / SHELL_SPEED, 0.3), "arc": dist * 0.09,
 		"side": int(e.side), "ship": t.get("ship", {}), "hit": hit})
-	walkers._puff(from, 2.4, Color(0.88, 0.86, 0.8, 0.85), 3.0, 12)
-	walkers._puff(from, 1.2, Color(1.0, 0.62, 0.25, 0.95), 0.35, 6)
+	walkers._puff(from, 1.7, Color(0.88, 0.86, 0.8, 0.85), 2.0, 5)
+	walkers._puff(from, 1.0, Color(1.0, 0.62, 0.25, 0.95), 0.3, 3)
 
 func _shell_step(delta: float) -> void:
 	for i in range(_shells.size() - 1, -1, -1):
@@ -319,7 +319,7 @@ func _land(sh: Dictionary) -> void:
 	walkers.incoming_shell(at, POWER, direct)
 
 func _splash(at: Vector3) -> void:
-	walkers._puff(Vector3(at.x, navy.sea_y, at.z), 2.6, Color(0.92, 0.95, 0.97, 0.9), 1.8, 14)
+	walkers._puff(Vector3(at.x, navy.sea_y, at.z), 2.0, Color(0.92, 0.95, 0.97, 0.9), 1.3, 6)
 
 func _ship_hurt(o: Dictionary, dmg: float) -> void:
 	var s: Dictionary = o.s
@@ -367,7 +367,7 @@ func _sink_step(delta: float) -> void:
 	# Our burning ships smoke all the way home.
 	for s: Dictionary in navy.ships:
 		if s.get("disabled", false):
-			if randf() < delta * 1.5: walkers._puff((s.body.pos as Vector3) + Vector3.UP * 6.0, 1.6, Color(0.12, 0.11, 0.1, 0.75), 3.0, 6)
+			if randf() < delta * 0.6: walkers._puff((s.body.pos as Vector3) + Vector3.UP * 6.0, 1.6, Color(0.12, 0.11, 0.1, 0.75), 3.0, 6)
 			if String(s.order.get("kind", "")) == "anchor":
 				s.disabled = false
 				s.hp = _hp_of(s)
