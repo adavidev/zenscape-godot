@@ -31,7 +31,9 @@ extends Node3D
 ## I raises a squad of riflemen and sappers, O plans a trench line (drag it);
 ## the sappers dig it and free riflemen man it. Right click a trench with
 ## riflemen selected to man it. Raiders walk in from the far side now and
-## then (--no-raids, --raid-now, --no-walkers, --no-front).
+## then (--no-raids, --raid-now, --no-walkers, --no-front). F2 (or --battle)
+## sets two AI armies fighting (scripts/walkers/commander.gd), the camera
+## following the fighting (F3 lets go).
 ##
 ## Flags: --world=ID (mediterranean by default), --stand-in (the stand-in
 ## ground mesh instead of LandStream), --island=NAME (a bake under assets/islands/:
@@ -132,6 +134,8 @@ var _hud_t := 0.0
 var ship_helm: Node3D
 ## Walking ironclads under RTS orders (scripts/walkers/), null with --no-walkers.
 var walkers: Node3D
+## In a battle, the camera drifts to where the fighting is (F3 toggles).
+var _battle_cam := true
 var _flash := ""
 var _flash_t := 0.0
 
@@ -372,6 +376,7 @@ func _build_walkers(args: PackedStringArray) -> void:
 	add_child(layer)
 	walkers.set_overlay_layer(layer)
 	walkers.raids = not "--no-raids" in args
+	walkers.muster = not "--no-muster" in args
 	if "--raid-now" in args: walkers._raid_t = 5.0
 	walkers.log_events = true
 	walkers.said.connect(_say)
@@ -383,6 +388,9 @@ func _build_walkers(args: PackedStringArray) -> void:
 	var squad: Array = walkers.spawn_squad(0, centre + Vector3(0, 0, 30))
 	var front: Dictionary = {} if "--no-front" in args else walkers.plan_front()
 	print("island city: a squad of %d, a front of %d m planned" % [squad.size(), roundi((front.get("segs", []) as Array).size() * 1.6)])
+	# --battle: two AI armies fight it out (F2 starts or stops one), and the
+	# camera follows the fighting (F3 lets go or follows again).
+	if "--battle" in args: walkers.start_battle()
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -841,6 +849,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 	if _flying() or _at_helm() or _at_ship(): return
 	# With no tool in hand, the mouse commands the walkers.
+	if walkers != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F3:
+		_battle_cam = not _battle_cam
+		_say("Battle camera follows the fighting" if _battle_cam else "Battle camera let go")
+		return
 	if walkers != null and tool == "" and not demolishing and walkers.handle(e): return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_B:
@@ -942,6 +954,11 @@ func _process(delta: float) -> void:
 	_light_step()
 	_tour_step(delta)
 	_cam_at_step()
+	if walkers != null and walkers.battle and _battle_cam and walkers.heat > 0.05 and cam.current:
+		var k := clampf(delta * 0.5, 0.0, 1.0)
+		var to: Vector3 = walkers.hot
+		cam.pivot = cam.pivot.lerp(Vector3(to.x, cam.pivot.y, to.z), k)
+		cam._boom_to = lerpf(cam._boom_to, 230.0, k * 0.5)
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	if seaplane_view != null: seaplane_view.eye = eye
@@ -1528,7 +1545,7 @@ func _update_hud() -> void:
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
-		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner" % walkers.summary()
+		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, F2 AI battle, F3 battle camera" % walkers.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()

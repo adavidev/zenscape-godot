@@ -46,14 +46,15 @@ func setup(a: Node3D) -> void:
 
 ## Plans a line from a to b (world). The front faces away from the town.
 ## Returns the line, or {} when nothing of it can be dug.
-func plan(a: Vector3, b: Vector3, with_comm := true) -> Dictionary:
+func plan(a: Vector3, b: Vector3, with_comm := true, side := 0) -> Dictionary:
+	var home: Vector3 = army.homes[side]
 	var along := Vector3(b.x - a.x, 0.0, b.z - a.z)
 	var length := minf(along.length(), MAX_LEN)
 	if length < 4.0: return {}
 	along = along.normalized()
 	var mid := a + along * length * 0.5
 	var n := Vector3(-along.z, 0.0, along.x)
-	var to_home := Vector3(army.home.x - mid.x, 0.0, army.home.z - mid.z)
+	var to_home := Vector3(home.x - mid.x, 0.0, home.z - mid.z)
 	if n.dot(to_home) > 0.0: n = -n   # n points to the front, away from home
 	# The bays and traverses, as a polyline.
 	var pts: Array[Vector3] = []
@@ -71,12 +72,12 @@ func plan(a: Vector3, b: Vector3, with_comm := true) -> Dictionary:
 		var c0 := mid - n * (STEP_BACK if (bays / 2) % 2 == 1 else 0.0)
 		var c1 := c0 + back * minf(COMM, to_home.length() - 6.0)
 		# A zig in it, so it can't be fired down end to end.
-		var side := back.cross(Vector3.UP)
-		_resample([c0, c0.lerp(c1, 0.5) + side * 3.0, c1], side, false, segs)
+		var zig := back.cross(Vector3.UP)
+		_resample([c0, c0.lerp(c1, 0.5) + zig * 3.0, c1], zig, false, segs)
 	var keep: Array = []
 	for s: Dictionary in segs:
 		var p: Vector3 = s.p
-		if not army.walkable(p): continue
+		if not army.reachable(p): continue
 		if _near_dug(p, 0.9): continue
 		p.y = float(army.map.ground_y(p.x, p.z))
 		s.p = p
@@ -84,8 +85,8 @@ func plan(a: Vector3, b: Vector3, with_comm := true) -> Dictionary:
 	if keep.size() < 3: return {}
 	# Dug from the town end outwards: nearest the town first.
 	keep.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
-		return (x.p as Vector3).distance_squared_to(army.home) < (y.p as Vector3).distance_squared_to(army.home))
-	var line := {"id": _next, "segs": keep, "front": n, "mid": mid}
+		return (x.p as Vector3).distance_squared_to(home) < (y.p as Vector3).distance_squared_to(home))
+	var line := {"id": _next, "segs": keep, "front": n, "mid": mid, "side": side}
 	_next += 1
 	lines.append(line)
 	for i in keep.size():
@@ -138,10 +139,11 @@ func in_cover(p: Vector3) -> bool:
 
 ## A sapper's next job: the first undug, unclaimed segment, the line nearest
 ## `from` first. Returns [line, index] or [].
-func next_dig(from: Vector3, who: int) -> Array:
+func next_dig(from: Vector3, who: int, side := 0) -> Array:
 	var best: Array = []
 	var bd := INF
 	for line: Dictionary in lines:
+		if int(line.side) != side: continue
 		var segs: Array = line.segs
 		for i in segs.size():
 			var s: Dictionary = segs[i]
@@ -178,10 +180,11 @@ func share_dug(line: Dictionary) -> float:
 	return float(d) / maxf(n, 1.0)
 
 ## An unmanned post on a manned-enough line, nearest `from`: [line, index] or [].
-func free_post(from: Vector3, only_line := {}) -> Array:
+func free_post(from: Vector3, only_line := {}, side := 0) -> Array:
 	var best: Array = []
 	var bd := INF
 	for line: Dictionary in lines:
+		if int(line.side) != side: continue
 		if not only_line.is_empty() and line != only_line: continue
 		if only_line.is_empty() and share_dug(line) < GARRISON_AT: continue
 		var segs: Array = line.segs
@@ -298,3 +301,10 @@ static func _bag_texture() -> ImageTexture:
 			var shade := 0.62 if edge else 0.95 - 0.08 * sin(float(xx) / 16.0 * PI) * 0.0 - 0.06 * absf(float(y % 8) - 4.0) / 4.0
 			img.set_pixel(x, y, Color(shade, shade, shade))
 	return ImageTexture.create_from_image(img)
+
+## Every line gone (a new battle).
+func clear() -> void:
+	lines.clear()
+	_grid.clear()
+	_opened.clear()
+	_dirty = true
