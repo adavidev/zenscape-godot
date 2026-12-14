@@ -78,9 +78,13 @@ const BuildingLights = preload("res://scripts/city/building_lights.gd")
 const Hours = preload("res://scripts/city/building_hours.gd")
 const Walkers = preload("res://scripts/walkers/walkers.gd")
 
-## Real seconds per sim day at speed 1.
-const DAY_SECONDS := 10.0
-const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0]
+## Real seconds per sim day at speed 1 (was 10: airships crossed the town in
+## a blink). At 300 an airship flies about 22 m/s and a seaplane about 30.
+## + speeds the town up to x32 (about the old pace). --day-seconds=N.
+const DAY_SECONDS_DEFAULT := 300.0
+var DAY_SECONDS := DAY_SECONDS_DEFAULT
+var _day_s_read := false
+const SPEEDS := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
 const HOTKEYS := {
 	KEY_1: "street", KEY_T: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
 	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
@@ -950,6 +954,10 @@ func _cam_at_step() -> void:
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
+	if _day_s_read == false:
+		_day_s_read = true
+		for a: String in LaunchArgs.user_args():
+			if a.begins_with("--day-seconds="): DAY_SECONDS = maxf(a.get_slice("=", 1).to_float(), 1.0)
 	sim.step(delta * speed / DAY_SECONDS)
 	_light_step()
 	_tour_step(delta)
