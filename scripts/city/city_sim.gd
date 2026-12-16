@@ -43,6 +43,11 @@ var happiness := 0.5
 var villagers: RefCounted = null
 var _next_id := 1
 var _growth := 0.0
+## On a world map (island_map.gd `nations`), the nation this town is and the
+## cells it holds: it builds only there, and the villagers' walk graph and
+## the plant cover look only there. The whole grid on a single island.
+var nation := 0
+var region := Rect2i()
 ## Order jobs are filled in: food, then raw goods, then the rest.
 ## How far (cells) a building looks for the plants it lives on (`nature`).
 const NATURE_RADIUS := {"woodcutter": 12, "olive_grove": 8, "farm": 8}
@@ -59,6 +64,7 @@ func _init(island: RefCounted) -> void:
 	occupied.resize(n)
 	roads.resize(n)
 	stairs.resize(n)
+	region = Rect2i(0, 0, map.width, map.height)
 	for k: String in Types.START: goods[k] = float(Types.START[k])
 	people = Types.START_PEOPLE
 
@@ -171,6 +177,9 @@ func fit(kind: String, at: Vector2i, rotation := 0) -> Dictionary:
 			var c := Vector2i(x, y)
 			if not map.inside(c):
 				out.why = "off the island"
+				return out
+			if not region.has_point(c):
+				out.why = "another nation's land"
 				return out
 			if occupied[map.index(c)] != 0 or roads[map.index(c)] != 0 or map.is_road(c):
 				out.why = "taken"

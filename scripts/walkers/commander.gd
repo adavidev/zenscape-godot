@@ -98,6 +98,7 @@ func step(delta: float) -> void:
 		if not send.is_empty(): army.order_move(goal, true, send)
 
 func name() -> String:
+	if army.war: return String(army.names[side])
 	return "Navy" if side == 0 else "Rival"
 
 ## Where to push: the enemy nearest our home, else the enemy's camp.

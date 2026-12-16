@@ -16,9 +16,25 @@ fi
 # --adriatic[=SEED]: the same with the Dalmatian coast's islands (long karst
 # islands in rows, the Kornati's islets, or two islands across a channel).
 # Either takes a layout after the seed: --adriatic=7:dalmatian, --archipelago=:ring.
+# --world-map[=SEED[:NATIONS]]: a world map of rival island nations (worldgen.js,
+# 4 nations by default) baked into assets/islands/world/; wars between them.
 args=()
 for a in "$@"; do
-  if [[ "$a" == --archipelago || "$a" == --archipelago=* || "$a" == --adriatic || "$a" == --adriatic=* ]]; then
+  if [[ "$a" == --world-map || "$a" == --world-map=* ]]; then
+    seed="${a#--world-map}"; seed="${seed#=}"
+    count=""
+    if [[ "$seed" == *:* ]]; then count="${seed#*:}"; seed="${seed%%:*}"; fi
+    [[ -z "$seed" ]] && seed=$(( RANDOM * 32768 + RANDOM ))
+    NODE_BIN="${NODE_BIN:-$(command -v node || ls /opt/homebrew/bin/node /usr/local/bin/node $HOME/.local/bin/node 2>/dev/null | head -1)}"
+    if [[ -z "$NODE_BIN" ]]; then
+      print -r -- "--world-map needs Node.js (brew install node) to bake the world."
+      if [[ -t 0 ]]; then read -r "launch_reply?Press Return to close this window."; fi
+      exit 1
+    fi
+    print -r -- "Baking a world map, seed $seed"
+    "$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/world" "world${count:+:$count}" || exit 1
+    args+=("--island=world")
+  elif [[ "$a" == --archipelago || "$a" == --archipelago=* || "$a" == --adriatic || "$a" == --adriatic=* ]]; then
     kind="${a%%=*}"; kind="${kind#--}"
     seed="${a#--$kind}"; seed="${seed#=}"
     # SEED may carry a layout: --adriatic=7:dalmatian, --archipelago=:ring.

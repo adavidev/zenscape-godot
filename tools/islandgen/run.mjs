@@ -1,5 +1,6 @@
 // node run.mjs [seed] [outDir]  -> island.json + island-preview.png
 import { generateIsland, toContractJSON, TERRAIN, VEGETATION, STYLE } from './islandgen.js';
+import { generateWorld } from './worldgen.js';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
@@ -7,11 +8,14 @@ const seed = +(process.argv[2] ?? 1337);
 const out = process.argv[3] ?? '.';
 // round | long | twin | caldera (default: from the seed) | archipelago[:LAYOUT] | adriatic[:LAYOUT]
 // (archipelago: satellites, chain, arc, ring, scatter, twins; adriatic: dalmatian,
-// kornati, channels; default: from the seed)
+// kornati, channels; default: from the seed) | world[:NATIONS] (a world map of
+// rival island nations, worldgen.js; 1280 x 1280 cells, 4 nations by default)
 const [shape, layout] = (process.argv[4] ?? '').split(':').map((s) => s || undefined);
 mkdirSync(out, { recursive: true });
-const world = generateIsland({ seed, shape, layout });
-writeFileSync(`${out}/island.json`, JSON.stringify(toContractJSON(world)));
+const world = shape === 'world' ? generateWorld({ seed, nations: layout ? +layout : undefined }) : generateIsland({ seed, shape, layout });
+const json = toContractJSON(world);
+if (world.nations) json.nations = world.nations;
+writeFileSync(`${out}/island.json`, JSON.stringify(json));
 console.log(JSON.stringify(world.stats, null, 1));
 
 // ---- preview PNG (2x scale, hillshaded) ----
@@ -20,7 +24,7 @@ const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), pa
 const TC = { sea: '#1F8FA6', beach: '#E8D9B5', cliff: '#8C5A44', terrace: '#A08A5E', buildable: '#8E9460', rock: '#A39E93', harbor: '#BFB5A3' };
 const VC = { olive: '#6F7D4A', cypress: '#2F4A2A', maquis: '#5E6B3A', vineyard: '#7A8A3A', stone_pine: '#3D5A30', prickly_pear: '#7FA36A', wheat: '#D9B65A' };
 const SC = { greek_cycladic: '#F5F3EE', italian_amalfi: '#E3B04B', italian_ligurian: '#E7A3A0', hydra_stone: '#9A9387', dalmatian_stone: '#D9CBB0' };
-const S = 2, PW = W * S, PH = H * S;
+const S = W > 700 ? 1 : 2, PW = W * S, PH = H * S;
 const px = new Uint8Array(PW * PH * 3);
 for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
   const i = y * W + x, h = heights[i], t = TERRAIN[terrain[i]];
@@ -44,6 +48,21 @@ for (const p of plots) {
   for (let y = p.rect.y * S; y < (p.rect.y + p.rect.h) * S; y++) for (let x = p.rect.x * S; x < (p.rect.x + p.rect.w) * S; x++) {
     const edge = y === p.rect.y * S || x === p.rect.x * S || y === (p.rect.y + p.rect.h) * S - 1 || x === (p.rect.x + p.rect.w) * S - 1;
     const o = (y * PW + x) * 3; const cc = edge ? [60, 40, 30] : c; px[o] = cc[0]; px[o + 1] = cc[1]; px[o + 2] = cc[2];
+  }
+}
+// Each nation's ensign: a ring in its colour round its cluster, a dot on its harbour.
+for (const q of world.nations ?? []) {
+  const c = hex(q.colour);
+  for (let a = 0; a < 2 * Math.PI; a += 0.5 / q.radius) for (let t = 0; t < 3; t++) {
+    const x = Math.round((q.centre.x + Math.cos(a) * (q.radius + t)) * S), y = Math.round((q.centre.y + Math.sin(a) * (q.radius + t)) * S);
+    if (x < 0 || y < 0 || x >= PW || y >= PH) continue;
+    const o = (y * PW + x) * 3; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
+  }
+  if (q.harbor) for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+    if (dx * dx + dy * dy > 36) continue;
+    const x = (q.harbor.x + dx) * S, y = (q.harbor.y + dy) * S;
+    if (x < 0 || y < 0 || x >= PW || y >= PH) continue;
+    const o = (y * PW + x) * 3; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
   }
 }
 writePNG(`${out}/island-preview.png`, PW, PH, px);

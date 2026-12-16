@@ -48,6 +48,14 @@ extends Node3D
 ## --no-villagers (the sim's counted people instead of walking villagers,
 ## scripts/city/villagers/), --no-lights (no lit windows, building_lights.gd),
 ## --sky=town (the sky keeps the town's clock: a whole day and night a town day).
+##
+## A world map (--island=world, baked by the launcher's --world-map[=SEED[:N]],
+## tools/islandgen/worldgen.js): island clusters far apart over open sea, each
+## a nation (scripts/city/nations.gd) in one of two blocs. Your town is on
+## nation 0's islands; each rival has its own town, and nations of opposite
+## blocs land armies on each other's shores now and then. M shows the world
+## map, F2 starts the next war; --war-now (one in 5 s), --no-wars, --raids
+## (the old raids too). --load-times prints the slow steps of the start.
 
 const IslandMap = preload("res://scripts/city/island_map.gd")
 const CitySim = preload("res://scripts/city/city_sim.gd")
@@ -78,6 +86,7 @@ const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
 const BuildingLights = preload("res://scripts/city/building_lights.gd")
 const Hours = preload("res://scripts/city/building_hours.gd")
 const Walkers = preload("res://scripts/walkers/walkers.gd")
+const Nations = preload("res://scripts/city/nations.gd")
 
 ## Real seconds per sim day at speed 1 (was 10: airships crossed the town in
 ## a blink). At 300 an airship flies about 22 m/s and a seaplane about 30.
@@ -139,6 +148,10 @@ var _hud_t := 0.0
 var ship_helm: Node3D
 ## Walking ironclads under RTS orders (scripts/walkers/), null with --no-walkers.
 var walkers: Node3D
+## A world map's island nations (scripts/city/nations.gd), and the rival
+## nations' own towns: {sim, streets, view, street_view, centre}.
+var nations: Node3D
+var rivals: Array = []
 ## In a battle, the camera drifts to where the fighting is (F3 toggles).
 var _battle_cam := true
 var _flash := ""
@@ -189,52 +202,96 @@ func _ready() -> void:
 			_tour_dir = a.get_slice("=", 1)
 			DirAccess.make_dir_recursive_absolute(_tour_dir)
 	map = IslandMap.load_file(path)
+	_lap('map = IslandMap.load_file(path)')
 	if map == null:
 		push_error("island city: no island at %s (bake one: node run.mjs <seed> assets/islands/test_island)" % path)
 		return
 	sim = CitySim.new(map)
+	if not map.nations.is_empty(): sim.region = map.nation_rect(0)
+	_lap('sim = CitySim.new(map)')
 	_build_world(plain)
+	_lap('_build_world(plain)')
 	view = CityView.new()
+	_lap('view = CityView.new()')
 	view.name = "City"
+	_lap("view.name = 'City'")
 	add_child(view)
+	_lap('add_child(view)')
 	view.setup(sim)
+	_lap('view.setup(sim)')
 	_hook_dresser()
+	_lap('_hook_dresser()')
 	streets = StreetNet.new(sim)
+	_lap('streets = StreetNet.new(sim)')
 	sim.set_meta("streets", streets)
+	_lap("sim.set_meta('streets', streets)")
 	street_view = StreetView.new()
+	_lap('street_view = StreetView.new()')
 	street_view.name = "Streets"
+	_lap("street_view.name = 'Streets'")
 	add_child(street_view)
+	_lap('add_child(street_view)')
 	street_view.setup(streets)
+	_lap('street_view.setup(streets)')
 	cover = IslandCover.new()
+	_lap('cover = IslandCover.new()')
 	add_child(cover)
+	_lap('add_child(cover)')
 	cover.setup(map, sim, streets, look, land != null)
+	_lap('cover.setup(map, sim, streets, look, lan')
 	fleet = Airships.new(sim)
+	_lap('fleet = Airships.new(sim)')
 	sim.set_meta("airships", fleet)
+	_lap("sim.set_meta('airships', fleet)")
 	var av := AirshipView.new()
+	_lap('var av := AirshipView.new()')
 	av.name = "Airships"
+	_lap("av.name = 'Airships'")
 	add_child(av)
+	_lap('add_child(av)')
 	av.setup(fleet)
+	_lap('av.setup(fleet)')
 	seaplanes = Seaplanes.new(sim)
+	_lap('seaplanes = Seaplanes.new(sim)')
 	sim.set_meta("seaplanes", seaplanes)
+	_lap("sim.set_meta('seaplanes', seaplanes)")
 	sim.set_meta("transit", Transit.new([fleet, seaplanes]))
+	_lap("sim.set_meta('transit', Transit.new([fle")
 	seaplane_view = SeaplaneView.new()
+	_lap('seaplane_view = SeaplaneView.new()')
 	seaplane_view.name = "Seaplanes"
+	_lap("seaplane_view.name = 'Seaplanes'")
 	add_child(seaplane_view)
+	_lap('add_child(seaplane_view)')
 	var sea_obj: RefCounted = look.get("water") if look != null else null
+	_lap("var sea_obj: RefCounted = look.get('wate")
 	var sea_fn := Callable()
+	_lap('var sea_fn := Callable()')
 	if sea_obj != null and sea_obj.has_method("height_at"):
 		sea_fn = func(x: float, z: float) -> float: return map.sea_y + sea_obj.height_at(x, z)
 	seaplane_view.setup(seaplanes, sea_fn)
+	_lap('seaplane_view.setup(seaplanes, sea_fn)')
 	harbours = Harbours.new(sim)
+	_lap('harbours = Harbours.new(sim)')
 	harbours.sync = DisplayServer.get_name() == "headless" or "--days=" in " ".join(args)
+	_lap('harbours.sync = DisplayServer.get_name()')
 	sim.set_meta("harbours", harbours)
+	_lap("sim.set_meta('harbours', harbours)")
 	var hv := HarbourView.new()
+	_lap('var hv := HarbourView.new()')
 	hv.name = "Harbours"
+	_lap("hv.name = 'Harbours'")
 	add_child(hv)
+	_lap('add_child(hv)')
 	hv.setup(harbours, look.water if look != null else null)
+	_lap('hv.setup(harbours, look.water if look !=')
 	if "--no-harbour-view" in args: hv.visible = false   # debug: hide the harbour pieces, keep the land
+	_lap("if '--no-harbour-view' in args: hv.visib")
 	if not "--empty" in args: starter_town()
+	if not map.nations.is_empty() and not "--empty" in args: _build_rivals()
+	_lap("if not '--empty' in args: starter_town()")
 	if not "--no-villagers" in args: _hook_villagers()
+	_lap("if not '--no-villagers' in args: _hook_v")
 	if not "--no-lights" in args:
 		lights = BuildingLights.new(sim)
 		view.lights = lights.lights
@@ -242,26 +299,49 @@ func _ready() -> void:
 		if look != null and look.get("celestial") != null:
 			lights.hour = func() -> float: return float(look.celestial.phase)
 	_sky_town = "--sky=town" in args and look != null and look.get("cycle") != null
+	_lap("_sky_town = '--sky=town' in args and loo")
 	_build_camera()
+	_lap('_build_camera()')
 	fly = FlyMode.new()
+	_lap('fly = FlyMode.new()')
 	fly.name = "Fly"
+	_lap("fly.name = 'Fly'")
 	add_child(fly)
+	_lap('add_child(fly)')
 	fly.setup(map)
+	_lap('fly.setup(map)')
 	helm = AirshipPilot.new()
+	_lap('helm = AirshipPilot.new()')
 	helm.name = "Helm"
+	_lap("helm.name = 'Helm'")
 	add_child(helm)
+	_lap('add_child(helm)')
 	helm.setup(map)
+	_lap('helm.setup(map)')
 	if not "--no-ships" in args: _build_navy()
+	_lap("if not '--no-ships' in args: _build_navy")
 	_build_hud()
+	_lap('_build_hud()')
 	if not "--no-walkers" in args: _build_walkers(args)
+	if not map.nations.is_empty(): _build_nations(args)
+	_lap("if not '--no-walkers' in args: _build_wa")
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
 		sim.step(minf(days, 0.01))
 		days -= 0.01
 	harbours.sync = false
+	_lap('harbours.sync = false')
 	# The harbour's boats lie alongside its quays from the start.
 	if navy != null: print("island city: %d boats alongside" % navy.fill_quays(true))
+	_lap("if navy != null: print('island city: %d ")
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
+
+var _lap_t := 0
+## --load-times: how long each step of the start takes (ms), to find slow loads.
+func _lap(what: String) -> void:
+	var now := Time.get_ticks_msec()
+	if _lap_t > 0 and now - _lap_t > 150 and "--load-times" in OS.get_cmdline_user_args(): print("load: %5d ms  %s" % [now - _lap_t, what])
+	_lap_t = now
 
 func _build_world(plain: bool) -> void:
 	var stamped := WorldProfile.wanted_id() == "mediterranean" and "mediterranean" in WorldProfile.ids() and not "--stand-in" in LaunchArgs.user_args()
@@ -374,13 +454,16 @@ func _build_walkers(args: PackedStringArray) -> void:
 	walkers = Walkers.new()
 	walkers.name = "Walkers"
 	add_child(walkers)
+	# On a world map the army keeps to your nation's islands, and the wars
+	# between nations stand in for raids (--raids to have them too).
+	if not map.nations.is_empty(): walkers.land_box = map.nation_rect(0)
 	var centre: Vector3 = cam.pivot if town_centre.x < 0 else map.world_at(town_centre)
 	walkers.setup(map, sim, cam, centre)
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
 	walkers.set_overlay_layer(layer)
-	walkers.raids = not "--no-raids" in args
+	walkers.raids = not "--no-raids" in args and (map.nations.is_empty() or "--raids" in args)
 	walkers.muster = not "--no-muster" in args
 	if "--raid-now" in args: walkers._raid_t = 5.0
 	walkers.log_events = true
@@ -422,17 +505,18 @@ func _hook_villagers() -> void:
 ## placed buildings get its modules, the rest stay greybox. --greybox skips it.
 const DRESSER := "res://scripts/island_town/med_dresser.gd"
 
-func _hook_dresser() -> void:
+func _hook_dresser(v: Node3D = null) -> void:
+	if v == null: v = view
 	if "--greybox" in LaunchArgs.user_args() or not ResourceLoader.exists(DRESSER): return
 	var dresser: Script = load(DRESSER)
 	# The batched kit (one MultiMesh a piece for every style) when the dresser has it.
 	if dresser.has_method("batch_library"):
-		view.modules_lib = dresser.batch_library(map.cell_size)
-		view.batch_key = func(id: String) -> String: return dresser.batch_key(id, map.cell_size)
-		view.custom_of = func(tint: Color, id: String) -> Color: return dresser.custom(tint, id)
+		v.modules_lib = dresser.batch_library(map.cell_size)
+		v.batch_key = func(id: String) -> String: return dresser.batch_key(id, map.cell_size)
+		v.custom_of = func(tint: Color, id: String) -> Color: return dresser.custom(tint, id)
 	else:
-		view.modules_lib = dresser.library(map.cell_size)
-	view.dresser = func(plot: Dictionary) -> Dictionary: return dresser.dress(plot)
+		v.modules_lib = dresser.library(map.cell_size)
+	v.dresser = func(plot: Dictionary) -> Dictionary: return dresser.dress(plot)
 
 func _build_camera() -> void:
 	cam = RtsCamera.new()
@@ -450,9 +534,12 @@ func _build_camera() -> void:
 	cam.look_at_point(start, 260.0)
 	cam.current = true
 
+var _hud_layer: CanvasLayer
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	_hud_layer = layer
 	_hud = Label.new()
 	_hud.position = Vector2(12, 10)
 	_hud.add_theme_font_size_override("font_size", 16)
@@ -474,6 +561,61 @@ func _build_hud() -> void:
 	_numbers.visible = false
 	layer.add_child(_numbers)
 
+## The rival nations' towns on a world map: each a CitySim of its own (counted
+## people, no villagers, airships or seaplanes) on its nation's tile, its
+## starter town laid out as the player's is, drawn by its own city and
+## street views.
+func _build_rivals() -> void:
+	var mine := [sim, streets, town_centre]
+	for q: Dictionary in map.nations:
+		var id := int(q.id)
+		if id == 0: continue
+		var rs: RefCounted = CitySim.new(map)
+		rs.nation = id
+		rs.region = map.nation_rect(id)
+		var rn: RefCounted = StreetNet.new(rs)
+		rs.set_meta("streets", rn)
+		sim = rs
+		streets = rn
+		town_centre = Vector2i(-1, -1)
+		starter_town(true)
+		var r := {"sim": rs, "streets": rn, "centre": town_centre}
+		sim = mine[0]
+		streets = mine[1]
+		town_centre = mine[2]
+		var rv := CityView.new()
+		rv.name = "City_%s" % q.name
+		add_child(rv)
+		rv.setup(rs)
+		_hook_dresser(rv)
+		var rsv := StreetView.new()
+		rsv.name = "Streets_%s" % q.name
+		add_child(rsv)
+		rsv.setup(rn)
+		r.view = rv
+		r.street_view = rsv
+		if cover != null: cover.watch_town(rs, rn)
+		rivals.append(r)
+		print("island city: %s's town, %d buildings, %d people" % [q.name, rs.buildings.size(), rs.people])
+
+func _build_nations(_args: PackedStringArray) -> void:
+	nations = Nations.new()
+	nations.name = "Nations"
+	add_child(nations)
+	var towns: Array = [sim]
+	var homes: Array = [town_centre if town_centre.x >= 0 else map.nation_rect(0).get_center()]
+	for r: Dictionary in rivals:
+		towns.append(r.sim)
+		homes.append(r.centre if (r.centre as Vector2i).x >= 0 else (r.sim.region as Rect2i).get_center())
+	var dir := ""
+	for a: String in LaunchArgs.user_args():
+		if a.begins_with("--island="): dir = a.get_slice("=", 1)
+	var preview := "res://assets/islands/%s/island-preview.png" % (dir if dir != "" else "world")
+	nations.setup(map, towns, homes, walkers, _hud_layer, preview)
+	nations.said.connect(_say)
+	if "--war-now" in LaunchArgs.user_args(): nations._t = 5.0
+	if "--no-wars" in LaunchArgs.user_args(): nations.auto = false
+
 ## A small, compact starter town: the first farm as near the harbour (else
 ## the bake's first village, else its first plot) as one fits, then homes and
 ## the rest of the trades round that farm. Compact, because villagers walk to
@@ -481,7 +623,9 @@ func _build_hud() -> void:
 const STARTER := ["farm", "house", "house", "farm", "house", "fishery", "harbour", "house", "house", "woodcutter", "house", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
 var town_centre := Vector2i(-1, -1)
 
-func starter_town() -> void:
+## `rival`: a rival nation's town on a world map (a counted-people town with
+## no airships or seaplanes, scripts/city/nations.gd): no docks or slipways.
+func starter_town(rival := false) -> void:
 	sim.goods.wood = 2000.0
 	sim.goods.stone = 2000.0
 	sim.goods.coin = 500.0
@@ -511,12 +655,15 @@ func starter_town() -> void:
 			town_centre = sim.building_at(_last_placed(kind)).get("rect", Rect2i(town_centre, Vector2i.ONE)).get_center()
 	_ensure_food(ring)
 	starter_harbour()
+	if rival:
+		_pave_lanes()
+		return
 	starter_docks()
 	_pave_lanes()
 	# Slipways after the lanes: the island's shore paths reach the coves.
 	var g := preload("res://scripts/city/villagers/walk_graph.gd").new(sim)
 	var spots: Array = []
-	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	spots.append_array(map.villages_of(sim.nation))
 	if spots.is_empty():
 		for b: Dictionary in sim.buildings.values(): spots.append(b.door)
 	starter_slips(spots, g)
@@ -526,7 +673,7 @@ func starter_town() -> void:
 ## longest run of path cells from near the village, walked cell to cell.
 func _pave_lanes() -> void:
 	var spots: Array[Vector2i] = [town_centre]
-	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	spots.append_array(map.villages_of(sim.nation))
 	var paved := 0
 	for at: Vector2i in spots:
 		var start := _nearest_road(at, 20)
@@ -621,10 +768,9 @@ func _starter_centre() -> Vector2i:
 	# The harbour or the village with the most land to build and farm on round it
 	# (an archipelago's harbour can sit on a sheer islet).
 	var spots: Array[Vector2i] = []
-	var h: Variant = map.harbor
-	if h is Dictionary and (h as Dictionary).has("center"):
-		spots.append(Vector2i(int(h.center.x), int(h.center.y)))
-	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	var hc: Vector2i = map.harbor_of(sim.nation)
+	if hc.x >= 0: spots.append(hc)
+	spots.append_array(map.villages_of(sim.nation))
 	var best := Vector2i(-1, -1)
 	var most := -1
 	for c: Vector2i in spots:
@@ -638,9 +784,9 @@ func _starter_centre() -> Vector2i:
 			most = n
 			best = c
 	if best.x >= 0: return best
-	if not map.plots.is_empty():
-		return Vector2i(int(map.plots[0].rect.x), int(map.plots[0].rect.y))
-	return Vector2i(map.width / 2, map.height / 2)
+	for p: Dictionary in map.plots:
+		if int(p.get("nation", sim.nation)) == sim.nation: return Vector2i(int(p.rect.x), int(p.rect.y))
+	return sim.region.get_center()
 
 ## The town's harbour works on the shore nearest it (the bake's harbour
 ## when that is near), with a lane down to it if it needs one; its crew
@@ -648,10 +794,8 @@ func _starter_centre() -> Vector2i:
 func starter_harbour() -> void:
 	if sim.count("harbour") > 0: return
 	var at := town_centre
-	var h: Variant = map.harbor
-	if h is Dictionary and h.has("center"):
-		var hc := Vector2i(int(h.center.x), int(h.center.y))
-		if (hc - town_centre).length() < 90.0: at = hc
+	var hc: Vector2i = map.harbor_of(sim.nation)
+	if hc.x >= 0 and (hc - town_centre).length() < 90.0: at = hc
 	# The shore cell nearest that spot.
 	var best := Vector2i(-1, -1)
 	var bd := INF
@@ -705,7 +849,7 @@ func starter_docks() -> void:
 	var g := preload("res://scripts/city/villagers/walk_graph.gd").new(sim)
 	var done := {}
 	var spots: Array = []
-	for v: Dictionary in map.villages: spots.append(Vector2i(int(v.x), int(v.y)))
+	spots.append_array(map.villages_of(sim.nation))
 	if spots.is_empty():
 		for b: Dictionary in sim.buildings.values(): spots.append(b.door)
 	for at: Vector2i in spots:
@@ -726,14 +870,22 @@ func starter_slips(spots: Array, g: RefCounted) -> void:
 	# One pass over the shore: where a slipway would stand, by island.
 	var fits := {}
 	var lanes := {}
-	for y in range(0, map.height):
-		for x in range(0, map.width):
+	var isl_of := {}
+	var reg: Rect2i = sim.region
+	# Only cells with the sea in a slipway's reach are worth a fit.
+	var wet := _near_sea(reg, 12)
+	for y in range(reg.position.y, reg.end.y):
+		for x in range(reg.position.x, reg.end.x):
+			if wet[(y - reg.position.y) * reg.size.x + x - reg.position.x] == 0: continue
 			var c := Vector2i(x, y)
 			if not map.buildable(c) or map.height_at(c) > 14.0: continue
 			for rot in 2:
 				var why: String = sim.why_not("seaplane_slip", c, rot)
 				if why != "" and why != "needs a road": continue
-				var isl: int = g.island_of(g.nearest(c, 40))
+				# The island by 6-cell blocks (a nearest-road search per cell was most of the start).
+				var bk := Vector2i(x / 6, y / 6)
+				if not isl_of.has(bk): isl_of[bk] = g.island_of(g.nearest(bk * 6 + Vector2i(3, 3), 43))
+				var isl: int = isl_of[bk]
 				if not want.has(isl): continue
 				var d := Vector2(c - (want[isl] as Vector2i)).length()
 				var list: Dictionary = fits if why == "" else lanes
@@ -760,6 +912,32 @@ func starter_slips(spots: Array, g: RefCounted) -> void:
 			if ok: break
 			ok = _road_to("seaplane_slip", far[k][1], far[k][2])
 	print("island city: %d seaplane slipways (%d islands with a village)" % [sim.count("seaplane_slip"), want.size()])
+
+## Per cell of `reg` (row-major): 1 where open sea lies within `reach` cells
+## (a square), by running counts along the rows, then down the columns.
+func _near_sea(reg: Rect2i, reach: int) -> PackedByteArray:
+	var w := reg.size.x
+	var h := reg.size.y
+	var sea_name: int = map.terrain_names.find("sea")
+	var rows := PackedByteArray()
+	rows.resize(w * h)
+	for y in h:
+		var run := PackedInt32Array()
+		run.resize(w + 1)
+		var base: int = (y + reg.position.y) * map.width + reg.position.x
+		for x in w:
+			run[x + 1] = run[x] + (1 if map.terrain[base + x] == sea_name else 0)
+		for x in w:
+			if run[mini(x + reach + 1, w)] - run[maxi(x - reach, 0)] > 0: rows[y * w + x] = 1
+	var out := PackedByteArray()
+	out.resize(w * h)
+	var col := PackedInt32Array()
+	col.resize(h + 1)
+	for x in w:
+		for y in h: col[y + 1] = col[y] + rows[y * w + x]
+		for y in h:
+			if col[mini(y + reach + 1, h)] - col[maxi(y - reach, 0)] > 0: out[y * w + x] = 1
+	return out
 
 ## A slipway that only lacks a road gets a track of road cells (the T tool's)
 ## from its door side to the nearest road, found cell by cell over ground a
@@ -832,6 +1010,10 @@ func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
+	if nations != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_M:
+		nations.toggle_map()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_N and not _flying() and not _at_helm():
 			_toggle_ship()
@@ -966,6 +1148,7 @@ func _process(delta: float) -> void:
 		for a: String in LaunchArgs.user_args():
 			if a.begins_with("--day-seconds="): DAY_SECONDS = maxf(a.get_slice("=", 1).to_float(), 1.0)
 	sim.step(delta * speed / DAY_SECONDS)
+	for r: Dictionary in rivals: (r.sim as RefCounted).step(delta * speed / DAY_SECONDS)
 	_light_step()
 	_tour_step(delta)
 	_cam_at_step()
@@ -1561,6 +1744,7 @@ func _update_hud() -> void:
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
 		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, F2 AI battle, F3 battle camera" % walkers.summary()
+	if nations != null: _hud.text += "\n" + nations.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()

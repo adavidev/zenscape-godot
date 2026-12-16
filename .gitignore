@@ -48,3 +48,4 @@ __pycache__/
 # tools/movie.py: the film size for one launch, taken away once the game is up.
 /override.cfg
 assets/islands/archipelago/
+assets/islands/world/

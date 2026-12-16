@@ -125,6 +125,22 @@ const MUSTER_EVERY := 60.0
 var muster := true
 var _muster_t := MUSTER_EVERY
 var _battle_t := 0.0
+## A war between island nations (start_war, scripts/city/nations.gd): each
+## side's name, walker livery and soldiers' tunic; the side the player
+## commands (-1 none: two rivals fighting); no rematch, `battle_over` instead.
+var war := false
+var names: Array = ["the Navy", "the Rival"]
+var liveries: Array = ["navy", "rival"]
+var player_side := 0
+var caps: Array = [{"men": MAX_MEN, "walkers": MAX_WALKERS}, {"men": MAX_MEN, "walkers": MAX_WALKERS}]
+signal battle_over(winner: int, fallen: Array)
+## F2 calls this instead when set (a world map's wars).
+var on_f2 := Callable()
+var _fallen := [0, 0]
+## The nodes the last reach search got to; the home nation's cells (a world
+## map's tile; the whole grid on a single island), so searches stay on it.
+var _reached: Array[Vector2i] = []
+var land_box := Rect2i()
 const MAX_WALKERS := 6
 ## How often a unit looks afresh for its nearest foe (s), and the side of the
 ## buckets units are sorted into each frame for keeping apart (m).
@@ -184,7 +200,7 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 		rm.albedo_color = {"sel": Color(0.45, 1.0, 0.45, 0.85), "foe": Color(1.0, 0.35, 0.25, 0.85),
 			"move": Color(0.55, 0.9, 1.0, 0.9), "attack": Color(1.0, 0.45, 0.3, 0.9)}[k]
 		_ring_mats[k] = rm
-	_find_raid_spots()
+	_find_raid_spots(null, land_box)
 	trenches = Trenches.new()
 	trenches.name = "Trenches"
 	add_child(trenches)
@@ -276,9 +292,10 @@ func _path(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 ## The rival's way in: open ground on your walkers' walk island, 350-700 m
 ## from the town, far from your buildings.
-func _find_raid_spots() -> void:
-	var start := _nearest_open(node_of(home))
+func _find_raid_spots(from: Variant = null, box := Rect2i()) -> void:
+	var start := _nearest_open(node_of(home if from == null else from))
 	if start.x < 0: return
+	var nb := Rect2i(box.position / K, box.size / K) if box.has_area() else Rect2i(0, 0, _gw, _gh)
 	var dist := PackedInt32Array()
 	dist.resize(_gw * _gh)
 	dist.fill(-1)
@@ -291,11 +308,13 @@ func _find_raid_spots() -> void:
 		var d0 := dist[n.y * _gw + n.x]
 		for s: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			var m := n + s
-			if not _astar.is_in_boundsv(m) or _astar.is_point_solid(m): continue
+			if not _astar.is_in_boundsv(m) or not nb.has_point(m) or _astar.is_point_solid(m): continue
 			if dist[m.y * _gw + m.x] >= 0: continue
 			dist[m.y * _gw + m.x] = d0 + 1
 			q.append(m)
 	_reach = dist
+	_reached = q
+	if from != null: return
 	var cell_m := float(map.cell_size) * K
 	var best: Array[Vector2i] = []
 	var far: Array[Vector2i] = []
@@ -311,7 +330,7 @@ func _find_raid_spots() -> void:
 func spawn(side: int, at: Vector3, yaw := 0.0) -> Dictionary:
 	var u := _unit(side, "walker", at, yaw)
 	var model := Model.new()
-	model.build("navy" if side == 0 else "rival")
+	model.build(liveries[clampi(side, 0, 1)])
 	add_child(model)
 	model.yaw = yaw
 	at.y = float(map.ground_y(at.x, at.z))
@@ -319,7 +338,7 @@ func spawn(side: int, at: Vector3, yaw := 0.0) -> Dictionary:
 	model.settle(_ground)
 	var ring := MeshInstance3D.new()
 	ring.mesh = _ring_mesh
-	ring.material_override = _ring_mats.sel if side == 0 else _ring_mats.foe
+	ring.material_override = _ring_mats.sel if side == player_side else _ring_mats.foe
 	ring.visible = false
 	ring.top_level = true
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -433,7 +452,7 @@ func select(list: Array, add: bool) -> void:
 			if u.ring != null: (u.ring as MeshInstance3D).visible = false
 		selected.clear()
 	for u: Dictionary in list:
-		if u.dead or int(u.side) != 0 or selected.has(u): continue
+		if u.dead or int(u.side) != player_side or selected.has(u): continue
 		selected.append(u)
 		if u.ring != null: (u.ring as MeshInstance3D).visible = true
 
@@ -577,6 +596,9 @@ func handle(e: InputEvent) -> bool:
 			return true
 		if e.physical_keycode == KEY_V:
 			said.emit(raise_walker())
+			return true
+		if e.physical_keycode == KEY_F2 and on_f2.is_valid():
+			on_f2.call()
 			return true
 		if e.physical_keycode == KEY_F2:
 			if battle:
@@ -1076,6 +1098,7 @@ func _nearest_foe_kind(u: Dictionary, reach: float, kind: String) -> Dictionary:
 	return best
 
 func _kill(u: Dictionary) -> void:
+	if not u.dead and battle: _fallen[clampi(int(u.side), 0, 1)] += 1 if u.kind != "walker" else 5
 	if u.kind != "walker":
 		u.dead = true
 		_release(u)
@@ -1231,7 +1254,7 @@ class _Overlay extends Control:
 ## Clears the field and sets two armies against each other: ours at the town,
 ## the rival's camped `dist` m off across the island, each with walkers, two
 ## squads and a front its sappers dig facing the other.
-func start_battle(walkers_each := 4, dist := 450.0) -> bool:
+func _clear_field() -> void:
 	for u: Dictionary in units:
 		if u.model != null: (u.model as Node3D).queue_free()
 	units.clear()
@@ -1239,6 +1262,57 @@ func start_battle(walkers_each := 4, dist := 450.0) -> bool:
 	for sh: Dictionary in _shells: (sh.node as Node).queue_free()
 	_shells.clear()
 	trenches.clear()
+
+## A war's battle (scripts/city/nations.gd): `def` holds its town at
+## `def_home`; `att` lands on that island's shore nearest `from` (the
+## attacker's harbour) and marches on it. Each side a Dictionary: name,
+## livery (walker_model.gd), tunic (Color), walkers, squads, men (cap),
+## walker_cap; `player_is` the side you command (-1: you only watch). False
+## when there is no shore to land on.
+func start_war(def_home: Vector3, from: Vector3, def: Dictionary, att: Dictionary, box := Rect2i(), player_is := -1) -> bool:
+	_clear_field()
+	_find_raid_spots(def_home, box)
+	if _reached.size() < 20: return false
+	# The landing: reachable open ground at the water's edge, the nearest to
+	# the attacker's harbour, at least 250 m from the town.
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	var fallback := Vector2i(-1, -1)
+	var fd := INF
+	for n: Vector2i in _reached:
+		var p := world_of(n)
+		var town_d := Vector2(p.x - def_home.x, p.z - def_home.z).length()
+		if town_d < 250.0: continue
+		var wet := false
+		for o: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+			var m := n + o
+			if _astar.is_in_boundsv(m) and _astar.is_point_solid(m) and map.terrain_at(m * K) == "sea": wet = true
+		var d := Vector2(p.x - from.x, p.z - from.z).length()
+		if d < fd and town_d < 900.0:
+			fd = d
+			fallback = n
+		if wet and d < bd and town_d < 900.0:
+			bd = d
+			best = n
+	if best.x < 0: best = fallback
+	if best.x < 0: return false
+	war = true
+	names = [def.get("name", "the Navy"), att.get("name", "the Rival")]
+	liveries = [def.get("livery", "navy"), att.get("livery", "rival")]
+	player_side = player_is
+	caps = [{"men": int(def.get("men", MAX_MEN)), "walkers": int(def.get("walker_cap", MAX_WALKERS))},
+		{"men": int(att.get("men", MAX_MEN)), "walkers": int(att.get("walker_cap", MAX_WALKERS))}]
+	troops.set_tunics(def.get("tunic", null), att.get("tunic", null))
+	homes[0] = def_home
+	homes[1] = world_of(best)
+	_begin([int(def.get("walkers", 3)), int(att.get("walkers", 3))], [int(def.get("squads", 2)), int(att.get("squads", 2))])
+	said.emit("War: %s lands on %s's shore to the %s of its town" % [names[1], names[0], _bearing(homes[1])])
+	if log_events: print("walkers: war battle %d, %s lands at %s (%.0f m from %s's town)" % [battle_no, names[1], homes[1], homes[1].distance_to(def_home), names[0]])
+	return true
+
+func start_battle(walkers_each := 4, dist := 450.0) -> bool:
+	_clear_field()
+	if war: _end_war_field()
 	# The rival's camp: open ground about `dist` from the town by road.
 	if _raid_spots.is_empty(): return false
 	var best := _raid_spots[0]
@@ -1249,12 +1323,20 @@ func start_battle(walkers_each := 4, dist := 450.0) -> bool:
 			bd = d
 			best = n
 	homes[1] = world_of(best)
+	_begin([walkers_each, walkers_each], [2, 2])
+	said.emit("Battle %d: the Navy holds the town, the Rival camps to the %s" % [battle_no, _bearing(homes[1])])
+	if log_events: print("walkers: battle %d, rival camp at %s (%.0f m)" % [battle_no, homes[1], homes[1].distance_to(home)])
+	return true
+
+func _begin(walkers_of: Array, squads_of: Array) -> void:
 	battle = true
 	battle_no += 1
 	_over_t = -1.0
 	_battle_t = 0.0
+	_fallen = [0, 0]
 	_reinforce_t = REINFORCE_EVERY
 	for side in 2:
+		var walkers_each: int = walkers_of[side]
 		var at: Vector3 = homes[side]
 		var other: Vector3 = homes[1 - side]
 		var toward := (other - at)
@@ -1266,15 +1348,27 @@ func start_battle(walkers_each := 4, dist := 450.0) -> bool:
 			var p := at + toward * 25.0 + across * (i - (walkers_each - 1) * 0.5) * SPACING
 			var c := _nearest_open(node_of(p), 6)
 			if c.x >= 0: spawn(side, world_of(c), face)
-		spawn_squad(side, at - across * 14.0)
-		spawn_squad(side, at + across * 14.0)
+		for k in int(squads_of[side]):
+			spawn_squad(side, at + across * 14.0 * (k - (int(squads_of[side]) - 1) * 0.5) * 2.0)
 		plan_front(60.0, 70.0, side, other)
 	commanders = [Commander.new(self, 0), Commander.new(self, 1)]
 	hot = (homes[0] + homes[1]) * 0.5
 	heat = 0.5
-	said.emit("Battle %d: the Navy holds the town, the Rival camps to the %s" % [battle_no, _bearing(homes[1])])
-	if log_events: print("walkers: battle %d, rival camp at %s (%.0f m)" % [battle_no, homes[1], homes[1].distance_to(home)])
-	return true
+
+## After a war's battle: the field cleared, the town's own reach and raid
+## spots again, our liveries back.
+func _end_war_field() -> void:
+	war = false
+	battle = false
+	commanders.clear()
+	_clear_field()
+	names = ["the Navy", "the Rival"]
+	liveries = ["navy", "rival"]
+	player_side = 0
+	caps = [{"men": MAX_MEN, "walkers": MAX_WALKERS}, {"men": MAX_MEN, "walkers": MAX_WALKERS}]
+	troops.set_tunics(null, null)
+	homes[0] = home
+	_find_raid_spots(null, land_box)
 
 func stop_battle() -> void:
 	battle = false
@@ -1290,7 +1384,9 @@ func _battle_step(delta: float) -> void:
 	for c: RefCounted in commanders: c.step(delta)
 	if _over_t >= 0.0:
 		_over_t -= delta
-		if _over_t < 0.0: start_battle()
+		if _over_t < 0.0:
+			if war: _end_war_field()
+			else: start_battle()
 		return
 	_battle_t += delta
 	# Reinforcements, both sides alike, up to a cap, for the battle's first part.
@@ -1303,9 +1399,9 @@ func _battle_step(delta: float) -> void:
 			for o: Dictionary in alive(1 - side):
 				if (o.pos as Vector3).distance_to(homes[side]) < 90.0: overrun = true
 			if overrun: continue
-			if alive(side, "rifle").size() + alive(side, "sapper").size() < MAX_MEN:
+			if alive(side, "rifle").size() + alive(side, "sapper").size() < int(caps[side].men):
 				spawn_squad(side, homes[side], 6, 1)
-			if alive(side, "walker").size() < MAX_WALKERS and randf() < 0.6:
+			if alive(side, "walker").size() < int(caps[side].walkers) and randf() < 0.6:
 				var c := _nearest_open(node_of(homes[side]), 8)
 				if c.x >= 0: spawn(side, world_of(c), 0.0)
 	if _battle_t > BATTLE_MAX:
@@ -1314,6 +1410,10 @@ func _battle_step(delta: float) -> void:
 		var w := 0 if a >= b else 1
 		wins[w] += 1
 		_over_t = 20.0
+		if war:
+			say_battle("Time: %s holds the field on strength. The armies stand down in 20 s" % names[w], homes[1 - w])
+			battle_over.emit(w, _fallen.duplicate())
+			return
 		say_battle("Time: %s wins battle %d on strength (Navy %d, Rival %d). A new battle in 20 s" % [
 			"the Navy" if w == 0 else "the Rival", battle_no, wins[0], wins[1]], homes[1 - w])
 		return
@@ -1322,11 +1422,20 @@ func _battle_step(delta: float) -> void:
 		if alive(side, "walker").is_empty() and alive(side, "rifle").is_empty():
 			wins[1 - side] += 1
 			_over_t = 20.0
+			if war:
+				say_battle("%s wins the battle%s. The armies stand down in 20 s" % [names[1 - side],
+					" and takes the shore" if side == 0 else ", the landing thrown back into the sea"], homes[side])
+				battle_over.emit(1 - side, _fallen.duplicate())
+				return
 			say_battle("%s wins battle %d (Navy %d, Rival %d). A new battle in 20 s" % [
 				"The Navy" if side == 1 else "The Rival", battle_no, wins[0], wins[1]], homes[side])
 			return
 
 func battle_summary() -> String:
+	if war:
+		return "WAR   %s %d walkers %d men (%s)  vs  %s %d walkers %d men (%s)" % [names[0],
+			alive(0, "walker").size(), alive(0, "rifle").size() + alive(0, "sapper").size(), commanders[0].phase if commanders.size() > 0 else "-",
+			names[1], alive(1, "walker").size(), alive(1, "rifle").size() + alive(1, "sapper").size(), commanders[1].phase if commanders.size() > 1 else "-"]
 	var s := "BATTLE %d   Navy %d walkers %d men (%s)  vs  Rival %d walkers %d men (%s)   wins %d-%d" % [battle_no,
 		alive(0, "walker").size(), alive(0, "rifle").size() + alive(0, "sapper").size(), commanders[0].phase if commanders.size() > 0 else "-",
 		alive(1, "walker").size(), alive(1, "rifle").size() + alive(1, "sapper").size(), commanders[1].phase if commanders.size() > 1 else "-",

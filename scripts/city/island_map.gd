@@ -30,8 +30,12 @@ var style_names: Array = []
 ## The world thread's suggested plots, as in the contract.
 var plots: Array = []
 var harbor: Variant = null
-## The bake's village seeds: {x, y (cells), style}.
+## The bake's village seeds: {x, y (cells), style}; on a world map also its nation.
 var villages: Array = []
+## A world map's island nations (tools/islandgen/worldgen.js): {id, name, bloc,
+## colour, centre {x, y}, radius, tile {x, y, size}, harbor, villages [i]};
+## empty on a single island. Nation 0 is the player's.
+var nations: Array = []
 
 static func load_file(path := DEFAULT_PATH) -> RefCounted:
 	var text := FileAccess.get_file_as_string(path)
@@ -75,7 +79,41 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	m.plots = d.get("plots", [])
 	m.harbor = d.get("harbor", null)
 	m.villages = d.get("villages", [])
+	m.nations = d.get("nations", [])
 	return m
+
+## The nation a cell belongs to (its cluster's, by the nearest centre for its
+## reach), -1 in the open sea between them or on a single island.
+func nation_at(c: Vector2i) -> int:
+	var best := -1
+	var bd := INF
+	for q: Dictionary in nations:
+		var d := Vector2(c).distance_to(Vector2(float(q.centre.x), float(q.centre.y))) / float(q.radius)
+		if d < bd:
+			bd = d
+			best = int(q.id)
+	return best if bd < 1.25 else -1
+
+## A nation's cells (its tile on the world map), the whole grid on a single island.
+func nation_rect(id: int) -> Rect2i:
+	for q: Dictionary in nations:
+		if int(q.id) == id: return Rect2i(int(q.tile.x), int(q.tile.y), int(q.tile.size), int(q.tile.size)).intersection(Rect2i(0, 0, width, height))
+	return Rect2i(0, 0, width, height)
+
+## A nation's village cells (all of them on a single island).
+func villages_of(id: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for v: Dictionary in villages:
+		if nations.is_empty() or int(v.get("nation", -1)) == id: out.append(Vector2i(int(v.x), int(v.y)))
+	return out
+
+## A nation's harbour cell, else (-1, -1).
+func harbor_of(id: int) -> Vector2i:
+	if nations.is_empty():
+		return Vector2i(int(harbor.center.x), int(harbor.center.y)) if harbor is Dictionary and harbor.has("center") else Vector2i(-1, -1)
+	for q: Dictionary in nations:
+		if int(q.id) == id and q.get("harbor") is Dictionary: return Vector2i(int(q.harbor.x), int(q.harbor.y))
+	return Vector2i(-1, -1)
 
 func inside(c: Vector2i) -> bool:
 	return c.x >= 0 and c.y >= 0 and c.x < width and c.y < height

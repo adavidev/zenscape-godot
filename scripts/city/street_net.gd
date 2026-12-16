@@ -32,6 +32,8 @@ const STONE_PER_M := 0.25
 const STAIR_STONE_PER_M := 0.5
 
 signal changed
+## The cells the last change touched (island_cover.gd syncs only round them).
+var last_cells: Array = []
 
 var sim: RefCounted
 var map: RefCounted
@@ -137,6 +139,7 @@ func add(points: PackedVector3Array) -> Dictionary:
 	_mark_stairs(s, 1)
 	_place_lamps(s)
 	sim.lamps_changed.emit()
+	last_cells = p.cells
 	changed.emit()
 	return s
 
@@ -157,6 +160,7 @@ func remove_at(c: Vector2i) -> bool:
 		sim.lamps = sim.lamps.filter(func(l: Dictionary) -> bool: return int(l.street) != id)
 		sim.lamps_changed.emit()
 		sim.goods.stone = float(sim.goods.get("stone", 0.0)) + floorf(float(s.length) * STONE_PER_M * 0.5)
+		last_cells = s.cells
 		changed.emit()
 		return true
 	return false

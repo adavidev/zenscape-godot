@@ -21,6 +21,9 @@ var sim: RefCounted
 var flora: Node3D
 var grass: Node3D
 var _bare := PackedByteArray()
+## Every town whose roads and buildings keep the cover off (the player's
+## `sim` first; on a world map the rival nations' too, `watch_town`).
+var towns: Array = []
 ## More cells kept bare (the army's trenches, scripts/walkers/trenches.gd).
 var extra := PackedByteArray()
 
@@ -43,10 +46,23 @@ func setup(island: RefCounted, city: RefCounted, streets: Object, look: Node, on
 		add_child(grass)
 		grass.set_enabled(true)
 	print("island cover: %d plants, grass %s" % [flora.count_all(), "on" if grass != null else "off"])
-	sim.placed.connect(func(_b: Dictionary) -> void: sync())
-	sim.removed.connect(func(_b: Dictionary) -> void: sync())
-	if streets != null and streets.has_signal("changed"): streets.changed.connect(sync)
-	sync()
+	watch_town(sim, streets)
+
+## Keeps the plants and grass off another town's roads and buildings too.
+## A change syncs only the cells round it (a world map is millions of cells).
+func watch_town(town: RefCounted, streets: Object) -> void:
+	towns.append(town)
+	town.placed.connect(func(b: Dictionary) -> void: sync((b.rect as Rect2i).grow(1)))
+	town.removed.connect(func(b: Dictionary) -> void: sync((b.rect as Rect2i).grow(1)))
+	if streets != null and streets.has_signal("changed"):
+		streets.changed.connect(func() -> void: sync(_cells_box(streets.get("last_cells"))))
+	sync(town.region if "region" in town else Rect2i())
+
+func _cells_box(cells: Variant) -> Rect2i:
+	if not cells is Array or (cells as Array).is_empty(): return Rect2i()
+	var box := Rect2i(cells[0], Vector2i.ONE)
+	for c: Vector2i in cells: box = box.expand(c)
+	return box.grow(1)
 
 ## One frame: the grass round the camera.
 func step(eye: Camera3D) -> void:
@@ -54,25 +70,30 @@ func step(eye: Camera3D) -> void:
 
 ## The bare cells (roads, streets, buildings) told to the stamp, and the grass
 ## over any that changed grown again.
-func sync() -> void:
-	var n: int = map.width * map.height
-	var now := PackedByteArray()
-	now.resize(n)
-	var roads: PackedByteArray = sim.roads
-	var occupied: PackedInt32Array = sim.occupied
+func sync(rect := Rect2i()) -> void:
+	var full := Rect2i(0, 0, map.width, map.height)
+	var box := full if not rect.has_area() else rect.intersection(full)
+	var w: int = map.width
 	var lo := Vector2i(map.width, map.height)
 	var hi := Vector2i(-1, -1)
-	for i in n:
-		var b := 1 if (i < roads.size() and roads[i] != 0) or (i < occupied.size() and occupied[i] != 0) or (i < extra.size() and extra[i] != 0) else 0
-		now[i] = b
-		if b != _bare[i]:
-			var x: int = i % map.width
-			var y: int = i / map.width
-			lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
-			hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
-			if b == 1: flora.clear_rect(Rect2i(x, y, 1, 1))
-	_bare = now
-	MedIsland.set_bare(now.duplicate())
+	var changed := false
+	for y in range(box.position.y, box.end.y):
+		for x in range(box.position.x, box.end.x):
+			var i: int = y * w + x
+			var b := 1 if i < extra.size() and extra[i] != 0 else 0
+			if b == 0:
+				for t: RefCounted in towns:
+					if t.roads[i] != 0 or t.occupied[i] != 0:
+						b = 1
+						break
+			if b != _bare[i]:
+				_bare[i] = b
+				changed = true
+				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+				if b == 1: flora.clear_rect(Rect2i(x, y, 1, 1))
+	if not changed: return
+	MedIsland.set_bare(_bare.duplicate())
 	if hi.x < 0 or grass == null: return
 	var cs: float = map.cell_size
 	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs

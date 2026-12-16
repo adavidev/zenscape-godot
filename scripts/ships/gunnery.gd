@@ -58,6 +58,9 @@ func _process(delta: float) -> void:
 	if navy == null or walkers == null: return
 	delta = minf(delta, 0.1)
 	var on: bool = walkers.battle and float(walkers._over_t) < 0.0
+	# A world map's war (scripts/city/nations.gd): the Navy stands in only
+	# when it is your town the landing comes against.
+	if on and bool(walkers.get("war")) and int(walkers.get("player_side")) != 0: on = false
 	if on and int(walkers.battle_no) != _battle_no: _begin()
 	elif not on and not engaged.is_empty(): _end()
 	for e: Dictionary in engaged.duplicate(): _fight(e, delta)

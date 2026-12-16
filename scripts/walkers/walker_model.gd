@@ -31,6 +31,17 @@ const LIVERIES := {
 }
 
 var livery := "navy"
+## Liveries made at run time (an island nation's, add_livery), by name.
+static var extra_liveries := {}
+
+## A nation's livery: `base`'s (navy or rival) with its colour on the band
+## and funnel.
+static func add_livery(key: String, colour: Color, base := "navy") -> void:
+	if extra_liveries.has(key): return
+	var lv: Dictionary = (LIVERIES[base] as Dictionary).duplicate()
+	lv.band = colour
+	lv.funnel = colour.lerp(Color(0.8, 0.74, 0.6), 0.35)
+	extra_liveries[key] = lv
 ## Where the unit stands (the ground under its middle) and which way it faces.
 var yaw := 0.0
 ## Turret's aim relative to the hull (radians) and gun elevation.
@@ -218,7 +229,7 @@ static func _place(m: MeshInstance3D, a: Vector3, b: Vector3) -> void:
 
 static func _parts(kind: String) -> Dictionary:
 	if _cache.has(kind): return _cache[kind]
-	var lv: Dictionary = LIVERIES.get(kind, LIVERIES.navy)
+	var lv: Dictionary = extra_liveries.get(kind, LIVERIES.get(kind, LIVERIES.navy))
 	var mats := {
 		"hull": _paint(lv.hull),
 		"upper": _paint(lv.upper),

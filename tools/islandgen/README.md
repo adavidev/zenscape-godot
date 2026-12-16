@@ -10,6 +10,14 @@ node tools/islandgen/run.mjs 1337 assets/islands/test_island [round|long|twin|ca
 node tools/islandgen/build-viewer.mjs scratch/island-viewer.html  # three.js preview, seed box to try others
 ```
 
+A world map of rival island nations (`worldgen.js`): `node tools/islandgen/run.mjs 7 assets/islands/world world[:NATIONS]`
+bakes a 1280 x 1280 grid (3.8 km) with 2 to 6 nations (4 by default), each an
+archipelago (a big island with islets round it, now and then two across a
+strait) on its own tile, the tiles spread apart over open sea. island.json
+gains `nations` (id, name, bloc, colour, centre, radius, tile, harbor,
+villages); villages and plots carry their `nation`. About 35 MB; the launcher's
+`--world-map[=SEED]` bakes it (git-ignored).
+
 Then `--world=mediterranean` (and `--island=<dir>` for another bake under
 `assets/islands/`). The game reads the file at start; re-import is not needed
 for a JSON change but the editor may want one for the preview PNG.

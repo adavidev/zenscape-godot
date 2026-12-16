@@ -10,13 +10,25 @@ var _mm := {}     # "side:kind" -> MultiMesh
 var _graves: MultiMesh
 var _grave_n := 0
 
+## Each side's tunic when a war names one (an island nation's colour), else null.
+var _tunics: Array = [null, null]
+
+## A war's tunics (walkers.gd start_war): null keeps the side's own.
+func set_tunics(a: Variant, b: Variant) -> void:
+	if a == _tunics[0] and b == _tunics[1]: return
+	_tunics = [a, b]
+	for side in 2:
+		for kind: String in ["rifle", "sapper"]:
+			var mm: MultiMesh = _mm.get("%d:%s" % [side, kind])
+			if mm != null: mm.mesh = _soldier(side, kind, _tunics[side])
+
 func _ready() -> void:
 	for side in 2:
 		for kind: String in ["rifle", "sapper"]:
 			var mi := MultiMeshInstance3D.new()
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = _soldier(side, kind)
+			mm.mesh = _soldier(side, kind, _tunics[side])
 			mi.multimesh = mm
 			add_child(mi)
 			_mm["%d:%s" % [side, kind]] = mm
@@ -61,8 +73,8 @@ func grave(at: Vector3, yaw: float) -> void:
 	_graves.set_instance_transform(i, Transform3D(lean, at))
 	_graves.visible_instance_count = mini(_grave_n, GRAVES)
 
-static func _soldier(side: int, kind: String) -> ArrayMesh:
-	var tunic := Color(0.2, 0.23, 0.36) if side == 0 else Color(0.42, 0.43, 0.4)
+static func _soldier(side: int, kind: String, tint: Variant = null) -> ArrayMesh:
+	var tunic: Color = tint if tint is Color else (Color(0.2, 0.23, 0.36) if side == 0 else Color(0.42, 0.43, 0.4))
 	var trousers := Color(0.1, 0.1, 0.12) if side == 0 else Color(0.3, 0.3, 0.3)
 	var helmet := Color(0.92, 0.9, 0.82) if side == 0 else Color(0.12, 0.12, 0.12)
 	var skin := Color(0.78, 0.6, 0.47)

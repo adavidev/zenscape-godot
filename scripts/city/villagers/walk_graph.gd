@@ -78,10 +78,15 @@ func rebuild() -> void:
 	var roads: PackedByteArray = sim.roads
 	var isl: PackedByteArray = map.road
 	var occ: PackedInt32Array = sim.occupied
-	for i in n:
-		if roads[i] != 0 or (isl[i] != 0 and occ[i] == 0):
-			cells.append(i)
-			node_of[i] = cells.size()
+	# Only the town's own land (city_sim.gd `region`: a nation's tile on a world map).
+	var reg: Rect2i = sim.region if "region" in sim and (sim.region as Rect2i).has_area() else Rect2i(0, 0, map.width, map.height)
+	for y in range(reg.position.y, reg.end.y):
+		var row: int = y * map.width
+		for x in range(reg.position.x, reg.end.x):
+			var i := row + x
+			if roads[i] != 0 or (isl[i] != 0 and occ[i] == 0):
+				cells.append(i)
+				node_of[i] = cells.size()
 	var count := cells.size()
 	_fields.clear()
 	_fields.resize(count)
