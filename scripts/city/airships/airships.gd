@@ -44,9 +44,29 @@ const SPEED := 6500.0
 const CLIMB := 2200.0
 const TURN := 30.0                  ## rad per day
 ## Height over the dock a moored ship rides at its mast, and over the ground
-## the route clears.
+## the route clears. Ships cruise lofty: CRUISE_CLEAR over the highest ground
+## on the way and at least LOFT over the sea, each ship a little higher or
+## lower than the next (CRUISE_SPREAD) so a fleet stacks in the sky.
 const MOOR_LIFT := 16.0
-const CRUISE_CLEAR := 45.0
+const CRUISE_CLEAR := 120.0
+const LOFT := 210.0
+const CRUISE_SPREAD := 70.0
+## Flight in the air (m/s and seconds; SPEED, CLIMB and TURN above are per
+## sim day and are turned into these by `day_seconds`):
+##   AIR_GLIDE  the descent's slope (metres out per metre down)
+##   GATE       how far downwind of the mast the final approach begins, so
+##              she comes in nose into the wind as a real ship moored
+##   HAUL       the reach (m) at which the mast party's lines take her in
+##   ACC, VACC  how fast she gathers way and climb (m/s^2)
+##   SUBSTEP    the most seconds one integration step covers
+const AIR_GLIDE := 5.5
+const GATE := 150.0
+const HAUL := 28.0
+const ACC := 0.9
+const VACC := 0.5
+const SUBSTEP := 0.25
+## How fast a moored ship swings to face the wind at her mast (rad/s).
+const WEATHERCOCK := 0.06
 const MOOR_SPACING := 15.0
 ## Riders a ship carries.
 const CAPACITY := 8
@@ -74,6 +94,12 @@ var ship_cost: Dictionary = SHIP_COST
 var build_days := BUILD_DAYS
 var capacity := CAPACITY
 var ships: Array = []
+## Real seconds per sim day (the launcher's DAY_SECONDS) and the wind the
+## ships fly in (world x, z; m/s, the way the air goes). The launcher sets
+## both each frame from the sky (EndlessLook's wind, as the sea and the trees
+## have it); with no sky the project's default breeze.
+var day_seconds := 300.0
+var wind := Vector2(0.943858, 0.33035) * 6.5
 ## Villager slot -> {from, to, since}: waiting at dock `from` for dock `to`.
 var waiting: Dictionary = {}
 ## Villager slot -> ship id.
@@ -284,6 +310,9 @@ func step(days: float, scale := 1.0) -> void:
 	var landed: Array = []
 	for s: Dictionary in ships:
 		if s.state == "flying" or s.state == "homing": _fly(s, days, landed)
+		elif s.state == "moored" and dock_kind == DOCK and wind.length() > 0.5:
+			# At her mast she swings nose into the wind.
+			s.heading = rotate_toward(float(s.heading), into_wind(), WEATHERCOCK * days * day_seconds)
 	for l: Array in landed: _land_one(l[0], l[1])
 	_decide_t -= days
 	if _decide_t <= 0.0:
@@ -463,37 +492,120 @@ func _route_to(s: Dictionary, dest: Vector3, to: int, job: String) -> void:
 	s.dest_dock = to
 	s.job = job
 	s.cruise_y = cruise_height(s.pos, dest)
+	if dock_kind == DOCK:
+		s.cruise_y = float(s.cruise_y) + CRUISE_SPREAD * fposmod(float(s.id) * 0.618034, 1.0)
+		s.final = false
 
 ## The height a route from `a` to `b` flies at: CRUISE_CLEAR over the highest
-## ground under it.
+## ground under it, LOFT over the sea at least.
 func cruise_height(a: Vector3, b: Vector3) -> float:
 	var top: float = map.sea_y
 	var n := maxi(int(Vector2(b.x - a.x, b.z - a.z).length() / 24.0), 1)
 	for k in n + 1:
 		var p := a.lerp(b, float(k) / n)
 		top = maxf(top, map.ground_y(p.x, p.z))
-	return maxf(maxf(top + CRUISE_CLEAR, maxf(a.y, b.y) + 6.0), map.sea_y + 60.0)
+	return maxf(maxf(top + CRUISE_CLEAR, maxf(a.y, b.y) + 6.0), map.sea_y + LOFT)
 
-## One step of flight: up to cruise, across, down onto the mast.
+## The heading (0 faces -z) that points a ship's nose into the wind.
+func into_wind() -> float:
+	return atan2(wind.x, wind.y)
+
+## The heading to steer so the ground track runs along `track` (unit, world
+## x, z) at airspeed `v` in the wind: she crabs, her nose set up into it.
+func crab_heading(track: Vector2, v: float) -> float:
+	var n := Vector2(-track.y, track.x)
+	var side := wind.dot(n)
+	var along := sqrt(maxf(v * v - side * side, v * v * 0.09))
+	var air := track * along - n * side
+	return atan2(-air.x, -air.y)
+
+## One step of flight. She climbs away from the mast under way (slowly
+## while the ground ahead is still close under her), rises to her cruise
+## height on a long slant, flies with the wind (crabbing into it to hold her
+## course, so she makes way slowly upwind and fast downwind, her ground track
+## the sum of the air's and her own), comes down a long glide toward a gate
+## downwind of the mast, turns in nose to the wind and creeps up to the mast,
+## where the lines take her in. She steers by heading and turn rate, so her
+## turns are arcs, never pivots.
 func _fly(s: Dictionary, days: float, landed: Array) -> void:
+	var total := days * day_seconds
+	var n := clampi(ceili(total / SUBSTEP), 1, 400)
+	var dt := total / n
+	for k in n:
+		if _fly_step(s, dt):
+			landed.append([s, int(s.dest_dock)])
+			return
+
+func _fly_step(s: Dictionary, dt: float) -> bool:
+	var v_top := SPEED / day_seconds
+	var vz_top := CLIMB / day_seconds
+	var turn_top := TURN / day_seconds
 	var p: Vector3 = s.pos
+	var h := float(s.heading)
+	var air := float(s.get("air", 0.0))
+	var vy := float(s.get("vy", 0.0))
 	var dest: Vector3 = s.dest
-	var flat := Vector2(dest.x - p.x, dest.z - p.z)
-	var hd := flat.length()
-	var down_at := maxf((float(s.cruise_y) - dest.y) * SPEED / CLIMB * 0.6, 30.0)
-	var want_y := dest.y if hd < down_at else float(s.cruise_y)
-	var climb := CLIMB * days
-	p.y = move_toward(p.y, want_y, climb)
-	var level := absf(p.y - float(s.cruise_y)) < 8.0 or hd < down_at or p.y > float(s.cruise_y)
-	if level and hd > 0.01:
-		var go := minf(SPEED * days, hd)
-		p.x += flat.x / hd * go
-		p.z += flat.y / hd * go
-		var want_h := atan2(-flat.x, -flat.y)
-		s.heading = rotate_toward(float(s.heading), want_h, TURN * days)
+	var d2 := Vector2(dest.x, dest.z)
+	var p2 := Vector2(p.x, p.z)
+	var hd := p2.distance_to(d2)
+	var wl := wind.length()
+	var wdir := wind / wl if wl > 0.01 else Vector2.ZERO
+	var final := bool(s.get("final", false))
+	# Toward the gate downwind of the mast, then in to the mast.
+	var gate := d2 - wdir * GATE
+	if not final and (p2.distance_to(gate) < 60.0 or hd < 70.0): final = true
+	s.final = final
+	var target := d2 if final else gate
+	var to := target - p2
+	var track := to.normalized() if to.length() > 0.01 else -wdir
+	# The airspeed she wants: full in the cruise, easing off on the final
+	# (never below what stems the wind there), slow while she climbs clear.
+	var v_want := v_top
+	if final: v_want = maxf(clampf(hd / 170.0, 0.12, 1.0) * v_top, wl + 1.2)
+	var fwd := Vector2(-sin(h), -cos(h))
+	var under := maxf(map.ground_y(p.x, p.z), map.sea_y)
+	var ahead := p2 + fwd * 90.0
+	var floor_y := maxf(under, maxf(map.ground_y(ahead.x, ahead.y), map.sea_y)) + 28.0
+	var near_mast := final and hd < 80.0
+	if p.y < floor_y and not near_mast: v_want = minf(v_want, 0.25 * v_top)
+	var want_h := crab_heading(track, maxf(maxf(air, v_want), 1.0))
+	if final and hd < HAUL * 2.0 and wl > 0.5:
+		want_h = lerp_angle(into_wind(), want_h, clampf((hd - HAUL) / HAUL, 0.0, 1.0))
+	var err := wrapf(want_h - h, -PI, PI)
+	v_want *= clampf(0.45 + 0.55 * cos(err), 0.3, 1.0)
+	h = rotate_toward(h, want_h, turn_top * (1.0 + 0.6 * (1.0 - minf(air / v_top, 1.0))) * dt)
+	air = move_toward(air, v_want, ACC * dt)
+	fwd = Vector2(-sin(h), -cos(h))
+	var ground_v := fwd * air + wind
+	# Height: the cruise, or the glide down to the mast; never low over the
+	# land short of the mast.
+	var to_go := hd if final else p2.distance_to(gate) + GATE
+	var want_y := minf(float(s.cruise_y), dest.y + to_go / AIR_GLIDE)
+	if not near_mast: want_y = maxf(want_y, under + 28.0)
+	var vy_want := clampf((want_y - p.y) * 0.22, -vz_top, vz_top)
+	vy = move_toward(vy, vy_want, VACC * dt)
+	p.x += ground_v.x * dt
+	p.z += ground_v.y * dt
+	p.y += vy * dt
+	# The mast party's lines: in reach, she is hauled in to the mast.
+	if final and hd < HAUL and absf(p.y - dest.y) < 30.0:
+		var pull := minf(3.0 * dt, hd)
+		var at := Vector2(p.x, p.z)
+		at = at.move_toward(d2, pull + ground_v.length() * dt)
+		p.x = at.x
+		p.z = at.y
+		p.y = move_toward(p.y, dest.y, 2.0 * dt)
+		air = minf(air, wl + 0.5)
 	s.pos = p
+	s.heading = wrapf(h, -PI, PI)
+	s.air = air
+	s.vy = vy
 	if Vector2(dest.x - p.x, dest.z - p.z).length() < 0.5 and absf(p.y - dest.y) < 0.5:
-		landed.append([s, int(s.dest_dock)])
+		s.pos = dest
+		s.air = 0.0
+		s.vy = 0.0
+		return true
+	return false
 
 func _land_one(s: Dictionary, d: int) -> void:
 	match String(s.job):
