@@ -563,6 +563,9 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	# far ring ends, the others scaled with it; 0: LOD as it is).
 	var reach := float(world.flora_value("grass_range",0.0))
 	if reach > 0.0: lod = LOD*(maxf(reach,20.0)/LOD.w)
+	# A world's own share of wildflower drifts (its flora `flower_drifts`;
+	# --flower-drifts= wins).
+	drifts = maxf(float(world.flora_value("flower_drifts",drifts)),0.0)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--grass="): share = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a.begins_with("--grass-range="):
