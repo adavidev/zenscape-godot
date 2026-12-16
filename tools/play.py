@@ -2,7 +2,7 @@
 """Play the game (or a study) in a window, on the Mac or Windows.
 
   python tools/play.py                                 # endless flight
-  python tools/play.py -- --weight=heavy               # with launch flags
+  python tools/play.py -- --pace=brisk               # with launch flags
   python tools/play.py studies/flight_study.tscn -- --pack=lines
   python tools/play.py --editor                        # the Godot editor on the project
 
@@ -37,7 +37,8 @@ import tempfile
 from godot import ROOT, find_godot, run_import
 import native_stamp
 
-DEFAULT_SCENE = "res://studies/endless_flight.tscn"
+# The boot (studies/boot.gd): the loading screen, then the flight.
+DEFAULT_SCENE = "res://studies/boot.tscn"
 # Godot can report script-load failures while returning a zero exit status.
 FAILED = re.compile(r"SCRIPT ERROR:|ERROR: Failed to load")
 

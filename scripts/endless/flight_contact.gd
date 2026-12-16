@@ -139,6 +139,16 @@ func step(delta: float, game: Node3D, touching: Dictionary) -> Dictionary:
 		return glance(game,-(slot.across as Vector3) if side > 0.0 else (slot.across as Vector3),hit.at)
 	if face != Vector3.ZERO: out["tower"] = true
 	last_hit = out
+	if landing.bush:
+		# The wheels handle ride contacts, including the first few
+		# frames while springing clear. Deflect off obstacles and water.
+		if str(hit.what) == "land" and n.y > 0.6: return {}
+		if _grace > 0.0 or into <= 0.0: return {}
+		_grace = GRACE
+		var incidence := clampf(into/speed,0.0,1.0)
+		landing.jump_y = NAN
+		plane.scrape(n,1.0-0.35*incidence,minf(10.0,2.0+into*0.4),0.55*incidence)
+		return {}
 	if into > CRASH_INTO and angle > CRASH_ANGLE:
 		crashes += 1
 		return {"crash":out}
@@ -172,6 +182,7 @@ func glance(game: Node3D, normal: Vector3, at: Vector3) -> Dictionary:
 	var keep := clampf(SCRAPE_KEEP-SCRAPE_COST*into,SCRAPE_LEAST,1.0)
 	plane.scrape(normal,keep,GLANCE_KICK,0.0)
 	_grace = GRACE
+	if game.hand_landing.bush: return {}
 	scrapes += 1
 	return {"scrape":{"at":at,"normal":normal,"what":"stone","into":into,"angle":asin(clampf(into/maxf(speed,0.1),-1.0,1.0)),"speed":speed,"keep":keep,"glance":true}}
 

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stunt Park • Western Isles and Nahanni Pass</title>
+<style>
+:root{--paper:#fbf3df;--ink:#163a39;--isles:#b8482c;--pass:#10605e;--gold:#efb854}
+*{box-sizing:border-box}
+body{margin:0;background:#102f30;color:var(--ink);font:16px Arial,sans-serif}
+main{max-width:1600px;margin:auto;background:var(--paper)}
+svg{display:block;width:100%;font-family:Arial,sans-serif}
+text{fill:var(--ink);user-select:none}
+.serif{font-family:Georgia,serif;font-weight:bold}
+.small{font-size:14px;font-weight:bold;letter-spacing:3px}
+.pin{cursor:pointer;outline:none;filter:drop-shadow(0 2px 2px #071d2580)}
+.pin .box{fill:#fff8e7;stroke:#fff8e7;stroke-width:2}
+.pin:hover .box,.pin:focus .box{fill:var(--gold);stroke:var(--gold)}
+.pin .target{stroke:white;stroke-width:2.8}
+.pin:hover .target,.pin:focus .target{stroke:var(--gold);stroke-width:6}
+.pin .code{fill:#fff9ea;font-weight:bold;font-size:17px}
+.pin .name{font:bold 19px Georgia,serif}
+.area{cursor:pointer}
+.area:hover text{text-decoration:underline}
+#sheet{overflow:auto}
+button,a{font:inherit;color:inherit;cursor:pointer}
+button{border:none;background:none}
+nav{display:flex;align-items:center;gap:.7em;flex-wrap:wrap;padding:18px 3%;color:var(--paper);background:var(--ink)}
+nav span{margin-right:auto;font-size:15px}
+nav a,nav button,dialog button,dialog a{padding:9px 14px;border:1px solid #fff7;border-radius:4px;text-decoration:none}
+nav a:hover,nav button:hover,dialog a:hover,dialog button:hover{background:#fff2}
+section{display:grid;grid-template-columns:1fr 1fr;gap:5%;padding:3%}
+h2{font: bold 30px Georgia;margin:.5em 0}
+.list{border-top:1px solid #163a3950;display:flex;width:100%;padding:14px 0;align-items:center;gap:14px;text-align:left}
+.list:hover{background:#eadcba}
+.list img{width:24%;border-radius:4px}
+.list b{font:bold 20px Georgia}
+.list p{line-height:1.4;font-size:15px;margin:.35em 0 0}
+em{font: bold 14px Arial;color:var(--paper);display:inline-block;min-width:29px;text-align:center;border-radius:4px;padding:5px;background:var(--pass);vertical-align:middle;margin-right:6px}
+#west em{background:var(--isles)}
+dialog{border:0;padding:0;background:var(--ink);color:var(--paper);width:min(1040px,96vw);max-height:96dvh;border-radius:7px}
+dialog::backdrop{background:#031818cf}
+dialog img{display:block;width:100%;max-height:60vh;object-fit:contain;background:#092728}
+#bar,#tabs{display:flex;gap:8px;align-items:center;padding:12px 18px;flex-wrap:wrap}
+#bar b{margin-right:auto;font: bold 21px Georgia}
+dialog p{margin:16px 18px 4px;line-height:1.45}
+#tabs button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+#full{margin-left:auto}
+body.zoom svg{width:1800px}
+@media(max-width:850px){section{display:block}article{padding-top:14px}.list p{font-size:14px}.list b{font-size:17px}#bar b{width:100%}}
+@media print{nav,section,dialog{display:none}main{max-width:none}body{background:var(--paper);print-color-adjust:exact;-webkit-print-color-adjust:exact}@page{size:1600px 1220px;margin:0}}
+</style>
+<main>
+<div id="sheet">
+<svg viewBox="0 0 1600 1220" xmlns="http://www.w3.org/2000/svg" aria-label="Stunt Park illustrated map. Western Isles to the west, Nahanni Pass to the east. Select a location to see the art.">
+<rect width="1600" height="1220" fill="#fbf3df"/>
+<g transform="translate(78 63)">
+<circle r="40" fill="#efb854"/>
+<path d="M-39 -1 Q-41 -6 -35 -6 L-6 -7 L-4 -17 Q0 -23 4 -17 L6 -7 L35 -6 Q41 -6 39 -1 L6 1 5 7 31 8 Q35 9 33 13 L4 13 2 25 -2 25 -4 13 -33 13 Q-35 9 -31 8 L-5 7 -6 1Z" fill="#153d3b" transform="rotate(29)"/>
+</g>
+<text x="138" y="46" class="small" style="fill:#9a4227">FIELD GUIDE　 /　 01</text>
+<text x="135" y="93" font-size="54" letter-spacing="-2" class="serif">Stunt Park</text>
+<path d="M480 26V100 M1012 26V100" stroke="#c7b995" stroke-width="1.5"/>
+<g class="area" data-area="west" role="link" tabindex="0" aria-label="Browse Western Isles">
+<circle cx="530" cy="62" r="11" fill="#b8482c"/><text class="serif" x="557" y="62" font-size="34">Western Isles</text>
+<text x="558" y="91" class="small" style="letter-spacing:2px">HEBRIDEAN COAST　 /　 08 PLACES</text></g>
+<g class="area" data-area="east" role="link" tabindex="0" aria-label="Browse Nahanni Pass">
+<circle cx="1062" cy="62" r="11" fill="#10605e"/><text class="serif" x="1089" y="62" font-size="34">Nahanni Pass</text>
+<text x="1090" y="91" class="small" style="letter-spacing:2px">RIVER &amp; HIGHLANDS　 /　 08 PLACES</text></g>
+<g transform="translate(1523 70)"><circle r="27" fill="none" stroke="#aa9872"/><path d="M0 -32L-10 21L0 12Z" fill="#b8482c"/><path d="M0 -32L10 21L0 12Z" fill="#163a39"/><text y="-37" text-anchor="middle" font-size="16" class="serif">N</text></g>
+<g transform="translate(32 126)">
+<image width="1536" height="1024" href="Terrain.png"/>
+<rect width="1536" height="1024" stroke="#153d3b" fill="none" stroke-width="2"/>
+<g id="markers"></g>
+</g>
+<text x="33" y="1192" class="small">STUNT PARK　 /　 CONCEPT MAP</text>
+<path d="M385 1186H465 M1135 1186H1215" stroke="#b6a887" stroke-width="1.6"/>
+<text x="800" y="1193" text-anchor="middle" font-size="21" font-style="italic" font-family="Georgia,serif">Marker codes match the landscape and landmark studies.</text>
+<text x="1567" y="1192" text-anchor="end" class="small">DRAFT　 /　 NOT TO SCALE</text>
+</svg></div>
+<nav><span>Select a marker or browse the places below to see the concept art.</span>
+<button id="zoom">Enlarge map</button><button id="clear">Hide labels</button><a href="Stunt Park.png">Full-size map ↗</a></nav>
+<section><article id="west"><h2>Western Isles</h2></article><article id="east"><h2>Nahanni Pass</h2></article></section>
+</main>
+<dialog aria-label="Place details">
+<div id="bar"><b id="place"></b><button id="prev">← Previous</button><button id="next">Next →</button><button id="close">Close ×</button></div>
+<img id="art" alt=""><p id="note"></p><div id="tabs"></div></dialog>
+<script>
+const places=[["L","The Strand",488,524,484,589,"Shell sand, cottages and a long beach landing. Look past the shallows toward the gap in the cliffs."],
+["K","The Fold",447,228,500,290,"Follow the grassy trough between the stone needles and the flat summit. The top is a natural landing field."],
+["O","The Broken Crown",302,110,434,63,"A hill fort encloses a meadow beside the collapsed roof of the sea cave. The gate is visible from below."],
+["M","The Skylight",197,203,184,264,"Fly into the basalt cavern from the sea. Stay low for the offshore exit or climb through the roof beside the fort."],
+["N","The Drums",77,124,97,53,"Two grass-capped sea stacks catch the Atlantic swell. Watch the spray rise between them."],
+["A","The Split Headland",125,476,225,400,"A vertical slit separates two cliff faces. The low passage opens to the sea, with a second line along the turf above."],
+["B","The Last Meadow",244,700,182,632,"A short grassy shelf above the bay. Stop near the edge and look south toward the tidal island."],
+["II","The Keep at Low Tide",467,879,348,949,"A ruined stone keep sits at the end of a winding causeway, opposite the mouth of the Nahanni river."],
+["P","The Braids",824,852,808,930,"Several turquoise channels divide around pale gravel bars. Choose a landing strip or follow any channel upstream."],
+["C","Nahanni Valley",1060,767,1184,712,"The main river leaves the narrows and spreads into a broad valley. Follow the first whitewater around the bend."],
+["Q","The Long Narrows",1007,614,875,571,"Interlocking limestone walls hide the next turn. Bank under the overhang or climb out above the canyon."],
+["III","The Long Climb",877,454,800,365,"A branch of the railway crosses a timber trestle high above the river. Follow the plume toward the tunnel."],
+["D","Hidden Lake",1459,628,1393,551,"An optional side basin east of the gorge. A place for a quiet landing, with balloons drifting over the water at dawn.","V"],
+["J","The Great Falls",1152,417,1349,407,"A stone spire divides the waterfall. Fly through the mist or follow the cliff to the calmer river above."],
+["R","The Hanging Garden",1253,224,1348,292,"An elevated lake and flower meadow hang above the main river. Look across the valley to the twin peaks."],
+["S","The Far Side",1083,100,866,54,"Land between the two granite horns. Beyond the saddle, distant lakes are visible through the cloud."]];
+const refs={"C":["Nahanni","../01 Landscapes/C - Nahanni.png"],"N":["The Drums","../01 Landscapes/N - Western Isles - The Drums.png"],"M":["The Skylight","../01 Landscapes/M - Western Isles - The Skylight.png"],"P":["The Braids","../01 Landscapes/P - Nahanni Pass - The Braids.png"],"K":["The Fold","../01 Landscapes/K - Western Isles - The Fold.png"],"R":["The Hanging Garden","../01 Landscapes/R - Nahanni Pass - The Hanging Garden.png"],"A":["The Split Headland","../01 Landscapes/A - The Split Headland.png"],"B":["The Last Meadow","../01 Landscapes/B - The Last Meadow.png"],"J":["The Great Falls","../01 Landscapes/J - Nahanni - The Great Falls.png"],"Q":["The Long Narrows","../01 Landscapes/Q - Nahanni Pass - The Long Narrows.png"],"O":["The Broken Crown","../01 Landscapes/O - Western Isles - The Broken Crown.png"],"L":["The Strand","../01 Landscapes/L - Western Isles - The Strand.png"],"S":["The Far Side","../01 Landscapes/S - Nahanni Pass - The Far Side.png"],"D":["Above Hidden Lake","../01 Landscapes/D - Above Hidden Lake.png"],"III":["The Long Climb","../03 Landmarks/III - The Long Climb.png"],"II":["The Keep at Low Tide","../03 Landmarks/II - The Keep at Low Tide.png"],"V":["Lanterns over Hidden Lake","../03 Landmarks/V - Lanterns over Hidden Lake.png"]};
+const el=id=>document.getElementById(id), dialog=document.querySelector('dialog');
+function activate(n,fn){n.onclick=fn;n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn()}}}
+let current=0;
+const ctx=document.createElement('canvas').getContext('2d');
+ctx.font='bold 19px Georgia,serif';
+places.forEach(([code,title,x,y,cx,cy,note],index)=>{
+ const color=index<8?'#b8482c':'#10605e', bw=code.length>1?43:34, w=Math.ceil(ctx.measureText(title).width)+bw+27, l=Math.round(cx-w/2);
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','g');
+ svg.setAttribute('class','pin');svg.setAttribute('tabindex',0);svg.setAttribute('role','button');svg.setAttribute('aria-label',title);
+ svg.innerHTML=`<path d="M${x} ${y}L${cx} ${cy}" stroke="#fff9eb" stroke-width="5"/><path d="M${x} ${y}L${cx} ${cy}" stroke="${color}" stroke-width="2.3"/>
+ <circle class="target" fill="${color}" r="7.5" cx="${x}" cy="${y}"/>
+ <g transform="translate(${l} ${cy-20})"><rect class="box" width="${w}" height="40" rx="7"/>
+ <rect x="3" y="3" width="${bw}" height="34" fill="${color}" rx="5"/><text class="code" x="${bw/2+3}" y="26" text-anchor="middle">${code}</text>
+ <text class="name" x="${bw+13}" y="26">${title}</text></g>`;
+ activate(svg,()=>show(index));el('markers').append(svg);
+ const row=document.createElement('button');row.className='list';
+ row.innerHTML=`<img alt="" loading="lazy" src="${refs[code][1]}"><div><b><em>${code}</em>${title}</b><p>${note}</p></div>`;
+ row.onclick=()=>show(index);el(index<8?'west':'east').append(row);
+});
+document.querySelectorAll('.area').forEach(n=>activate(n,()=>el(n.dataset.area).scrollIntoView()));
+function show(i,ref){
+ current=(i+places.length)%places.length;
+ const [code,title,x,y,cx,cy,note,...others]=places[current];
+ ref=ref||code;
+ el('place').textContent=code+'   ·   '+title;
+ el('art').src=refs[ref][1];el('art').alt=refs[ref][0];el('note').textContent=note;
+ const tabs=el('tabs');tabs.replaceChildren();
+ for(const key of [code,...others]){
+  const b=document.createElement('button');b.textContent=key+' · '+refs[key][0];
+  b.setAttribute('aria-pressed',key===ref);b.onclick=()=>show(current,key);tabs.append(b);
+ }
+ const a=document.createElement('a');a.id='full';a.textContent='Original PNG ↗';a.target='_blank';a.href=refs[ref][1];tabs.append(a);
+ if(!dialog.open)dialog.showModal();
+}
+el('prev').onclick=()=>show(current-1);el('next').onclick=()=>show(current+1);el('close').onclick=()=>dialog.close();
+dialog.onkeydown=e=>{if(e.key==='ArrowRight')show(current+1);if(e.key==='ArrowLeft')show(current-1)};
+el('zoom').onclick=e=>{const z=document.body.classList.toggle('zoom');e.target.textContent=z?'Fit map':'Enlarge map';el('sheet').scrollIntoView()};
+el('clear').onclick=e=>{const m=el('markers');const hide=m.style.display!=='none';m.style.display=hide?'none':'';e.target.textContent=hide?'Show labels':'Hide labels'};
+</script></html>

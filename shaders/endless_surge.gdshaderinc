@@ -78,7 +78,7 @@ float zs_surge_off(vec2 p, out vec2 way_out) {
 // whole the belt is (`share`), what the foam reads (`crest`: the two fronts as
 // one wave, its height and quarter-turn-on height, and the crossing wave's
 // height, all at any distance) and the slope of the displaced sheet (returned).
-vec2 zs_surge(vec2 p, float t, float footprint, out vec3 shift, out float jac, out float lift, out float share, out vec3 crest) {
+vec2 zs_edge_surge(vec2 p, float t, float footprint, out vec3 shift, out float jac, out float lift, out float share, out vec3 crest) {
 	shift = vec3(0.0);
 	jac = 1.0;
 	lift = 0.5;
@@ -147,6 +147,70 @@ vec2 zs_surge(vec2 p, float t, float footprint, out vec3 shift, out float jac, o
 	return vec2(j.y * slope.x - j.z * slope.y, j.x * slope.y - j.z * slope.x) / det;
 }
 
+// A local breaker field at an exposed reef. Uniforms and the aircraft's
+// inverse lookup live together in EndlessSea. Zero radius elsewhere.
+uniform vec3 surf_at = vec3(0.0);
+uniform vec4 surf_a;
+uniform vec4 surf_b;
+uniform vec4 surf_c;
+
+float zs_surf_weight(vec2 p) {
+	if (surf_at.z <= 0.0) return 0.0;
+	return 1.0-smoothstep(surf_at.z*0.55, surf_at.z, length(p-surf_at.xy));
+}
+
+vec2 zs_surf(vec2 p, float t, float footprint, out vec3 shift, out float jac, out float lift, out vec3 crest) {
+	vec4 trains[3] = vec4[3](surf_a, surf_b, surf_c);
+	// The swell refracts across an uneven bottom. Include the bend in
+	// the derivatives so the lit face turns with each kink in the crest.
+	vec2 r = p-surf_at.xy;
+	vec2 a = vec2(0.037,-0.052), b = vec2(0.081,-0.061);
+	float u = dot(r,a)+t*0.42, v = dot(r,b)-t*0.55;
+	float bend = 0.47*sin(u) + 0.23*sin(v);
+	vec2 grad = a*(0.47*cos(u)) + b*(0.23*cos(v));
+	float cross_zx = 0.0;
+	vec2 slope = vec2(0.0);
+	vec3 j = vec3(1.0, 1.0, 0.0);
+	shift = vec3(0.0);
+	crest = vec3(0.0);
+	for (int i=0; i<3; i++) {
+		vec4 wave = trains[i];
+		float k = length(wave.xy);
+		float phase = dot(r,wave.xy)-sqrt(GRAVITY*k)*t+wave.w+bend;
+		float amp = wave.z*(1.0-smoothstep(0.6,1.75,footprint*k));
+		vec2 d = wave.xy/k;
+		float h = amp*sin(phase);
+		float c = amp*cos(phase);
+		shift += vec3(d.x*c*0.91,h,d.y*c*0.91);
+		vec2 g = wave.xy+grad;
+		slope += g*c;
+		j -= vec3(d.x*g.x,d.y*g.y,d.x*g.y)*(0.91*h);
+		cross_zx -= d.y*g.x*(0.91*h);
+		if (i<2) crest.xy += vec2(h,c);
+		else crest.z = h;
+	}
+	jac = j.x*j.y-j.z*cross_zx;
+	lift = smoothstep(-5.0,5.0,shift.y);
+	return vec2(j.y*slope.x-cross_zx*slope.y,j.x*slope.y-j.z*slope.x)/max(jac,0.1);
+}
+
+vec2 zs_surge(vec2 p, float t, float footprint, out vec3 shift, out float jac, out float lift, out float share, out vec3 crest) {
+	float w = zs_surf_weight(p);
+	if (w <= 0.0) return zs_edge_surge(p,t,footprint,shift,jac,lift,share,crest);
+	share = 1.0;
+	vec2 local = zs_surf(p,t,footprint,shift,jac,lift,crest);
+	if (w >= 1.0) return local;
+	vec3 outer_shift, outer_crest;
+	float outer_jac, outer_lift, outer_share;
+	vec2 outer_slope = zs_edge_surge(p,t,footprint,outer_shift,outer_jac,outer_lift,outer_share,outer_crest);
+	shift = mix(outer_shift,shift,w);
+	crest = mix(outer_crest,crest,w);
+	jac = mix(outer_jac,jac,w);
+	lift = mix(outer_lift,lift,w);
+	share = mix(outer_share,share,w);
+	return mix(outer_slope,local,w);
+}
+
 // The sections a crest breaks in, `along` it and `slip` past the line.
 float zs_surge_sections(float along, float slip) {
 	return zs_body_noise(vec2(along / 85.0, slip / 240.0) + vec2(3.1, 0.7)) * 0.65 + zs_body_noise(vec2(along / 31.0, slip / 120.0) + vec2(7.4, 2.9)) * 0.35;
@@ -173,6 +237,8 @@ float zs_surge_breaks(vec2 p, float t, vec3 crest, out float off, out float alon
 	along = 0.0;
 	back = 0.0;
 	float tall = length(crest.xy) + max(crest.z, 0.0) * 0.6;
+	float reef = zs_surf_weight(p);
+	tall *= 1.0 + 1.38 * reef;
 	float over = (tall - surge_break.x) / max(surge_break.y - surge_break.x, 0.1);
 	if (over < -0.8) return 0.0;
 	vec2 way_out;

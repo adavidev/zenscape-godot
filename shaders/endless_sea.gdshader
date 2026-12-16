@@ -30,6 +30,7 @@ render_mode blend_mix, depth_draw_always, cull_back, unshaded, shadows_disabled;
 #include "res://shaders/reference_tonemap.gdshaderinc"
 #include "res://shaders/reference_lake_lighting.gdshaderinc"
 #include "res://shaders/reference_lake_glint.gdshaderinc"
+#include "res://shaders/water_shimmer.gdshaderinc"
 #include "res://shaders/cloud_volume_shadow.gdshaderinc"
 // The sun's glint turns with the sun's hue (light_leans).
 #include "res://shaders/light_leans.gdshaderinc"
@@ -212,6 +213,13 @@ uniform float calm_chop = 0.7;
 uniform float sea_level = -40.0;
 
 // The water's colour by depth (m of water under the surface).
+// Centre XZ and radius of the sheltered shell-sand bay.
+uniform vec3 shell_bay = vec3(0.0);
+#include "res://shaders/skylight.gdshaderinc"
+uniform vec2 skylight = vec2(0.0);
+uniform vec3 strand_bay = vec3(0.0);
+uniform bool isles_blue = false;
+uniform bool far_inlet = false;
 uniform vec3 tint_shallow : source_color = vec3(0.42, 0.90, 0.82);
 uniform vec3 tint_mid : source_color = vec3(0.07, 0.52, 0.66);
 uniform vec3 tint_deep : source_color = vec3(0.04, 0.27, 0.55);
@@ -259,6 +267,7 @@ uniform float glint_share = 1.0;
 // The sun's path broken into facets (0 the old soft path; see the fragment).
 uniform float path_break = 0.0;
 uniform float glitter = 1.0;
+uniform float distant_glitter = 0.0;
 uniform float cloud_shade = 1.0;
 // The clouds' shade map's square as drawn this frame (corner xz, side, on;
 // scripts/endless/endless_clouds.gd sets it). The sea draws with the see-
@@ -297,6 +306,12 @@ uniform vec4 other_points[40];
 uniform int other_count = 0;
 uniform vec4 other_head = vec4(0.0);
 uniform float other_wide = 1.8;
+// A third, on the plane's terms: another passer's (scripts/endless/passers.gd,
+// the ghost line's ghost), with its own arms' speed. Off while ghost_count < 2.
+uniform vec4 ghost_points[40];
+uniform int ghost_count = 0;
+uniform vec4 ghost_head = vec4(0.0);
+uniform float ghost_spread = 6.0;
 // The water round a leaping fish (scripts/endless/wake_fish.gd): its marks (xz,
 // the moment it breaks, size), how many, and that clock.
 uniform vec4 leap_marks[6];
@@ -701,6 +716,32 @@ void zs_surge_white(vec2 p, float t, float footprint, float breaks, float off, f
 	}
 }
 
+uniform vec2 reef_axis = vec2(1.0,0.0);
+
+// Broken water skirts the two freestanding feet and the diagonal reef.
+// Distance is measured on the displaced sheet so the wash stays by the
+// rock while the bubble texture travels with the water.
+float zs_reef_wash(vec2 at, vec2 p, float t, float pixel, float lift) {
+	vec2 rel = at - surf_at.xy;
+	vec2 r = vec2(dot(rel,reef_axis),dot(rel,vec2(-reef_axis.y,reef_axis.x)));
+	if (abs(r.x) > 175.0 || abs(r.y-55.0) > 125.0) return 0.0;
+	vec2 tooth = vec2(-72.0,110.0);
+	vec2 v = r-vec2(-12.0,40.0);
+	float reef = length(v-tooth*clamp(dot(v,tooth)/dot(tooth,tooth),0.0,1.0))-4.0;
+	float left = length((r-vec2(-78.0,6.0))*vec2(0.82,1.0))-44.0;
+	float right = length((r-vec2(76.0,4.0))*vec2(1.04,1.0))-40.0;
+	float wall = min(left,right);
+	float boil = length((r-vec2(1.0,8.0))*vec2(0.55,1.0))-14.0;
+	float dist = min(boil,min(wall,reef*1.48));
+	if (dist > 36.0) return 0.0;
+	float wash = zs_body_noise(p*0.13-t*0.11) + zs_body_noise(p*0.29+t*0.21)*0.46;
+	float fringe = dist + 6.0*(wash-0.73) - lift*4.0;
+	float density = (1.0-smoothstep(0.0,18.0,fringe)) * (0.49+0.56*wash);
+	float inside;
+	return max(zs_surge_lace(p+t*vec2(0.46,0.21),min(1.0,density),pixel,inside),
+		0.78*(1.0-smoothstep(-1.5,6.0,fringe)));
+}
+
 // The surge's breakers at rest xz `p`, from `crest` (zs_surge): only tall
 // waves break, in sections along the crest that ride with it. `cap`: the white
 // water at the crest, in fingers down the face, how much of `laid` is that,
@@ -725,6 +766,13 @@ void zs_surge_foam(vec2 p, float t, float footprint, vec3 crest, out float cap, 
 		zs_surge_white(p, t, footprint, breaks, off, zs_surge_across(along), back, thick2, left2);
 		thick = mix(thick, thick2, seam);
 		left = mix(left, left2, seam);
+	}
+	float reef = zs_surf_weight(p);
+	if (reef > 0.0) {
+		float torn = zs_body_noise(p*0.39+vec2(t*0.35,0.0))*0.55 + zs_body_noise(p*1.18-t*0.18)*0.45;
+		thick *= mix(1.0,0.17 + 0.83*smoothstep(0.32,0.72,torn),reef);
+		left *= mix(1.0,0.4+0.7*torn,reef);
+		aired *= 1.0-0.66*reef;
 	}
 	float density = max(thick, left);
 	if (density <= 0.004) return;
@@ -1175,23 +1223,25 @@ vec2 zs_swim_hit(vec3 r, float top, vec4 at, vec4 body) {
 	return vec2(hit, hit * (1.0 - smoothstep(0.15, 0.85, u * u + v * v * 2.5)));
 }
 
-// A wake at `p` (track 0 the plane's, 1 the burrower's): its foam (returned), the stirred water round it
+// A wake at `p` (track 0 the plane's, 1 the burrower's, 2 another passer's): its foam (returned), the stirred water round it
 // (`stirred`, 0..1) and the slope its ripples add. Only the nearest point of
 // the track counts, so the arms are one V and not a ring per point.
+// `track` is a constant at each call, so the picks below fold away.
 float zs_wake_track(vec2 p, int track, out vec2 slope, out float stirred) {
 	slope = vec2(0.0);
 	stirred = 0.0;
 	if (wake <= 0.0) return 0.0;
-	int count = track == 0 ? wake_count : other_count;
-	vec4 at = track == 0 ? wake_head : other_head;
+	int count = track == 0 ? wake_count : (track == 1 ? other_count : ghost_count);
+	vec4 at = track == 0 ? wake_head : (track == 1 ? other_head : ghost_head);
 	if (count < 2 || distance(p, at.xy) > at.w) return 0.0;
+	float spread = track == 2 ? ghost_spread : wake_spread;
 	float best = 1e9;
 	vec2 best_across = vec2(0.0);
 	float best_age = 0.0, best_strength = 0.0;
 	for (int i = 0; i < WAKE_POINTS - 1; i++) {
 		if (i + 1 >= count) break;
-		vec4 a = track == 0 ? wake_points[i] : other_points[i];
-		vec4 b = track == 0 ? wake_points[i + 1] : other_points[i + 1];
+		vec4 a = track == 0 ? wake_points[i] : (track == 1 ? other_points[i] : ghost_points[i]);
+		vec4 b = track == 0 ? wake_points[i + 1] : (track == 1 ? other_points[i + 1] : ghost_points[i + 1]);
 		if (a.w <= 0.0 && b.w <= 0.0) continue;
 		vec2 ab = b.xy - a.xy;
 		float len2 = max(dot(ab, ab), 1e-4);
@@ -1212,7 +1262,7 @@ float zs_wake_track(vec2 p, int track, out vec2 slope, out float stirred) {
 	}
 	if (best >= 1e8) return 0.0;
 	float d = best, age = best_age;
-	float r = 0.6 + age * wake_spread;
+	float r = 0.6 + age * spread;
 	float gone = 1.0 - smoothstep(3.0, 4.6, age);
 	// The prop wash: a narrow churned streak, widening and fading.
 	float w0 = 0.6 + age * 0.5;
@@ -1241,7 +1291,15 @@ float zs_wake(vec2 p, out vec2 slope, out float stirred, out float burrow) {
 	burrow = other;
 	slope += other_slope;
 	stirred = max(stirred, other_stirred * 0.4);
-	return max(own, other);
+	float foamed = max(own, other);
+	if (ghost_count >= 2) {
+		vec2 ghost_slope;
+		float ghost_stirred;
+		foamed = max(foamed, zs_wake_track(p, 2, ghost_slope, ghost_stirred));
+		slope += ghost_slope;
+		stirred = max(stirred, ghost_stirred);
+	}
+	return foamed;
 }
 
 // Broken foam: `cover` 0..1 turned into a soft, cellular pattern.
@@ -1366,6 +1424,21 @@ void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
+// At grazing angles one pixel can span several metres along a wave.
+// Crossfade two world-space scales of crest groups as individual waves
+// disappear. Keep the flashes within the reflected sun's azimuth.
+float distant_flashes(vec2 p, vec3 eye, vec3 n, vec3 sun, float t, float pixel) {
+	float facing = dot(reflect(-eye, vec3(0.0,1.0,0.0)), sun);
+	if (facing < 0.93 || pixel < 0.26) return 0.0;
+	vec2 along = normalize(sun.xz + vec2(0.0001));
+	float level = clamp(log2(pixel / 0.58), 0.0, 3.0);
+	float span = 3.6 * exp2(floor(level));
+	float a = zs_crest_flash(p, along, n.xz, t*0.61, pixel, span);
+	float b = zs_crest_flash(p, along, n.xz, t*0.61, pixel, span*2.0);
+	float streak = exp2(-105.0 * (1.0 - facing));
+	return mix(a, b, smoothstep(0.0, 1.0, fract(level))) * streak * smoothstep(0.26,0.75,pixel);
+}
+
 void fragment() {
 	for (int i = 0; i < dry_cuts; i++) {
 		vec2 from = dry_cut[i].xy;
@@ -1450,6 +1523,30 @@ void fragment() {
 	}
 	caps *= 1.0 - lee;
 	trail *= 1.0 - lee;
+	// Short crossing sets break up the rounded residual chop in sheltered
+	// water. The broader swell, wakes and buoyancy keep their own motion.
+	// The outer channel has only partial shelter. Let the wind catch it
+	// before the full swell dies away, then fade before crests alias.
+	float ripple_band = smoothstep(0.015, 0.28, still) * (1.0 - smoothstep(0.035, 0.16, footprint)) * clamp(air * 1.6, 0.0, 1.0);
+	if (ripple_band > 0.001) {
+		vec2 wind = zs_wind_direction;
+		vec2 crosswind = vec2(-wind.y, wind.x);
+		vec2 q = vec2(dot(rest_xz,wind), dot(rest_xz,crosswind));
+		// Let neighbouring crests bend and end at different places.
+		vec2 drift = q - vec2(0.74, 0.12) * t;
+		float bend = zs_noise_exact(drift * vec2(0.68, 1.13)) - 0.5;
+		float split = zs_noise_exact(drift.yx * vec2(1.95, 1.31) + 9.5) - 0.5;
+		float packet = smoothstep(-0.45, 0.45, bend + 0.35 * sin(q.x * 0.87 + q.y * 1.34 - 1.2 * t));
+		float a = q.x * 5.4 - 7.2 * t + 4.5 * bend + 1.6 * sin(q.y * 1.35 - t * 0.83);
+		float b = q.x * 9.8 + q.y * 4.6 - 10.2 * t + 4.0 * split + 1.4 * cos(q.y * 2.58 + t * 0.36);
+		float c = q.x * 16.2 - q.y * 7.3 - 13.1 * t + 4.0 * bend - 3.5 * split;
+		vec2 crests = wind * sin(a) * (1.0 + 0.62 * cos(a)) * (0.25 + packet)
+			+ (wind + 0.47 * crosswind) * sin(b) * (1.0 + 0.52 * cos(b)) * (1.15 - packet)
+			+ (wind - 0.45 * crosswind) * sin(c) * 0.42 * (1.0 - smoothstep(0.018, 0.075, footprint));
+		// These are resolved wave faces. The finer chop is filtered
+		// separately for the sky, the reflected bank and the sun path.
+		slope += crests * 0.098 * ripple_band;
+	}
 	vec2 wake_slope;
 	float stirred;
 	float zs_burrow_foam;
@@ -1470,6 +1567,8 @@ void fragment() {
 	}
 	float rain_on = zs_rain_on_water(rest_xz); // weather lane rain
 	slope += zs_rain_pocks(rest_xz, rain_on, footprint, t);
+	vec2 cap = zs_capillary(detail_b, rest_xz, zs_wind_direction * 0.14, t, dFdx(rest_xz), dFdy(rest_xz));
+	slope += water_shimmer * cap * min(air,1.0) * (1.0 - smoothstep(0.016,0.09,footprint));
 	vec3 normal = normalize(vec3(-(slope.x + detail.x + wake_slope.x), 1.0, -(slope.y + detail.y + wake_slope.y)));
 	// A calmer normal for the sky's mirror, so the reflection reads as one
 	// rippled image rather than noise.
@@ -1572,6 +1671,27 @@ void fragment() {
 	// shape, its sides and belly going to the water's colour as they go down.
 	seen = mix(seen, swim_see * exp(-bed_depth / swim_clear) * swim_seen.y, swim_hit);
 	vec3 bed = textureLod(sea_screen, uv, 0.0).rgb;
+	// On the sheltered sand, use the refracted hit so the grains stay
+	// on the bed as the eye moves. Leave fish and the river's own bed alone.
+	float sand = smoothstep(0.01, 0.2, still) * (1.0 - on_mouth) * (1.0 - swim_hit)
+		* smoothstep(0.025, 0.28, bed_depth) * (1.0 - smoothstep(1.6, 4.5, bed_depth))
+		* (1.0 - smoothstep(0.012, 0.06, footprint));
+	if (sand > 0.001 && depth > 0.0) {
+		vec2 bottom = receiver.xz;
+		float silt = zs_noise_exact(bottom * 1.23) * 0.65 + zs_noise_exact(bottom * 4.7) * 0.35;
+		float grit = zs_noise_exact(bottom * 16.0) - 0.5;
+		bed *= 1.0 + sand * (vec3(1.0, 0.81, 0.59) * (silt - 0.55)
+			+ grit * 0.41 * (1.0 - smoothstep(0.009, 0.03, footprint)));
+
+		// Two drifting wave trains focus sunlight in broken arcs.
+		vec2 q = bottom + zs_sun_direction.xz * bed_depth * 0.52;
+		float a = zs_noise_exact(q * 2.4 - zs_wind_direction * t * 0.58);
+		float b = zs_noise_exact(q.yx * 3.1 + vec2(0.23, -0.36) * t);
+		float arc = 1.0 - smoothstep(0.012, 0.122, abs(a + b * 0.52 - 0.76));
+		float beam = smoothstep(0.05, 0.34, zs_sun_direction.y) * zs_celestial_clear;
+		float focus = arc * smoothstep(0.15, 0.64, b);
+		bed *= 1.0 + vec3(1.0, 0.94, 0.74) * sand * beam * (1.65 * focus - 0.12);
+	}
 	if (debug_view == 16) bed = vec3(0.1, 0.12, 0.1);
 
 	float low = low_sun.x > 0.0 ? 1.0 - smoothstep(low_sun.y, low_sun.z, zs_key_direction.y) : 0.0;
@@ -1580,6 +1700,35 @@ void fragment() {
 	column = mix(column, tint_deep, smoothstep(tint_depths.y * 0.6, tint_depths.z, water_depth));
 	column = mix(column, tint_abyss, smoothstep(tint_depths.z, tint_depths.w, water_depth));
 	column = mix(tint_sh, column, smoothstep(0.0, tint_depths.x, water_depth) * 0.6 + 0.4);
+	// Western Isles shelf. Leave river mouths, the eastern mainland and
+	// the first metre over the sand on their usual palette.
+	float shelf = 0.0;
+	if (isles_blue) {
+		shelf = (1.0 - smoothstep(4300.0, 4800.0, rest_xz.x)) * (1.0 - still);
+		shelf *= smoothstep(1.0, 7.5, water_depth);
+		// Keep some blue light in the deep troughs as the green falls away.
+		vec3 marine = column * vec3(0.42, 0.48, 0.98) + vec3(0.0, 0.002, 0.020);
+		column = mix(column, marine, shelf);
+	}
+	float lagoon = 0.0;
+	if (shell_bay.z > 0.0 || strand_bay.z > 0.0) {
+		if (shell_bay.z > 0.0) lagoon = 1.0 - smoothstep(0.68, 1.0, length((rest_xz - shell_bay.xy) * vec2(1.14, 0.87)) / shell_bay.z);
+		if (strand_bay.z > 0.0) lagoon = max(lagoon, 1.0 - smoothstep(0.68, 1.0, length((rest_xz - strand_bay.xy) * vec2(1.14, 0.87)) / strand_bay.z));
+		float clear = lagoon * (1.0 - smoothstep(6.0, 25.0, water_depth));
+		// Keep the turquoise along the sandbars, with blue between them.
+		clear *= 1.0 - shelf * smoothstep(1.5, 14.0, water_depth);
+		vec3 shoal = mix(vec3(0.14, 0.87, 0.69), vec3(0.004, 0.34, 0.36), smoothstep(0.0, 9.0, water_depth));
+		column = mix(column, shoal, clear);
+		seen *= mix(vec3(1.0), vec3(0.35, 0.76, 0.81), clear * smoothstep(0.0, 1.8, water_depth));
+	}
+	// Mineral suspended in the glacial inlet beyond the Far Side.
+	float mineral = 0.0;
+	if (far_inlet && rest_xz.y < -380.0) {
+		mineral = (1.0 - smoothstep(570.0,1390.0,abs(rest_xz.x-8550.0)))
+			* smoothstep(380.0,1050.0,-rest_xz.y) * (1.0-smoothstep(3650.0,4760.0,-rest_xz.y));
+		column = mix(column, mix(vec3(0.13,0.82,0.68),vec3(0.024,0.48,0.53),
+			smoothstep(0.5,32.0,water_depth)), mineral * smoothstep(0.0,3.0,water_depth));
+	}
 	column *= zs_palette_water;
 	vec3 ambient = zs_hemi_sky * zs_hemi_energy / PI * zs_wx_water_fill(); // weather lane rain
 	vec3 key = zs_key_irradiance * max(zs_key_direction.y, 0.0) / PI;
@@ -1641,7 +1790,7 @@ void fragment() {
 	float line = (1.0 - smoothstep(lap * 0.3, lap, near_bed)) * (1.0 - 0.8 * still);
 	float band_phase = water_depth * 1.6 + t * 0.9 + zs_noise(rest_xz * 0.035) * 4.0;
 	float bands = smoothstep(0.55, 0.95, sin(band_phase)) * (1.0 - smoothstep(wash_depth * 0.35, wash_depth, water_depth)) * smoothstep(lap * 0.5, lap * 1.5, near_bed) * (1.0 - still);
-	float shore = max(line, bands * 0.75);
+	float shore = max(line, bands * 0.75 * (1.0 - 0.85 * lagoon));
 	// The crests: only the sharpest, and more where the wind works.
 	float crested = smoothstep(0.12, 0.2, crest + detail.x * 0.15) * crest_foam * smoothstep(8.0, 20.0, water_depth) * (0.5 + 0.5 * paw) * min(zs_wind_strength * 1.3, 1.0);
 	float cover = max(shore, crested * 0.55);
@@ -1697,6 +1846,23 @@ void fragment() {
 		float laced = zs_foam_lace(rest_xz, max(lace_density, wake_laid * 0.9), lace_density >= wake_laid * 0.9 ? lace_youth : wake_youth, footprint, surge_share * 0.85);
 		foamed = max(foamed, laced * foam);
 		foamed = max(foamed, surge_laid * foam);
+	}
+	if (surf_at.z > 0.0 && sea_foam > 0) {
+		float reef = zs_surf_weight(rest_xz);
+		if (reef > 0.0) {
+			// Stretch old foam across the backs of successive waves.
+			vec2 flow = rest_xz+vec2(0.42,0.26)*t;
+			float eddy = zs_body_noise(flow*0.18)-0.5;
+			vec2 trail = vec2(dot(flow,vec2(0.11,-0.14)), dot(flow,vec2(0.24,0.31)));
+			trail += vec2(eddy,eddy*2.2)+0.49*zs_body_noise(flow*0.63);
+			float web = 1.0-smoothstep(0.01,0.14,zs_surge_cells(trail));
+			float thin = web * smoothstep(0.41,0.74,zs_body_noise(flow*0.16)+eddy*0.63);
+			float flecks = smoothstep(0.42,0.77,zs_body_noise(flow*1.38));
+			float churn = (0.015+0.52*flecks)*thin*(1.0-smoothstep(0.4,2.1,footprint));
+			float froth = zs_reef_wash(world_position.xz,rest_xz,t,footprint,surge_lift);
+			float crest = smoothstep(0.81,0.99,surge_lift)*smoothstep(0.24,0.54,1.0-jac);
+			foamed = max(foamed, foam*reef*max(froth,churn + crest*flecks*0.66));
+		}
 	}
 	foamed = clamp(foamed, 0.0, 1.0) * float(depth > 0.0 || known > 0.0 || waked > 0.0);
 	float lip = (1.0 - smoothstep(0.0, 0.15, bed_depth)) * float(depth > 0.0) * (1.0 - still) * (1.0 - max(swim_over, swim_hit));
@@ -1816,18 +1982,15 @@ void fragment() {
 	// chop's own (hard-edged spots, fewer and finer far off).
 	float shaded = cloud_shade > 0.0 ? zs_sea_cloud_shade(world_position) * cloud_shade : 0.0;
 	vec3 smooth_n = normalize(vec3(-(slope.x + detail.x * path_share), 1.0, -(slope.y + detail.y * path_share)));
-	vec4 path = zs_lake_glint(reflect(-eye, smooth_n), sun, zs_moon_direction, zs_celestial_clear, 0.0, glint_share);
+	vec3 source;
+	float sparkle_gain;
+	bool lunar;
+	vec4 path = zs_water_path(eye, smooth_n, normal, path_break, glint_share, source, sparkle_gain, lunar);
 	path.a *= 1.0 - shaded;
-	// The path broken into the facets that catch the sun (path_break, the
-	// water look): its lobe off the full normal is wide enough to paint the
-	// ripples as soft white blobs, a wet gel's sheen; water's path is the
-	// envelope of many small bright facets.
-	if (path_break > 0.0) path.a *= mix(1.0, smoothstep(0.99, 0.998, dot(reflect(-eye, normal), sun)) * 1.6, path_break);
-	float sunlight = smoothstep(-0.03, 0.12, sun.y);
 	// (Not off a swimming fish's hump: a slope that broad lights as one hard
 	// white sheet.)
 	vec3 spark_normal = swim_count > 0 ? normalize(normal / max(normal.y, 1e-3) + vec3(swim_slope.x, 0.0, swim_slope.y)) : normal;
-	float spark_dot = dot(reflect(-eye, spark_normal), sun);
+	float spark_dot = dot(reflect(-eye, spark_normal), source);
 	float spark;
 	if (sea_motion > 0) {
 		// The crisp glints hold their size; what the layers lost to the
@@ -1838,7 +2001,7 @@ void fragment() {
 		float lost = (swell_rough + chop_rough) * glitter_filter;
 		const float SPOT = 0.0025;
 		float keep = SPOT / (SPOT + lost);
-		vec3 half_way = normalize(eye + sun);
+		vec3 half_way = normalize(eye + source);
 		float tilt = max(1.0 - dot(half_way, spark_normal), 0.0) * 2.0;
 		// The same light spread over the wider lobe: dimmer as it widens.
 		float sheen = exp(-tilt / (SPOT + lost)) * min(keep * 2.5, 0.45);
@@ -1847,8 +2010,16 @@ void fragment() {
 		float spark_edge = mix(0.9993, 0.99, smoothstep(0.5, 6.0, footprint));
 		spark = smoothstep(spark_edge, spark_edge + (1.0 - spark_edge) * 0.35, spark_dot);
 	}
-	spark *= smoothstep(0.85, 0.97, dot(reflect(-eye, calm), sun));
-	spark *= glitter * zs_celestial_clear * sunlight * (1.0 - shaded) * (1.0 - foamed);
+	spark *= smoothstep(0.85, 0.97, dot(reflect(-eye, calm), source));
+	float flicker = zs_water_shimmer(rest_xz,eye,spark_normal,source,t,footprint);
+	float morning = 0.0;
+	if (distant_glitter > 0.0 && !lunar && sun.y < 0.36) {
+		morning = smoothstep(0.0,0.1,sun.y) * (1.0-smoothstep(0.19,0.36,sun.y));
+		flicker += distant_glitter * morning * 28.0 * distant_flashes(rest_xz,eye,spark_normal,source,t,footprint);
+		path.rgb = mix(path.rgb, vec3(1.0,0.88,0.68), morning);
+	}
+	spark = mix(spark, 0.84 * spark + 1.65 * flicker * (1.0 - rain_on), water_shimmer);
+	spark *= glitter * zs_celestial_clear * sparkle_gain * (1.0 - shaded) * (1.0 - foamed);
 	// The body: thin crests the sun shines through, glowing green-turquoise
 	// when the eye looks toward it (strongest on the faces turned this way).
 	float glow = 0.0;
@@ -1872,10 +2043,47 @@ void fragment() {
 
 	// (On the surge's great backs the mirror is the chop's only show: keep it.)
 	float mirror_weight = fresnel * (1.0 - foamed) * (1.0 - clamp(glow, 0.0, 0.6) * mix(1.0, 0.3, surge_share));
+	// Show more of the water through the sky, retaining cliff reflections
+	// and the bright grazing band at the horizon.
+	mirror_weight *= 1.0 - 0.36 * shelf * (1.0 - mirrored) * smoothstep(0.015, 0.19, eye.y);
 	vec3 display_color = mix(zs_scene_to_display(lit), reflection, mirror_weight);
-	display_color = mix(display_color, path.rgb, path.a * (1.0 - foamed));
-	vec3 warm = zs_glint(mix(vec3(1.0, 0.62, 0.35), vec3(1.0, 0.98, 0.9), smoothstep(0.02, 0.5, sun.y)));
-	display_color = mix(display_color, warm, clamp(spark, 0.0, 1.0));
+	// Blue light scattered back from deeper ocean and green light through
+	// the last few metres below a steep crest. Keep daylight out at night.
+	float reef_light = zs_surf_weight(rest_xz) * smoothstep(-0.04,0.19,sun.y);
+	if (reef_light > 0.0) {
+		float flakes = zs_body_noise(rest_xz*0.19+t*0.14)*0.4 + zs_body_noise(rest_xz*0.61-t*0.21)*0.6;
+		float rim = smoothstep(0.61,1.0,surge_lift)*smoothstep(0.05,0.45,1.0-jac);
+		vec3 scattered = vec3(0.014,0.109,0.183)*(0.57+0.93*flakes);
+		scattered += vec3(0.0,0.32,0.13)*rim*flakes;
+		display_color = mix(display_color, display_color*vec3(0.45,0.64,0.9)+scattered, reef_light*(1.0-foamed));
+	}
+	display_color = mix(display_color, path.rgb, (1.0 - 0.26 * water_shimmer) * path.a * (1.0 - foamed));
+	vec3 sparkle_color = lunar ? vec3(0.81, 0.91, 1.0) : zs_glint(mix(vec3(1.0, 0.62, 0.35), vec3(1.0, 0.98, 0.9), smoothstep(0.02, 0.5, sun.y)));
+	sparkle_color = mix(sparkle_color, vec3(1.0,0.97,0.86), morning);
+	display_color = mix(display_color, sparkle_color, clamp(spark, 0.0, 1.0));
+	// The sea normally mirrors open sky. Below the Skylight the rock
+	// vault cuts the reflection and light spills through the opening.
+	if (skylight.x > 0.0 && distance(rest_xz,skylight)<248.0) {
+		vec2 q = rest_xz - skylight;
+		float r = length(q / vec2(165.0, q.y>0.0 ? 132.0 : 210.0));
+		float cave = 1.0-smoothstep(0.80,1.16,r);
+		float day = smoothstep(0.01,0.39,sun.y)*zs_celestial_clear;
+		float shaft = 1.0-smoothstep(17.0,51.0,length((q+81.0*skylight_slope(sun))*vec2(0.94,1.06)));
+		float pool = 1.0-smoothstep(37.0,108.0,length(q));
+		vec2 cells = q*0.21 + detail*1.32;
+		float folds = zs_noise_exact(cells+vec2(t*0.18,0.0)) + zs_noise_exact(1.7*cells.yx-0.19*t)*0.44;
+		float caustic = (1.0-smoothstep(0.008,0.068,abs(folds-0.72)))*(1.0-smoothstep(0.3,1.9,footprint));
+		vec3 glow_water = display_color*vec3(0.31,0.52,0.66) + vec3(0.0,0.065,0.115)*day;
+		glow_water += day*(0.33*pool+shaft)*(vec3(0.0,0.36,0.25)*(0.48+0.48*folds)+vec3(0.36,0.33,0.13)*caustic);
+		float wash = (1.0-smoothstep(0.35,3.4,near_bed))*smoothstep(0.27,0.65,fleck);
+		glow_water = mix(glow_water,vec3(0.64,0.87,0.96)*day,max(wash,foamed)*0.75);
+		display_color = mix(display_color,glow_water,cave);
+	}
+	// The long, shallow sight line through glacial flour brightens the inlet.
+	if (mineral > 0.0) {
+		float path_length = smoothstep(400.0,2350.0,distance_to) * smoothstep(0.0,0.15,zs_sun_direction.y);
+		display_color += mineral * path_length * vec3(0.08,0.15,0.19) * zs_celestial_clear;
+	}
 	display_color = zs_rain_beaten(display_color, reflection * 0.5 + vec3(0.45), rest_xz, rain_on, footprint, t); // weather lane rain
 	if (debug_view == 1) display_color = water_depth < 5.0 ? vec3(1.0, 0.0, 0.0) : (water_depth < 20.0 ? vec3(0.0, 1.0, 0.0) : (water_depth < 60.0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0))) * (0.5 + 0.5 * known);
 	if (debug_view == 3) display_color = zs_scene_to_display(lit);

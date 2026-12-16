@@ -37,6 +37,7 @@ extends RefCounted
 ## Lifted less than this (m), the land is the map's own (river, trees).
 const LIFTED := 0.5
 
+var ponds: Array[PackedFloat32Array] = []
 var _script: Array = []
 var _cx := PackedFloat64Array()
 var _cz := PackedFloat64Array()
@@ -47,6 +48,9 @@ var _scale := PackedFloat64Array()
 var _sx := PackedFloat64Array()
 var _sz := PackedFloat64Array()
 var _tall := PackedFloat64Array()
+## Optional world elevation for a shelf. Its terrace(x,z) returns
+## (blend weight, relief in local metres) instead of an additive rise.
+var _level := PackedFloat64Array()
 ## The local reach, and the world box round it (x0, z0, x1, z1 a row).
 var _local: Array[Rect2] = []
 var _box := PackedFloat64Array()
@@ -65,6 +69,7 @@ static func make(world: RefCounted) -> RefCounted:
 
 func _init(rows: Array) -> void:
 	for row: Dictionary in rows:
+		if row.has("pond"): ponds.append(row.pond)
 		var s: Script = row.piece
 		var at: Vector2 = row.get("at",Vector2.ZERO)
 		var h := deg_to_rad(float(row.get("heading",0.0)))
@@ -78,6 +83,7 @@ func _init(rows: Array) -> void:
 		_sx.append(sc*maxf(float(row.get("across",1.0)),0.01))
 		_sz.append(sc*maxf(float(row.get("along",1.0)),0.01))
 		_tall.append(float(row.get("tall",1.0)))
+		_level.append(float(row.get("level",NAN)))
 		var r: Rect2 = s.reach()
 		_local.append(r)
 		# The world box: the local box's corners turned and scaled.
@@ -88,6 +94,15 @@ func _init(rows: Array) -> void:
 			lo = lo.min(w)
 			hi = hi.max(w)
 		_box.append_array([lo.x,lo.y,hi.x,hi.y])
+
+## Placed lakes cut the finished surface, after the pieces have lifted it.
+func ponds_in(x0: float, z0: float, x1: float, z1: float) -> Array:
+	var result := []
+	for p in ponds:
+		var r := p[11]+preload("res://scripts/endless/land_ponds.gd").REACH
+		if p[0]+r >= x0 and p[1]+r >= z0 and p[0]-r <= x1 and p[1]-r <= z1:
+			result.append(p)
+	return result
 
 ## How many pieces.
 func count() -> int:
@@ -140,20 +155,32 @@ func meets(x0: float, z0: float, x1: float, z1: float) -> bool:
 		if x1 >= _box[b] and x0 <= _box[b+2] and z1 >= _box[b+1] and z0 <= _box[b+3]: return true
 	return false
 
-## The pieces' rise at world (x, z) (m, summed).
-func rise(x: float, z: float) -> float:
+## Displacement and meadow cover over the incoming surface.
+func _surface(x: float, z: float, base: float) -> Vector2:
 	var up := 0.0
+	var cover := 0.0
 	for i in _script.size():
 		var b := i*4
 		if x < _box[b] or x > _box[b+2] or z < _box[b+1] or z > _box[b+3]: continue
 		var p := to_local(i,x,z)
 		if not _local[i].has_point(p): continue
-		up += float(_script[i].rise(p.x,p.y))*_tall[i]*_scale[i]
-	return up
+		if is_nan(_level[i]):
+			up += float(_script[i].rise(p.x,p.y))*_tall[i]*_scale[i]
+		else:
+			var shelf: Vector2 = _script[i].terrace(p.x,p.y)
+			var lift := maxf(0.0,_level[i]+shelf.y*_tall[i]*_scale[i]-base-up)*shelf.x
+			up += lift
+			cover = maxf(cover,smoothstep(0.7,0.99,shelf.x)*smoothstep(0.5,4.0,lift))
+	return Vector2(up,cover)
+
+func rise(x: float, z: float, base := 0.0) -> float:
+	return _surface(x,z,base).x
 
 ## Vector2(world height, meadow) `got` with the pieces on it at (x, z).
 func apply(got: Vector2, x: float, z: float) -> Vector2:
-	last_lift = rise(x,z)
+	var change := _surface(x,z,got.x)
+	last_lift = change.x
+	got.y = maxf(got.y,change.y)
 	got.x += last_lift
 	return got
 
@@ -166,6 +193,8 @@ func apply_chunk(field: Object, impl: Object, made: Dictionary, x0: float, z0: f
 	var w := n+2
 	var heights: PackedFloat32Array = made.heights
 	var hs := PackedFloat32Array()
+	var cover := PackedFloat32Array()
+	cover.resize(w*w)
 	var mv := PackedByteArray()
 	hs.resize(w*w)
 	mv.resize(w*w)
@@ -176,14 +205,17 @@ func apply_chunk(field: Object, impl: Object, made: Dictionary, x0: float, z0: f
 			var z := z0+(j-1)*step
 			var k := j*w+i
 			var inner := i >= 1 and i <= n and j >= 1 and j <= n
-			var up := rise(x,z) if reaches(x,z) else 0.0
+			var base := heights[(j-1)*n+i-1] if inner else 0.0
+			var change := _surface(x,z,base) if reaches(x,z) else Vector2.ZERO
+			var up := change.x
+			cover[k] = change.y
 			if not inner:
 				# The rim (one sample out): read through the field, below, only
 				# where a redrawn vertex's normal needs it.
 				hs[k] = NAN
 				if up != 0.0: mv[k] = 1
 				continue
-			hs[k] = heights[(j-1)*n+i-1]+up
+			hs[k] = base+up
 			if up != 0.0:
 				mv[k] = 1
 				any = true
@@ -227,7 +259,7 @@ func apply_chunk(field: Object, impl: Object, made: Dictionary, x0: float, z0: f
 			zs.append(z0+j*step)
 			ys.append(y)
 			ups.append(nrm.y)
-			mds.append(ms[v].a)
+			mds.append(maxf(ms[v].a,cover[k]))
 			ids.append(v)
 			if mv[k] == 0: continue
 			# No river on the piece.
@@ -262,16 +294,20 @@ func apply_chunk(field: Object, impl: Object, made: Dictionary, x0: float, z0: f
 ## The pieces' pass over LandField.grid's arrays (the grass's, the horizon's).
 func apply_grid(got: Dictionary, x0: float, z0: float, step: float, nx: int, nz: int, pad: int) -> void:
 	var hs: PackedFloat32Array = got.heights
+	var ms: PackedFloat32Array = got.get("meadows",PackedFloat32Array())
 	var rs: PackedFloat32Array = got.get("river",PackedFloat32Array())
 	for j in nz:
 		for i in nx:
 			var x := x0+(i-pad)*step
 			var z := z0+(j-pad)*step
 			if not reaches(x,z): continue
-			var up := rise(x,z)
-			if up == 0.0: continue
 			var k := j*nx+i
+			var change := _surface(x,z,hs[k])
+			var up := change.x
+			if not ms.is_empty(): ms[k] = maxf(ms[k],change.y)
+			if up == 0.0: continue
 			hs[k] += up
 			if not rs.is_empty() and up > LIFTED: rs[k] = 1000.0
 	got.heights = hs
+	if not ms.is_empty(): got.meadows = ms
 	if not rs.is_empty(): got.river = rs

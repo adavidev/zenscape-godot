@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_head_a",
+ "near_tris": 2499,
+ "far_tris": 898,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 27396,
+  "stone": 5587
+ },
+ "code_coarse": {
+  "ivy": 27396,
+  "stone": 5587
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2498
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "head"
+}

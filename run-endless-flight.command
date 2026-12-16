@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Endless flight on the Mac: double-click, or from a terminal
 #   ./run-endless-flight.command
-#   ./run-endless-flight.command --weight=heavy
+#   ./run-endless-flight.command --pace=brisk
 # Extra arguments are the game's launch flags. tools/play.py pulls main
 # first (fast-forward only; it says why when it can't), warns when the
 # native terrain kernels are out of date, finds Godot (GODOT_BIN or GODOT

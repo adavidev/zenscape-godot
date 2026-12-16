@@ -1,0 +1,21 @@
+{
+ "id": "gorge_abutment25_a",
+ "near_tris": 3997,
+ "far_tris": 1200,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 4554,
+  "stone": 9518
+ },
+ "code_coarse": {
+  "ivy": 4554,
+  "stone": 9518
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 1998
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "abutment25"
+}

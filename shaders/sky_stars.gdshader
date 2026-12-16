@@ -62,7 +62,14 @@ void vertex() {
     }
     // The night style's say over its colour, brightness and width.
     float size = 1.0;
-    zs_night_star(tint, bright, size, kind, seed, room);
+    if (flight_night && kind < 0.5) {
+      // Let the faint tiers read between the clusters, with sparse bright points.
+      tint = mix(tint, vec3(1.0), 0.38);
+      bright = 1.22 * pow(bright, 0.61);
+      size = mix(0.96, 1.14, smoothstep(0.18, 0.9, bright));
+    } else {
+      zs_night_star(tint, bright, size, kind, seed, room);
+    }
     // Screen pixels: a star is a crisp point a pixel or two across, as a
     // real one is. Only a 4K-class window scales them up. The fade inside
     // the quad is round, so even the glow round a bright one never squares.
@@ -75,7 +82,9 @@ void vertex() {
     } else {
       // Display light up to white, the overflow as HDR for the glow.
       vec3 peak = tint * tw * bright * k;
-      light = scene_linear_for_display(min(peak, vec3(1.0))) + max(peak - 1.0, vec3(0.0)) * 0.5 / zs_exposure;
+      // Leave headroom for the inverse display curve at bright star cores.
+      float ceiling = flight_night ? 0.91 : 1.0;
+      light = scene_linear_for_display(min(peak, vec3(ceiling))) + max(peak - ceiling, vec3(0.0)) * 0.5 / zs_exposure;
       sigma = mix(0.55, 0.85, smoothstep(0.1, 1.3, bright)) * px * size;
       halo = kind > 1.5 ? 1.0 : smoothstep(0.7, 1.3, bright);
     }

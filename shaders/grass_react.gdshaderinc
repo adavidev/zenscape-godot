@@ -42,7 +42,7 @@ vec3 zs_react_at(vec2 xz) {
 // show their paler, sunlit flank (positive), blades leant toward it their
 // shaded tips (negative); pressed flat they pale either way. `to_eye` the
 // way from the patch to the eye (xz). Read as a sheen by the far tufts and
-// the ground's paint, and its pale side as grass_bow by the near tufts.
+// the ground's paint, and its pale side as grass_bend.x by the near tufts.
 float zs_react_shade(vec3 r, vec2 to_eye) {
 	vec2 e = to_eye / max(length(to_eye), 0.001);
 	float away = -dot(r.xy, e);

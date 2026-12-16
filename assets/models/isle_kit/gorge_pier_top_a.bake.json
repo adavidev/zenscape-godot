@@ -1,0 +1,21 @@
+{
+ "id": "gorge_pier_top_a",
+ "near_tris": 3999,
+ "far_tris": 1199,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 36599,
+  "stone": 2096
+ },
+ "code_coarse": {
+  "ivy": 36599,
+  "stone": 2096
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "pier_top"
+}

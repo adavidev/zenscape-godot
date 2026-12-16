@@ -52,6 +52,7 @@ uniform float reach = 14000.0;
 uniform float shear = 0.35;
 // Fibres: the shaft's fall streaks, broad enough to read from kilometres.
 uniform float fibres = 0.35;
+uniform bool broken_light = false;
 uniform float opacity = 1.0;
 uniform vec3 tint = vec3(0.72, 0.76, 0.79);
 // The light on the rain while the eye is out of it (the cell's own shade).
@@ -164,5 +165,16 @@ void fragment() {
 	vec3 bg = texture(screen_tex, SCREEN_UV).rgb;
 	float bl = dot(bg, vec3(0.2126, 0.7152, 0.0722));
 	ALBEDO = mix(tint * bl * behind_dark, v_light, own_light);
+	if (broken_light) {
+		// Fine strands within the broad cells. Project through the tilted
+		// fall direction, so a strand remains coherent from top to bottom.
+		vec2 fall = rd.xz + rd.y*lean;
+		vec2 strand = (fall/max(0.05,length(fall)))*175.0 + field.xy*0.07;
+		float broad = ra_noise(strand*0.14+rd.y*3.0);
+		float fine = ra_noise(strand+rd.y*9.0)+0.54*ra_noise(strand*4.6+rd.y*14.0);
+		float veil = clamp(0.43+broad*0.6+(fine-0.78)*0.77,0.0,1.0);
+		a *= mix(1.0,veil,(1.0-zs_weather.z)*smoothstep(0.05,0.3,length(fall)));
+		ALBEDO = mix(ALBEDO,vec3(0.46,0.66,1.0)*(0.25+0.26*bl)*zs_daylight,0.63);
+	}
 	ALPHA = clamp(a, 0.0, 1.0);
 }

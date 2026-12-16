@@ -40,8 +40,8 @@ extends RefCounted
 ##   over the 1480 m tip. Under `--climb=old` the same shares give the old
 ##   tops: medium's flown climb stops near 1175, heavy's near 1100.
 ##
-## `--weight=<off|light|medium|heavy>` picks one at launch; endless flight
-## starts on DEFAULT and cycles them with V or the pad's d-pad up.
+## `--weight=<off|light|medium|heavy>` picks one at launch (dev only; the
+## player always flies DEFAULT, there is no in-game choice).
 
 const NAMES: Array[String] = ["off","light","medium","heavy"]
 const DEFAULT := "medium"

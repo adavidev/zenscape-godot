@@ -23,6 +23,7 @@ uniform vec4 base_color : source_color = vec4(1.0);
 uniform vec3 emissive_color = vec3(0.0);
 uniform float roughness_value = 1.0;
 uniform float metalness_value = 0.0;
+uniform vec2 detail_fade = vec2(0.0);
 uniform bool sway_enabled = false;
 uniform bool conifer_sway = false;
 // Branchwork that does not sway still bends with its crown under the wind
@@ -137,6 +138,9 @@ void vertex() {
 		}
 		float b = t - 1.0;
 		VERTEX *= 1.0 + 2.70158 * b * b * b + 1.70158 * b * b;
+	}
+	if (detail_fade.y > 0.0) {
+		VERTEX *= 1.0 - smoothstep(detail_fade.x, detail_fade.y, distance(CAMERA_POSITION_WORLD, MODEL_MATRIX[3].xyz));
 	}
 	play_deform(VERTEX, NORMAL);
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;

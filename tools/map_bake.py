@@ -3,6 +3,9 @@
 
 python tools/map_bake.py [--from-json scratch/world_map.json] [--box x0,z0,x1,z1] [--px 2048]
 
+Use --park to bake the Stunt Park chart instead, e.g.
+python tools/map_bake.py --park --step 8 --px 2040
+
 Dumps the land's heights over the box with tools/site_map.py's dump
 (tools/harness/site_dump.gd, headless, about 40 s; or reuses a dump with
 --from-json) and draws it as a painted chart: the land coloured by height (sand, meadow, dry
@@ -48,10 +51,12 @@ WATERLINE = np.array([28, 78, 108.0])
 COAST = np.array([40, 36, 30.0])
 
 
-def dump(box, step):
+def dump(box, step, park=False):
     jpath = os.path.join(ROOT, "scratch", "map_bake.json")
     cmd = [sys.executable, os.path.join(ROOT, "tools", "drive.py"), "tools/harness/site_dump.gd", "--",
            "--box=" + box, "--step=%g" % step, "--out=" + jpath.replace("\\", "/"), "--timeout=480"]
+    if park:
+        cmd.extend(["--water=yes", "--scene-args", "--no-title", "--world=stunt_park", "--seed=1"])
     r = subprocess.run(cmd, cwd=ROOT)
     if r.returncode != 0:
         sys.exit(r.returncode)
@@ -97,21 +102,27 @@ def bake(data, px):
     x0, z0, x1, z1 = data["box"]
     nx, nz, sea = data["nx"], data["nz"], data["sea"]
     big = px * 2  # drawn at twice the size, then halved: smooth lines
+    rows = round(px * (z1 - z0) / (x1 - x0))
     h0 = np.array(data["heights"], dtype=np.float32).reshape(nz, nx)
-    h = np.asarray(Image.fromarray(h0, mode="F").resize((big, big), Image.BICUBIC), dtype=np.float32)
+    h = np.asarray(Image.fromarray(h0).resize((big, rows * 2), Image.BICUBIC), dtype=np.float32)
     # A softened copy for the shade and the contours: the land's small grain
     # reads as noise at this scale.
     soft = blur(h, 5)
     step = (x1 - x0) / big
     land = h > sea
     # Ponds: water discs at their level (the dump's sites).
-    yy, xx = np.mgrid[0:big, 0:big]
+    yy, xx = np.mgrid[0:rows * 2, 0:big]
     pond = np.zeros(h.shape, dtype=bool)
+    if data.get("wet"):
+        river = np.zeros(nx * nz, dtype=np.uint8)
+        river[data["wet"]] = 255
+        mask = Image.fromarray(river.reshape(nz, nx)).resize((big, rows * 2), Image.BILINEAR)
+        pond |= np.asarray(mask) >= 128
     for s in data["sites"]:
         if s["kind"] != "pond":
             continue
         cx, cz, r = (s["x"] - x0) / step, (s["z"] - z0) / step, s["radius"] / step
-        i0, i1 = max(int(cz - r - 2), 0), min(int(cz + r + 3), big)
+        i0, i1 = max(int(cz - r - 2), 0), min(int(cz + r + 3), rows * 2)
         j0, j1 = max(int(cx - r - 2), 0), min(int(cx + r + 3), big)
         pond[i0:i1, j0:j1] |= (yy[i0:i1, j0:j1] - cz) ** 2 + (xx[i0:i1, j0:j1] - cx) ** 2 <= r * r
     # Height tint: the shore's sand runs smoothly, above it 20 m layers as a
@@ -124,7 +135,7 @@ def bake(data, px):
     n = np.dstack((-gx, -gz, np.ones_like(h) * 1.6))
     n /= np.linalg.norm(n, axis=2, keepdims=True)
     flat = 1.6 / np.sqrt(1.6 * 1.6)
-    lit = n @ np.array([-0.5, -0.55, 0.67]) - 0.67 * flat
+    lit = np.einsum("ijk,k->ij", n, [-0.5, -0.55, 0.67]) - 0.67 * flat
     shade = np.clip(1.0 + 0.95 * lit, 0.62, 1.12)[..., None]
     rgb = rgb * shade
     # Contours on land.
@@ -147,21 +158,24 @@ def bake(data, px):
     coast[1:, :] |= wet[1:, :] != wet[:-1, :]
     rgb = over(rgb, thicken(coast.astype(np.float32)), COAST, 0.8)
     img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
-    return img.resize((px, px), Image.LANCZOS)
+    return img.resize((px, rows), Image.LANCZOS)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--box", default=BOX, help="x0,z0,x1,z1 (world m), square")
+    ap.add_argument("--park", action="store_true", help="Stunt Park relief chart")
+    ap.add_argument("--box", help="x0,z0,x1,z1 (world m)")
     ap.add_argument("--px", type=int, default=2048, help="the picture's side")
     ap.add_argument("--step", type=float, default=0.0, help="height spacing for the dump (m); default box/700")
     ap.add_argument("--from-json", default="", help="a site_dump JSON already made (its box is used)")
     args = ap.parse_args()
+    if not args.box:
+        args.box = "-1600,-100,6400,7900" if args.park else BOX
     if args.from_json:
         jpath = args.from_json
     else:
         box = [float(v) for v in args.box.split(",")]
-        jpath = dump(args.box, args.step or (box[2] - box[0]) / 700.0)
+        jpath = dump(args.box, args.step or (box[2] - box[0]) / 700.0, args.park)
     with open(jpath) as f:
         data = json.load(f)
     if int(data.get("seed", 1)) != 1:
@@ -169,6 +183,13 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     # 256 colours, dithered: half the file, no difference to see.
     img = bake(data, args.px).quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
+    if args.park:
+        path = os.path.join(os.path.dirname(OUT), "land_stunt_park.png")
+        if data["box"] != [-1600, -100, 6400, 7900] or data["seed"] != 1:
+            sys.exit("Stunt Park requires its seed 1 chart bounds")
+        img.save(path, optimize=True)
+        print("map_bake:", path, img.size)
+        return
     img.save(OUT + ".png", optimize=True)
     start = next(([s["x"], s["z"]] for s in data["sites"] if s["kind"] == "start"), [0.0, 0.0])
     x0, z0, x1, z1 = data["box"]

@@ -18,8 +18,18 @@ extends RefCounted
 ## A lane adds its kind with one line in KINDS, after `marker`.
 
 const KINDS := {
+	"flight_gate": preload("res://scripts/endless/low_flight.gd"),
+	"windfish": preload("res://scripts/endless/windfish.gd"),
 	"marker": preload("res://scripts/endless/kinds/marker.gd"),
+	"southern_arch": preload("res://scripts/endless/world/stunt_park/southern_arch.gd"),
+	"skylight": preload("res://scripts/endless/kinds/skylight.gd"),
+	"tidal_keep": preload("res://scripts/endless/kinds/tidal_keep.gd"),
+	"hill_fort": preload("res://scripts/endless/kinds/hill_fort.gd"),
 	"curtain": preload("res://scripts/endless/kinds/curtain.gd"),
+	"megalith": preload("res://scripts/endless/kinds/megalith.gd"),
+	"temple_ruin": preload("res://scripts/endless/kinds/temple_ruin.gd"),
+	"isle_ruin": preload("res://scripts/endless/kinds/isle_ruin.gd"),
+	"gorge_ruin": preload("res://scripts/endless/kinds/gorge_ruin.gd"),
 }
 
 ## Whether `kind` is in the table.

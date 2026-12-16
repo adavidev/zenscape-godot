@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_two_tier_c",
+ "near_tris": 2493,
+ "far_tris": 899,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 32051,
+  "stone": 12619
+ },
+ "code_coarse": {
+  "ivy": 8175,
+  "stone": 5270
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2498
+ },
+ "seed": 37,
+ "weathered": 0.6,
+ "piece": "two_tier"
+}

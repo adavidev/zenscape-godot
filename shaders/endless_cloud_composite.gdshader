@@ -17,6 +17,9 @@ render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabl
 #include "res://shaders/weather_lightning.gdshaderinc"
 #include "res://shaders/weather_bow.gdshaderinc"
 
+uniform bool cloud_study = false;
+uniform bool cloud_lighting = false;
+uniform vec3 pass_cloud = vec3(0.0);
 uniform sampler2D cloud_light : filter_nearest, repeat_disable;
 uniform sampler2D cloud_shape : filter_nearest, repeat_disable;
 // The land's haze (scripts/endless/endless_look.gd FOG_*): begin, end (m),
@@ -93,11 +96,32 @@ void fragment() {
 	vec4 terms = a / cloud_a;
 	float fog_share = clamp(terms.w, 0.0, 1.0);
 	vec3 shade_col = c_shade * mix(vec3(1.0), FOG_COOL, fog_share);
+	if (cloud_study) {
+		float cloud = (1.0 - fog_share) * zs_daylight * (1.0 - zs_weather.y);
+		shade_col *= mix(vec3(1.0), vec3(0.69, 0.86, 1.18), cloud);
+	}
 	vec3 lit = (terms.x * shade_col + terms.y * c_sun + terms.z * c_sun * BOUNCE_TINT) * ZS_CUMULUS_LIT_SHARE;
 	if (zs_cloud_under > 0.0) {
 		float sun_side = dot(normalize(rd.xz + 1e-4), normalize(sun.xz + 1e-4)) * 0.5 + 0.5;
 		vec3 under_col = mix(c_sun, UNDER_ROSE * max(c_sun.r, max(c_sun.g, c_sun.b)), UNDER_ROSE_SHARE);
 		lit += terms.z * under_col * UNDER_GAIN * zs_cloud_under * (1.0 - fog_share) * mix(0.55, 1.0, sun_side) * ZS_CUMULUS_LIT_SHARE;
+	}
+	if (cloud_lighting) {
+		// The march accumulates height and direct sunlight with the same
+		// opacity weights. Cool sheltered feet and keep lit crowns warm.
+		float height = clamp(b.z / cloud_a, 0.0, 1.0);
+		float exposed = smoothstep(0.12, 1.24, terms.y);
+		float foot = (1.0 - 0.65 * smoothstep(0.1, 0.92, height)) * (1.0 - exposed);
+		float day = zs_daylight * (1.0 - zs_weather.y) * (1.0 - fog_share);
+		lit *= mix(vec3(1.0), vec3(0.43, 0.69, 1.08), day * foot);
+		// Forward scattering peaks on translucent, sunlit fringes. Leave
+		// opacity alone so dense cloud still masks the solar disc.
+		float fringe = 1.0 - smoothstep(0.18, 0.99, cloud_a);
+		// Let the sun catch exposed folds inside an opaque silhouette too.
+		float scatter = (0.2 + lining) * fringe * (0.2 + 0.8 * exposed);
+		scatter += (0.08 + 0.36 * lining) * exposed * exposed;
+		vec3 silver = mix(c_sun, vec3(max(c_sun.r, max(c_sun.g, c_sun.b))), 0.42);
+		lit += silver * scatter * day * 2.8 * ZS_CUMULUS_LIT_SHARE;
 	}
 	lit *= mix(1.0, LIFT, zs_daylight) * mix(1.0, FOG_LIFT * fog_gain, fog_share);
 	float bright = clamp(terms.y / 0.95, 0.0, 1.0);
@@ -135,6 +159,17 @@ void fragment() {
 	// At a low sun the scatter grows as the land's does (endless_look.gd
 	// SUN_SCATTER_SUN over SUN_SCATTER, with zs_haze_sun).
 	sky += c_sun * pow(toward_sun, 6.0) * sun_scatter * mix(1.0, 0.45 / 0.18, zs_haze_sun) * mix(1.4, 0.7, high) * zs_celestial_clear;
+	// At sunset the pass opens onto blue air. Cool the shaded side of
+	// the inversion, keeping direct light on the tips and the whiteout.
+	if (pass_cloud.z > 1.0) {
+		float zone = 1.0 - smoothstep(1800.0,3950.0,distance(eye.xz+rd.xz*met,pass_cloud.xy));
+		float low = smoothstep(-0.055,0.07,sun.y) * (1.0-smoothstep(0.23,0.46,sun.y));
+		float tint = zone * low * zs_celestial_clear * (1.0-fog_share) * smoothstep(40.0,420.0,met);
+		float bank = 1.0-smoothstep(490.0,700.0,y1);
+		float exposed = smoothstep(0.07,0.95 + 0.73 * bank,terms.y);
+		vec3 ice = scene_linear_for_display(mix(vec3(0.57,0.59,0.82),vec3(0.99,0.84,0.82),exposed));
+		col = mix(col,ice,(0.55 + 0.09 * bank)*tint);
+	}
 	col = mix(col, sky, fog);
 	col += flash * (1.0 - 0.7 * fog);
 	// The rainbow stands in the rain in front of far cloud (weather_bow).

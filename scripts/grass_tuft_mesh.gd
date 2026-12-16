@@ -256,7 +256,7 @@ static func build(root: Color, tip: Color) -> ArrayMesh:
 	return surface.commit()
 
 ## One clump of `blades` fanned round `at`, scaled by `size`.
-static func _clump(surface: SurfaceTool, rng: RandomNumberGenerator, root: Color, tip: Color, blades: int, at: Vector2, size: float, rows: Array = ROWS, taper: Array = TAPER, width := 1.0) -> void:
+static func _clump(surface: SurfaceTool, rng: RandomNumberGenerator, root: Color, tip: Color, blades: int, at: Vector2, size: float, rows: Array = ROWS, taper: Array = TAPER, width := 1.0, twist := 0.0) -> void:
 	for blade in range(blades):
 		var angle := (float(blade) / blades) * TAU + rng.randf() * 0.9
 		var out := Vector2.from_angle(angle)
@@ -272,6 +272,7 @@ static func _clump(surface: SurfaceTool, rng: RandomNumberGenerator, root: Color
 			var t: float = rows[k]
 			var centre := _point(base, out, height, lean, t)
 			var half: Vector2 = side * float(taper[k])
+			if twist != 0.0: half = half.rotated(twist * sin(angle * 4.0) * t)
 			strip.append([centre - Vector3(half.x, 0.0, half.y), centre + Vector3(half.x, 0.0, half.y), t])
 		for k in range(rows.size() - 1):
 			var a: Array = strip[k]

@@ -24,6 +24,15 @@ extends Node3D
 ##               read by shaders/endless_ground.gdshader and the sea's
 ##               `cloud_shade`).
 ##
+## Default is --cloud-rays (all stages). Use --cloud-classic for the
+## original clouds or select an earlier stage for comparison.
+## --cloud-lighting includes --cloud-towers and changes the daylight composite.
+## Lighting and rays use long banks with occasional towers (--cloud-streams).
+## Use --cloud-sweeps for the first banks or --cloud-columns for the previous shapes.
+## --cloud-towers adds offset crowns and breaks in the high layer.
+## --cloud-formations includes --cloud-study and adds high banks, grouped
+## towers and a drifting cirrus layer on the sky.
+## --cloud-study varies the cumulus crowns and sculpts their light and edges.
 ## Flags: --no-clouds leaves them out; --cloud-cover=X scales how much sky
 ## they take (1; 0.5 sparse, 1.6 heavy); --cloud-haze=X the share of the
 ## land's haze laid on them (EndlessLook CLOUD_HAZE); --cloud-steps=N the
@@ -212,6 +221,13 @@ var stack_yield := true
 ## Thin low cloud (the small puffs) takes its lobes from finer noise, so a
 ## puff reads as a small cumulus, not a smooth bell (--cloud-puffs=old: off).
 var puff_lobes := true
+var cloud_study := false
+var formations := false
+var towers := false
+var sweeps := false
+var streams := false
+var rays: ShaderMaterial
+var sky_material: ShaderMaterial
 ## The sea's material (EndlessLook sets it): it reads the shade map with the
 ## square drawn this frame (`shade_square`), not the land's (--sea-shade=old).
 var sea_material: ShaderMaterial
@@ -300,6 +316,26 @@ func _init() -> void:
 func setup(seed_value: int, sky: RefCounted, haze: Vector4, sun_scatter: float) -> void:
 	land_seed = seed_value
 	salt = (absi(hash(seed_value*7919+13))%100000)
+	var args := LaunchArgs.user_args()
+	var earlier := "--cloud-classic" in args or "--cloud-study" in args or "--cloud-formations" in args \
+		or "--cloud-towers" in args or "--cloud-lighting" in args
+	if not earlier or "--cloud-rays" in args:
+		rays = ShaderMaterial.new()
+		rays.shader = preload("res://shaders/endless_cloud_rays.gdshader")
+		rays.render_priority = RENDER_PRIORITY+1
+		rays.set_shader_parameter("cloud_shape",effect.resolved_b)
+		rays.set_shader_parameter("shadow_map",effect.shadow)
+		rays.set_shader_parameter("sea_y",Field.SEA_Y)
+		material.next_pass = rays
+	var lighting := rays != null or "--cloud-lighting" in args
+	material.set_shader_parameter("cloud_lighting",lighting)
+	towers = lighting or "--cloud-towers" in args
+	var long_banks := lighting and "--cloud-sweeps" not in args and "--cloud-columns" not in args
+	streams = long_banks or (towers and "--cloud-streams" in args)
+	sweeps = streams or (towers and "--cloud-sweeps" in args)
+	formations = towers or "--cloud-formations" in args
+	cloud_study = formations or "--cloud-study" in args
+	material.set_shader_parameter("cloud_study",cloud_study)
 	collar.read_flags()
 	celestial = sky
 	# On a Mac the half-res march is the default (endless_look.gd mac_trades).
@@ -355,6 +391,7 @@ func setup(seed_value: int, sky: RefCounted, haze: Vector4, sun_scatter: float) 
 				upsampled_blend = clampf(bl[1].to_float(),0.01,1.0)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--cloud-haze="): haze.w = clampf(a.get_slice("=",1).to_float(),0.0,1.0)
+	_sync_cirrus()
 	material.set_shader_parameter("haze",haze)
 	material.set_shader_parameter("fog_gain",fog_gain)
 	material.set_shader_parameter("sea_y",Field.SEA_Y)
@@ -406,9 +443,11 @@ func step(delta: float, view: Camera3D, wind: Vector2, time: float) -> void:
 ## x and z), `radius` m out, its base `lo` and top `hi` m over the sea, the
 ## hole `hole` m across (default 0.9 of the radius; 0 a whole disc). It stands
 ## still, turns slowly, and takes no part in `--cloud-cover`. `--collar=0`
-## keeps it out. See endless_collar.gd.
-func set_collar(centre: Variant, radius: float, lo: float, hi: float, hole := -1.0) -> void:
-	collar.set_ring(centre,radius,lo,hi,hole)
+## keeps it out. Optional lift_to raises passing clouds to that world Y near
+## the collar. See endless_collar.gd.
+func set_collar(centre: Variant, radius: float, lo: float, hi: float, hole := -1.0, lift_to := 0.0, rolls: Array = []) -> void:
+	collar.set_ring(centre,radius,lo,hi,hole,lift_to,rolls)
+	material.set_shader_parameter("pass_cloud",Vector3(collar.centre.x,collar.centre.y,collar.lift if collar.on else 0.0))
 
 ## Keeps the valley fog off the meadow at `at` (xz; see FOG_CLEAR); the map
 ## is baked again with the clearing in it.
@@ -418,11 +457,17 @@ func clear_fog_at(at: Vector2) -> void:
 
 func clear_collar() -> void:
 	collar.clear()
+	material.set_shader_parameter("pass_cloud",Vector3.ZERO)
+
+func _sync_cirrus() -> void:
+	if sky_material != null:
+		sky_material.set_shader_parameter("high_cirrus",enabled and formations and cover > 0.0)
 
 ## On or off (C): off, nothing is marched and the land takes no shade.
 func set_enabled(on: bool) -> void:
 	if on == enabled: return
 	enabled = on
+	_sync_cirrus()
 	if on:
 		_attach()
 		effect.history_ok = false
@@ -476,11 +521,26 @@ func _ground(eye: Vector3) -> void:
 	else:
 		_ground_task = WorkerThreadPool.add_task(func() -> void: _ground_image = ground_image(land_seed,corner),false,"Cloud ground map")
 
+## The first ground map round `eye` begun on a worker, so the first `step`
+## doesn't make it on the main thread (the loading screen: scripts/endless/boot_steps.gd).
+func warm(eye: Vector3) -> void:
+	if ground_at.w >= 0.5 or _ground_task >= 0: return
+	var texel := GROUND_SIDE/GROUND_TEXELS
+	var corner := ((Vector2(eye.x,eye.z)-Vector2.ONE*GROUND_SIDE*0.5)/texel).floor()*texel
+	_ground_next = Vector4(corner.x,corner.y,GROUND_SIDE,1.0)
+	_ground_task = WorkerThreadPool.add_task(func() -> void: _ground_image = ground_image(land_seed,corner),false,"Cloud ground map")
+
+## True while the map `warm` began is still being made.
+func warming() -> bool:
+	return _ground_task >= 0 and not WorkerThreadPool.is_task_completed(_ground_task)
+
 func _take_ground() -> void:
 	if _ground_image == null: return
 	_ground_cpu = _ground_image
-	if ground.get_image() != null and ground.get_size() == Vector2(_ground_image.get_size()): ground.update(_ground_image)
-	else: ground.set_image(_ground_image)
+	# set_image, not update: updating a texture in place waits out a whole
+	# frame on the GPU (16 ms at any size); a fresh one takes under 1 ms and
+	# keeps the same RID.
+	ground.set_image(_ground_image)
 	ground_at = _ground_next
 
 ## The valley fog's map round `eye`, as the ground map is kept.
@@ -504,8 +564,8 @@ func _fog(eye: Vector3) -> void:
 
 func _take_fog() -> void:
 	if _fog_image == null: return
-	if fog.get_image() != null and fog.get_size() == Vector2(_fog_image.get_size()): fog.update(_fog_image)
-	else: fog.set_image(_fog_image)
+	# (set_image: see _take_ground.)
+	fog.set_image(_fog_image)
 	fog_at = _fog_next
 	# The highest floor the fog lies on in this map (the march's slab top).
 	var top := -1e3
@@ -755,7 +815,16 @@ func _recipe(cx: int, cy: int, big: bool, lift := true) -> Dictionary:
 	var s0: int = salt+(101 if big else 211)+int(lf.y)*977
 	var h := hash3(cx,cy,s0)
 	var middle := (Vector2(cx,cy)+Vector2(0.5,0.5)+JIT*(Vector2(h.x,h.y)*2.0-Vector2.ONE))*cell
+	var s := hash3(cx,cy,s0+1)
 	var gate := _cluster_gate(middle)
+	# Let high banks trail out into clearings. Preserve low-cell admission.
+	if sweeps and big and s.y >= FAIR_SHARE+TOWER_SHARE2+ROW_SHARE+WISP_SHARE:
+		# A shared meander links banks across cells. Its tangent steers the lobes below.
+		var band := 0.35
+		if streams:
+			var crosswind := middle.y-510.0*sin(middle.x/1450.0)
+			band = 0.18+0.68*smoothstep(-0.52,0.75,cos(crosswind/405.0))
+		gate = lerpf(gate,1.0,band)
 	if not big: gate = lerpf(0.02,1.0,gate*gate)
 	var region := _region(middle)
 	var here := region*cover*(BIG_COVER2 if big else SMALL_COVER2)*gate*(LIFE_COVER if lifed else 1.0)
@@ -771,7 +840,6 @@ func _recipe(cx: int, cy: int, big: bool, lift := true) -> Dictionary:
 			admit = smoothstep(0.0,WX_ADMIT,here_w-h.z)
 			by_weather = true
 	if h.z >= here and not by_weather: return {}
-	var s := hash3(cx,cy,s0+1)
 	var m := hash3(cx,cy,s0+2)
 	var rr: Vector2 = BIG_R2 if big else SMALL_R2
 	var r := cell*lerpf(rr.x,rr.y,pow(s.x,SIZE_SKEW))
@@ -805,6 +873,55 @@ func _recipe(cx: int, cy: int, big: bool, lift := true) -> Dictionary:
 	else:
 		k.kind = "mid"; k.b0 = lerpf(MID_BASE.x,MID_BASE.y,s.z)
 		p = [Vector2(4,8),0.6,0.45,0.6,Vector2(0.35,0.62),Vector2(0.7,1.15),Vector2(0.6,1.2),Vector2(0.35,0.55),Vector2(0.5,0.85)]
+	# Mirror recipe_shape. Promote only high mid-level cells. The low-pass
+	# admission shortcut and the clear areas over meadows stay intact.
+	if formations and big and not by_weather and not k.low:
+		if k.kind == "mid":
+			if m.x < 0.34: k.kind = "row"
+			elif m.x > 0.66: k.kind = "tower"
+		# The high layer can spread into a curved bank without moving
+		# low flight obstacles. Mirror KIND_SWEEP in recipe_shape.
+		var keep_tower: bool = streams and k.kind == "tower" and t3 > 0.68
+		var bank: bool = sweeps and k.kind != "wisp" and (k.kind != "mid" or m.z < 0.82)
+		if streams and bank:
+			k.axis = Vector2.from_angle(0.35*cos(middle.x/1450.0)+0.30*(m.z-0.5))
+			k.b0 = lerpf(225.0+65.0*s.z,k.b0,wp)
+		if bank and not keep_tower:
+			var crest := 1.32 if k.kind == "tower" else 1.0
+			k.kind = "sweep"
+			if streams:
+				p = [Vector2(9,9),1.98,0.36,0.71,Vector2(0.54,0.71),Vector2(0.52,1.01),Vector2(0.48,0.86)*crest,Vector2(0.14,0.22),Vector2(0.56,0.83)]
+				r *= 3.15
+			else:
+				k.axis = Vector2.from_angle(0.34+0.46*sin(middle.y/2300.0)+0.58*(m.z-0.5))
+				k.b0 += (80.0+78.0*s.z)*(1.0-wp)
+				p = [Vector2(9,9),1.53,0.44,0.72,Vector2(0.41,0.71),Vector2(0.61,1.08),Vector2(0.55,0.93)*crest,Vector2(0.15,0.25),Vector2(0.56,0.83)]
+				r *= 2.65
+		elif k.kind == "row":
+			# Adjacent banks follow a common axis, with a slow turn across the field.
+			k.axis = Vector2.from_angle(0.42+0.37*sin(middle.y/2600.0)+0.35*(m.z-0.5))
+			p = [Vector2(8,9),1.68,0.22,0.54,Vector2(0.38,0.61),Vector2(0.56,1.13),Vector2(0.49,0.86),Vector2(0.28,0.43),Vector2(0.53,0.78)]
+			r *= 1.93
+		elif k.kind == "tower":
+			p = [Vector2(7,9),0.74,0.53,0.59,Vector2(0.36,0.61),Vector2(0.35,0.87),Vector2(1.5,2.18),Vector2(0.22,0.34),Vector2(0.48,0.73)]
+			k.profile = 0.46
+			r *= 1.43
+		elif k.kind == "mid":
+			r *= 1.32
+		if towers and k.kind != "wisp":
+			# Thin patches of the high layer together. Keep storm coverage.
+			var opening := smoothstep(0.1,0.85,sin(middle.x/850.0)*cos(middle.y/1100.0))*(1.0-wp)
+			r *= 1.0-0.62*opening
+			if k.kind == "tower":
+				k.offset_crown = true
+				var giant := m.z > 0.74
+				p = [Vector2(8,9),0.93,0.69,0.54,Vector2(0.36,0.54),Vector2(0.48,0.96),Vector2(1.22,1.78),Vector2(0.055,0.11),Vector2(0.42,0.65)]
+				if keep_tower:
+					# Extend the shoulders along the bank beneath the updraft.
+					p[1] = 1.24
+					p[4] = Vector2(0.43,0.58)
+				k.profile = 0.38
+				r *= 1.85 if giant else 1.04
 	var nr: Vector2 = p[0]
 	k.L = float(p[1])*lerpf(0.8,1.45,m.y)
 	if by_weather and k.low: return {}
@@ -829,6 +946,13 @@ func _recipe(cx: int, cy: int, big: bool, lift := true) -> Dictionary:
 	var qb: Vector2 = p[8]
 	k.belly = lerpf(bl.x,bl.y,fposmod(m.y*5.13+s.x,1.0))
 	k.qb = lerpf(qb.x,qb.y,fposmod(m.z*3.71+h.x,1.0))
+	# Match recipe_shape in endless_cloud_march. Vary the crowns without
+	# moving the base, changing the footprint or growing storm decks.
+	if cloud_study and k.kind != "sweep" and k.kind != "tower" and k.kind != "wisp":
+		var growth := (1.0-wp)*smoothstep(0.12,0.94,h.y)
+		k.tall = float(k.tall)*(1.0+0.57*growth)
+		k.belly = float(k.belly)*(1.0-0.3*growth)
+		k.profile = float(k.profile)+0.055*growth
 	if wp > 0.0:
 		if wx_grows:
 			k.tall = float(k.tall)*(1.0+WX_TALL*wp)/sqrt(maxf(r/r0,1.0))
@@ -852,11 +976,15 @@ func _recipe_lift(k: Dictionary) -> void:
 	var c: Vector2i = k.cell
 	var h := hash3(c.x,c.y,int(k.salt))
 	var s := hash3(c.x,c.y,int(k.salt)+1)
-	var fl := _cloud_floor(Vector2(k.middle)+_layer_drift(bool(k.low)),float(k.r)*float(k.ext),bool(k.low))
+	var middle := Vector2(k.middle)+_layer_drift(bool(k.low))
+	var fl := _cloud_floor(middle,float(k.r)*float(k.ext),bool(k.low))
+	if collar.on and collar.lift > 1.0:
+		var distance := middle.distance_to(collar.centre)
+		fl.x = maxf(fl.x,collar.lift*(1.0-smoothstep(2350.0,3850.0,distance)))
 	# Under weather a grown cloud lifted less, by its push (the march's note).
 	if fl.x > float(k.b0): k.b0 = lerpf(fl.x+30.0*fposmod(s.y*13.7+h.x,1.0),float(k.b0),float(k.get("wx",0.0))*WX_UNLIFT)
 	if k.low: k.tall = float(k.tall)*lerpf(1.0,0.6,fl.y)
-	if bool(k.big) and _wx_on(): k.tall = minf(float(k.tall),maxf(TOP-float(k.b0),0.0)/((LIFT+1.2)*float(k.r)*float(k.main_r)))
+	if bool(k.big) and (_wx_on() or cloud_study): k.tall = minf(float(k.tall),maxf(TOP-float(k.b0),0.0)/((LIFT+1.2)*float(k.r)*float(k.main_r)))
 	k.H = minf(float(k.r)*float(k.main_r)*float(k.tall),TOP-float(k.b0))
 
 ## Whether cloud `k` (a puff or a wisp) stands one over another of its
@@ -921,6 +1049,35 @@ static func _bubble_span(k: Dictionary, i: int, f: Vector2) -> Vector2:
 		lift = LIFT*fposmod(q.z*9.17,1.0)
 	else:
 		lift = LIFT*0.3*fposmod(q.z*9.17,1.0)
+	# Offset the strongest updraft and comb the lower shoulders
+	# along a shallow arc. Keep each centre inside L and W.
+	if k.kind == "sweep":
+		lift *= 0.21
+		if i == 0:
+			off = Vector2(0.22*L,-0.32*float(k.W))
+			hs = 1.16
+		else:
+			var t := (float(i-1)+0.2+0.6*q.x)/8.0
+			var x := 2.0*t-1.0
+			off = Vector2(x*L,(1.12*x*x-0.48+0.64*(q.y-0.5))*float(k.W))
+			br *= 0.72+0.28*smoothstep(0.0,0.38,t)
+			hs *= 0.52+0.64*smoothstep(0.03,0.63,t)
+	# A tall updraft flanked by a lower, longer shelf of cloud.
+	if k.get("offset_crown",false):
+		lift *= 0.14
+		if i == 0:
+			off.x = 0.29*L
+		elif i == 1:
+			off = Vector2(0.52*L,(q.y-0.5)*float(k.W))
+			br = 0.46
+			hs = 1.36
+			lift = 0.12
+		else:
+			var t := (float(i-2)+q.x)/float(int(k.n)-2)
+			# Stagger the shoulders so the tower has width from both sides.
+			off.y = (1.0 if i%2 == 0 else -1.0)*(0.38+0.54*q.y)*float(k.W)
+			off.x = (1.86*t-1.0)*L
+			hs *= 0.64+0.60*t
 	var ax: Vector2 = k.axis
 	var r: float = k.r
 	var at: Vector2 = k.middle+(ax*off.x+Vector2(-ax.y,ax.x)*off.y)*r
@@ -1047,7 +1204,7 @@ func _fill() -> void:
 	var low_at := drift_lo if lifed else drift
 	_put4(p,36,Vector4(low_at.x,low_at.y,float(salt),cover))
 	_put4(p,72,Vector4(1.0 if lifed else 0.0,LIFE_PERIOD*life_scale,drift_hi.x,drift_hi.y))
-	_put4(p,76,Vector4(motion_time+clock_start,0.0,0.0,0.0))
+	_put4(p,76,Vector4(motion_time+clock_start,1.0 if cloud_study else 0.0,2.0 if towers else (1.0 if formations else 0.0),2.0 if streams else (1.0 if sweeps else 0.0)))
 	collar.put(p,motion_time+clock_start)
 	_put4(p,40,ground_at)
 	var noise: Texture = CumulusNoise.request()
@@ -1081,10 +1238,11 @@ func _fill() -> void:
 	_put4(p,176,Vector4(0.0,Effect.SHADOW_TEXELS,1.0 if weather_due else 0.0,1.0 if shade_due else 0.0))
 	_put4(p,148,Vector4(0.0 if shade_planes else 1.0,0.0,0.0,0.0))
 	_put_weather(p)
-	# The sea draws after this frame's passes: the square they leave in the map.
+	# Both transparent passes read the current frame's shadow map.
+	var now := shade_square if shade_due or _shade_drawn == Vector4.ZERO else _shade_drawn
 	if sea_material != null:
-		var now := shade_square if shade_due or _shade_drawn == Vector4.ZERO else _shade_drawn
 		sea_material.set_shader_parameter("shade_square",now if sea_shade_sync else Vector4.ZERO)
+	if rays != null: rays.set_shader_parameter("square",now)
 	# The land reads the shade map the frame after it is drawn.
 	if _shade_drawn != Vector4.ZERO: _publish_shade(true,key,_shade_drawn)
 	if shade_due: _shade_drawn = shade_square

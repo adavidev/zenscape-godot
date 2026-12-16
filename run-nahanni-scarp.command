@@ -4,7 +4,7 @@
 # scripts/endless/world/profiles/nahanni.gd `pieces`). Double-click, or from a
 # terminal
 #   ./run-nahanni-scarp.command
-#   ./run-nahanni-scarp.command --weight=heavy
+#   ./run-nahanni-scarp.command --pace=brisk
 # Extra arguments are the game's launch flags (a later --at= / --alt= /
 # --heading= wins). Runs tools/play.py like run-endless-flight.command.
 set -u

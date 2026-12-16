@@ -117,6 +117,13 @@ uniform vec3 window_colour : source_color = vec3(1.0, 0.66, 0.32);
 // Worked out a vertex (a pane is flat), so a fragment only adds it.
 varying vec3 v_glow_rgb;
 varying float v_glow_dim;
+#ifdef ZS_BAKED_MAPS
+// The isle kit's baked stone (art/blender/isle_kit/isle_kit_bake.py): the
+// code stone's vertex colour (rgb its tones and occlusion, a its shelter)
+// and its faceted faces (a normal in the piece's own frame) on a few
+// triangles' UVs, read where the code stone reads COLOR and its NORMAL.
+uniform sampler2D baked_colour : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D baked_normal : filter_linear_mipmap_anisotropic, repeat_disable;
 #endif
 void vertex() {
 	local = VERTEX;
@@ -174,6 +181,13 @@ float wear_noise(vec3 p) {
 }
 
 void fragment() {
+#ifdef ZS_BAKED_MAPS
+	vec4 vcol = texture(baked_colour, UV);
+	vec3 baked_n = normalize(texture(baked_normal, UV).xyz * 2.0 - 1.0);
+	NORMAL = normalize((VIEW_MATRIX * vec4(MODEL_NORMAL_MATRIX * baked_n, 0.0)).xyz);
+#else
+	vec4 vcol = COLOR;
+#endif
 	vec3 base = albedo.rgb;
 	float dull = 0.0;
 	if (wear > 0.0) {
@@ -195,7 +209,7 @@ void fragment() {
 		dull = max(smoothstep(0.35, 0.75, m) * wear, dust);
 	}
 #ifdef ZS_FOLK_VERTEX_COLOR
-	base *= COLOR.rgb;
+	base *= vcol.rgb;
 #endif
 #ifdef ZS_STUCCO
 	// Hand-troweled plaster (the island town, shaders/island_town.gdshader):
@@ -233,14 +247,14 @@ void fragment() {
 		// as a worn top.
 		vec3 wn = normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz);
 		vec3 bumped = NORMAL;
-		rough_add = kit_weather(base, bumped, wn, local, VERTEX, 1.0 - clamp(COLOR.a, 0.0, 1.0), stone_weather);
+		rough_add = kit_weather(base, bumped, wn, local, VERTEX, 1.0 - clamp(vcol.a, 0.0, 1.0), stone_weather);
 		NORMAL = bumped;
 	}
 #endif
 #ifdef ZS_STONE_MOSS
 	{
 		vec3 mn = NORMAL;
-		rough_add += stone_moss(base, mn, normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz), local, VERTEX, 1.0 - clamp(COLOR.a, 0.0, 1.0), COLOR.rgb, zs_key_direction);
+		rough_add += stone_moss(base, mn, normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz), local, VERTEX, 1.0 - clamp(vcol.a, 0.0, 1.0), vcol.rgb, zs_key_direction);
 		NORMAL = mn;
 	}
 #endif
@@ -296,7 +310,7 @@ void fragment() {
 	// that falls in through the gaps and the sunlit floor bounce round the
 	// stone: a soft warm fill, strongest on faces that look down or across
 	// (the undersides of beams, the columns' sides), so the carving reads.
-	float shelter = 1.0 - COLOR.a;
+	float shelter = 1.0 - vcol.a;
 	float facing = 0.75 + 0.45 * clamp(-normal.y, 0.0, 1.0) - 0.3 * clamp(normal.y, 0.0, 1.0);
 	EMISSION += diffuse * mix(zs_hemi_sky, shelter_tint, 0.65) * zs_hemi_energy / PI * shelter_fill * facing * shelter;
 #endif

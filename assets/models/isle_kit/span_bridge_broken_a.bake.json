@@ -1,0 +1,21 @@
+{
+ "id": "span_bridge_broken_a",
+ "near_tris": 4196,
+ "far_tris": 900,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 4506,
+  "stone": 3696
+ },
+ "code_coarse": {
+  "ivy": 4506,
+  "stone": 3696
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "bridge_broken"
+}

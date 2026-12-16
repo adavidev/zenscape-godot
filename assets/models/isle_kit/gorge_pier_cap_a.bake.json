@@ -1,0 +1,21 @@
+{
+ "id": "gorge_pier_cap_a",
+ "near_tris": 3996,
+ "far_tris": 1200,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 43896,
+  "stone": 1780
+ },
+ "code_coarse": {
+  "ivy": 43896,
+  "stone": 1780
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 1998
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "pier_cap"
+}

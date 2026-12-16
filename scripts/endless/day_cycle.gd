@@ -1,6 +1,6 @@
 extends RefCounted
 ## Endless flight's day cycle (docs/design/endless-flight/day-cycle-handoff.md):
-## dawn, day, dusk and a short blue hour in about LENGTH seconds, then round
+## dawn, day, dusk and a short night in about LENGTH seconds, then round
 ## again. It owns the sun's phase (scripts/shared/celestial.gd `phase`, a
 ## turn of the sun's ring, 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset)
 ## as a time `t` seconds into the cycle.
@@ -10,8 +10,7 @@ extends RefCounted
 ## is even inside a part and eased between parts (BLEND), so the sun never
 ## visibly changes pace, and the parts' seconds are held after the easing.
 ## Most of the clock goes to the day and the low sun: golden hour and
-## sunrise linger, the turn under the horizon (the blue hour, with the
-## celestial's night floor holding the sun just below it) is quick.
+## sunrise linger. The short night keeps its original blue-hour stop name.
 
 const Celestial = preload("res://scripts/shared/celestial.gd")
 
@@ -19,7 +18,7 @@ const Celestial = preload("res://scripts/shared/celestial.gd")
 ## (1200 with the high sun's part at 540 s; trimmed to 240 s on 2026-11-25,
 ## so the low sun's light comes about 4 minutes into a flight, not 9.)
 const LENGTH := 900.0
-## How deep the sun sinks (celestial `night_floor`): the deepest blue hour.
+## Sun depth limit for --night=0, which holds the blue hour.
 const FLOOR := 0.1
 ## The parts, in order round the ring from the blue hour's end: [name, the
 ## ring's sun height it ends at, rising (true) or setting, seconds at LENGTH].

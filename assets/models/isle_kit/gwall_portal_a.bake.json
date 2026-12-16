@@ -1,0 +1,21 @@
+{
+ "id": "gwall_portal_a",
+ "near_tris": 6982,
+ "far_tris": 1998,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 46465,
+  "stone": 6787
+ },
+ "code_coarse": {
+  "ivy": 46465,
+  "stone": 6787
+ },
+ "ivy_cards": {
+  "far": 600,
+  "near": 3000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "portal"
+}
