@@ -28,6 +28,15 @@ extends Node3D
 ## tall black column. Every shell leaves a crater and scorch (scars.gd), so
 ## the ground where the fighting was stays battle-scarred.
 ## Other guns (ships) land shells through incoming_shell().
+## Walkers are big and heavy: the trees and crops under one are knocked flat
+## (trees topple away from it, scripts/city/island_flora.gd `topple`, and slow
+## it a moment), and one that shoulders into a building knocks pieces out of
+## it (scripts/city/city_view.gd `knock`) that fly as rubble (debris.gd).
+## Yours keep to the streets and only clip a corner; a raider's walker
+## ploughs straight through the town's houses where that's the shorter way
+## (its own grid, where a building is costly but not solid). Shells knock
+## pieces out where they burst and fell the trees round them; a building with
+## half its pieces gone comes down in a heap of rubble and dust.
 
 const Model = preload("res://scripts/walkers/walker_model.gd")
 const Trenches = preload("res://scripts/walkers/trenches.gd")
@@ -35,6 +44,7 @@ const TroopView = preload("res://scripts/walkers/troop_view.gd")
 const Commander = preload("res://scripts/walkers/commander.gd")
 const Scars = preload("res://scripts/walkers/scars.gd")
 const Puffs = preload("res://scripts/walkers/puffs.gd")
+const Debris = preload("res://scripts/walkers/debris.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -50,7 +60,12 @@ const WADE := -1.2           # deepest water a walker wades (m below sea)
 const RAID_FIRST := 75.0     # s until the first raid
 const RAID_EVERY := 180.0
 const COST := {"stone": 80.0, "wood": 40.0, "coin": 30.0}
-const BUILDING_HITS := 4     # shell hits that bring a building down
+const BUILDING_HITS := 4     # shell hits that bring a greybox building down
+const BODY := 5.0            # m: a walker's reach (hull and legs) into trees and walls
+const CRUSH_COST := 1.6      # a building node's cost to a raider ploughing through
+const DUST := Color(0.74, 0.68, 0.58, 0.75)
+## Lots a walker strides over rather than into (fields, groves, slipways, quays).
+const OPEN_KINDS := ["farm", "olive_grove", "seaplane_slip", "harbour", "quarry"]
 ## Per kind: speed (m/s), turn (rad/s), range, reload (s), hp, spacing (m).
 const STATS := {
 	"walker": {"speed": 7.0, "turn": 1.1, "range": 150.0, "reload": 4.0, "hp": 100.0, "spacing": 12.0},
@@ -97,6 +112,11 @@ var log_events := false
 var trenches: Node3D
 var scars: Node3D
 var puffs: MultiMeshInstance3D
+var debris: MultiMeshInstance3D
+## The town's drawing (scripts/city/city_view.gd), for knocking pieces out of
+## its buildings; null leaves them whole until they fall.
+var view: Node3D
+var _astar_crush := AStarGrid2D.new()
 var troops: Node3D
 var _squad := 1
 var _clock := 0.0
@@ -152,6 +172,12 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	_astar.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	_astar.update()
+	_astar_crush.region = _astar.region
+	_astar_crush.cell_size = Vector2(1, 1)
+	_astar_crush.diagonal_mode = _astar.diagonal_mode
+	_astar_crush.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_astar_crush.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	_astar_crush.update()
 	for j in _gh:
 		for i in _gw:
 			var n := Vector2i(i, j)
@@ -161,6 +187,8 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 				for d: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
 					sl = maxf(sl, float(map.slope_at(n * K + d)))
 				_astar.set_point_weight_scale(n, 1.0 + sl / 15.0)
+				_astar_crush.set_point_weight_scale(n, 1.0 + sl / 15.0)
+			_astar_crush.set_point_solid(n, _astar.is_point_solid(n))
 	for b: Dictionary in sim.buildings.values(): _mark_building(b, true)
 	sim.placed.connect(func(b: Dictionary) -> void: _mark_building(b, true))
 	sim.removed.connect(func(b: Dictionary) -> void: _mark_building(b, false))
@@ -199,6 +227,10 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	puffs = Puffs.new()
 	puffs.name = "Puffs"
 	add_child(puffs)
+	debris = Debris.new()
+	debris.name = "Debris"
+	add_child(debris)
+	debris.setup(map)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -223,7 +255,14 @@ func _mark_building(b: Dictionary, solid: bool) -> void:
 		for i in range(r.position.x / K, (r.end.x - 1) / K + 1):
 			var n := Vector2i(i, j)
 			if not _astar.is_in_boundsv(n): continue
-			_astar.set_point_solid(n, solid or not _land_ok(n))
+			var land := _land_ok(n)
+			_astar.set_point_solid(n, solid or not land)
+			# A raider's grid: a building costs, but it can be gone through.
+			_astar_crush.set_point_solid(n, not land)
+			if land:
+				var w := _astar_crush.get_point_weight_scale(n)
+				var base: float = w / CRUSH_COST if w >= CRUSH_COST else w
+				_astar_crush.set_point_weight_scale(n, base * CRUSH_COST if solid else base)
 	if not solid: _bhits.erase(int(b.id))
 
 func node_of(p: Vector3) -> Vector2i:
@@ -243,26 +282,32 @@ func reachable(p: Vector3) -> bool:
 	if _reach.is_empty(): return walkable(p)
 	return _reach[n.y * _gw + n.x] >= 0 and not _astar.is_point_solid(n)
 
-func walkable(p: Vector3) -> bool:
+func walkable(p: Vector3, crush := false) -> bool:
 	var n := node_of(p)
-	return not _astar.is_point_solid(n)
+	return not (_astar_crush if crush else _astar).is_point_solid(n)
 
-func _nearest_open(n: Vector2i, reach := 14) -> Vector2i:
-	if _astar.is_in_boundsv(n) and not _astar.is_point_solid(n): return n
+## A raider's walker: it goes through the town's buildings, not round them.
+func _crushes(u: Dictionary) -> bool:
+	return u.kind == "walker" and int(u.side) == 1
+
+func _nearest_open(n: Vector2i, reach := 14, grid: AStarGrid2D = null) -> Vector2i:
+	if grid == null: grid = _astar
+	if grid.is_in_boundsv(n) and not grid.is_point_solid(n): return n
 	for r in range(1, reach + 1):
 		for j in range(-r, r + 1):
 			for i in range(-r, r + 1):
 				if maxi(absi(i), absi(j)) != r: continue
 				var m := n + Vector2i(i, j)
-				if _astar.is_in_boundsv(m) and not _astar.is_point_solid(m): return m
+				if grid.is_in_boundsv(m) and not grid.is_point_solid(m): return m
 	return Vector2i(-1, -1)
 
-func _path(from: Vector3, to: Vector3) -> PackedVector3Array:
-	var a := _nearest_open(node_of(from), 4)
-	var b := _nearest_open(node_of(to))
+func _path(from: Vector3, to: Vector3, crush := false) -> PackedVector3Array:
+	var grid := _astar_crush if crush else _astar
+	var a := _nearest_open(node_of(from), 4, grid)
+	var b := _nearest_open(node_of(to), 14, grid)
 	var out := PackedVector3Array()
 	if a.x < 0 or b.x < 0: return out
-	var ids := _astar.get_id_path(a, b, true)
+	var ids := grid.get_id_path(a, b, true)
 	# Thin it: keep the corners only.
 	var last_d := Vector2i.ZERO
 	for i in ids.size():
@@ -515,10 +560,10 @@ func _send(u: Dictionary, to: Vector3, mode: String) -> void:
 	u.mode = mode
 	u.goal = to
 	u.target = 0
-	var path := _path(u.pos, to)
+	var path := _path(u.pos, to, _crushes(u))
 	# The last stretch straight to the spot itself (the grid's nodes are 6 m).
 	to.y = float(map.ground_y(to.x, to.z))
-	if walkable(to) and (path.is_empty() or path[path.size() - 1].distance_to(to) > 0.5):
+	if walkable(to, _crushes(u)) and (path.is_empty() or path[path.size() - 1].distance_to(to) > 0.5):
 		if not path.is_empty() or Vector2(to.x - u.pos.x, to.z - u.pos.z).length() > 0.5: path.append(to)
 	u.path = path
 	u.stuck = 0.0
@@ -703,6 +748,7 @@ func _process(delta: float) -> void:
 			_soldier_step(u, delta)
 			continue
 		_move(u, delta)
+		_crush(u, delta)
 		_aim_and_fire(u, delta)
 		var model: Node3D = u.model
 		model.global_position = u.pos
@@ -743,7 +789,7 @@ func _think(u: Dictionary, delta: float) -> void:
 			u.path = PackedVector3Array()
 		elif u.path.is_empty() or (t.pos as Vector3).distance_to(u.goal) > 20.0:
 			u.goal = t.pos
-			u.path = _path(u.pos, t.pos)
+			u.path = _path(u.pos, t.pos, _crushes(u))
 	# Attack-moving: stop to fight whatever is in range, then walk on.
 	# (Men close to 80 m, walkers to 120, before they stop.)
 	u["path_hold"] = u.mode == "amove" and not foe.is_empty() and (foe.pos as Vector3).distance_to(u.pos) < reach * (0.73 if u.kind != "walker" else 0.8)
@@ -799,6 +845,8 @@ func _move(u: Dictionary, delta: float) -> void:
 		var sl := float(map.slope_at(map.cell_at(u.pos)))
 		speed = float(st.speed) * facing * facing * clampf(1.1 - sl / 60.0, 0.4, 1.0)
 		if u.kind == "walker" and float(u.hp) < LIMP_HP: speed *= 0.65
+		# Shouldering through trees and walls takes some way off.
+		speed *= 1.0 - 0.55 * clampf(float(u.get("bash", 0.0)), 0.0, 1.0)
 	var fwd := Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw)))
 	var v := fwd * speed
 	# Keep apart from each other (men at a post or digging hold their place).
@@ -816,12 +864,13 @@ func _move(u: Dictionary, delta: float) -> void:
 				near += 1
 				if near > 6: break
 	var next: Vector3 = u.pos + v * delta
-	if not walkable(next):
+	var crush := _crushes(u)
+	if not walkable(next, crush):
 		# Slide along whichever axis is open.
 		var nx := Vector3(next.x, 0.0, u.pos.z)
 		var nz := Vector3(u.pos.x, 0.0, next.z)
-		if walkable(nx): next = nx
-		elif walkable(nz): next = nz
+		if walkable(nx, crush): next = nx
+		elif walkable(nz, crush): next = nz
 		else: next = u.pos
 	next.y = float(map.ground_y(next.x, next.z))
 	u.vel = (next - u.pos) / maxf(delta, 0.001)
@@ -831,7 +880,7 @@ func _move(u: Dictionary, delta: float) -> void:
 		u.stuck = float(u.stuck) + delta
 		if u.stuck > 3.0:
 			u.stuck = 0.0
-			u.path = _path(next, u.goal)
+			u.path = _path(next, u.goal, _crushes(u))
 			if (u.path as PackedVector3Array).is_empty() and u.mode != "attack": u.mode = "idle"
 	else:
 		u.stuck = 0.0
@@ -925,6 +974,7 @@ func incoming_shell(at: Vector3, power := 1.0, direct := {}) -> void:
 			_hurt(direct, 100.0)
 	var gy := float(map.ground_y(at.x, at.z))
 	if at.y - gy < 1.5: scars.shell(Vector3(at.x, gy, at.z), 3.5 * sqrt(power))
+	_shell_lands(at, power, -1)
 
 func _hurt(t: Dictionary, dmg: float) -> void:
 	if t.dead: return
@@ -971,6 +1021,10 @@ func _aim_and_fire(u: Dictionary, delta: float) -> void:
 	var hit := randf() < (0.5 if moving else 0.72)
 	var small: bool = not target.is_empty() and target.kind != "walker"
 	var to := aim_at + (Vector3.UP * 0.3 if small else Vector3.UP * 2.5)
+	if not building.is_empty() and view != null:
+		# At a building: one of its pieces still standing.
+		var pcs: Array = view.pieces_of(int(building.id))
+		if not pcs.is_empty(): to = pcs[randi() % pcs.size()][1]
 	if small:
 		# At men it's a blast on the ground, near them or not.
 		to += Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * randf_range(0.0, 3.0 if hit else 9.0)
@@ -1017,22 +1071,21 @@ func _shell_step(delta: float) -> void:
 		_shells.remove_at(i)
 		_burst(s.to, bool(s.hit))
 		_blast(s.to)
+		var on_building: bool = bool(s.hit) and int(s.building) >= 0 and sim.buildings.has(int(s.building))
 		var t := by_id(int(s.target)) if s.hit else {}
 		var on_walker: bool = not t.is_empty() and not t.dead and t.kind == "walker"
 		if not on_walker:
 			var to: Vector3 = s.to
-			scars.shell(Vector3(to.x, float(map.ground_y(to.x, to.z)), to.z), randf_range(3.0, 4.2))
+			if not on_building: scars.shell(Vector3(to.x, float(map.ground_y(to.x, to.z)), to.z), randf_range(3.0, 4.2))
+			_shell_lands(to, 1.0, int(s.building) if on_building else -1)
 		if not s.hit: continue
 		if on_walker:
 			_sparks(s.to)
 			_hurt(t, randf_range(18.0, 26.0))
-		elif int(s.building) >= 0 and sim.buildings.has(int(s.building)):
-			var bid := int(s.building)
-			_bhits[bid] = int(_bhits.get(bid, 0)) + 1
-			if _bhits[bid] >= BUILDING_HITS:
-				var b: Dictionary = sim.buildings[bid]
-				said.emit("Raiders shelled a %s to rubble" % String(b.kind).replace("_", " "))
-				sim.demolish((b.rect as Rect2i).position)
+		elif on_building:
+			var push: Vector3 = (s.to as Vector3) - (s.from as Vector3)
+			push.y = 0.0
+			_smash(sim.buildings[int(s.building)], s.to, 3.8, 4, push.normalized() * 5.0, "shell")
 
 ## A shell's blast on the men near where it lands; a trench takes most of it.
 func _blast(at: Vector3, power := 1.0) -> void:
@@ -1044,6 +1097,140 @@ func _blast(at: Vector3, power := 1.0) -> void:
 		var dmg := 16.0 * power * (1.0 - d / reach)
 		if o.cover: dmg *= 0.35 / COVER   # with _hurt's COVER: 35% of the blast in a trench
 		_hurt(o, dmg)
+
+# --- knocking the world about -----------------------------------------------
+
+func _flora() -> Object:
+	return sim.get_meta("flora") if sim != null and sim.has_meta("flora") else null
+
+## A walker's weight on what's under and round it: the trees and crops in
+## reach go down (trees toppling away from it), and the buildings it
+## shoulders into lose pieces (a raider's ploughing through lose them fast).
+func _crush(u: Dictionary, delta: float) -> void:
+	u.bash = maxf(float(u.get("bash", 0.0)) - delta * 1.5, 0.0)
+	if (u.vel as Vector3).length() < 0.4: return
+	u.crush_t = float(u.get("crush_t", 0.0)) - delta
+	if float(u.crush_t) > 0.0: return
+	u.crush_t = 0.12
+	var fwd := Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw)))
+	var mid: Vector3 = u.pos + fwd * 1.5
+	var c0: Vector2i = map.cell_at(mid)
+	var fl := _flora()
+	var hit := {}
+	var r := ceili(BODY / float(map.cell_size))
+	for dj in range(-r, r + 1):
+		for di in range(-r, r + 1):
+			var c := c0 + Vector2i(di, dj)
+			if not map.inside(c): continue
+			var w: Vector3 = map.world_at(c)
+			var off := Vector3(w.x - mid.x, 0.0, w.z - mid.z)
+			if off.length() > BODY: continue
+			if fl != null:
+				var n: int = fl.topple(c, fwd + off.normalized() * 0.35)
+				if n > 0:
+					u.bash = minf(float(u.bash) + 0.3, 1.0)
+					var gy := float(map.ground_y(w.x, w.z))
+					_puff(Vector3(w.x, gy + 1.5, w.z), 1.4, DUST, 2.2, 5)
+					_puff(Vector3(w.x, gy + 4.0, w.z), 1.0, Color(0.36, 0.42, 0.26, 0.8), 1.6, 5)
+			var b: Dictionary = sim.building_at(c)
+			if b.is_empty() or not b.has("id") or b.kind in OPEN_KINDS: continue
+			var bid := int(b.id)
+			var d := off.length()
+			if not hit.has(bid) or d < float(hit[bid][1]): hit[bid] = [w, d, b]
+	for bid: int in hit:
+		_ram(u, hit[bid][2], hit[bid][0], fwd)
+
+## Walker `u` against building `b` at `at` (the building's cell nearest it).
+func _ram(u: Dictionary, b: Dictionary, at: Vector3, fwd: Vector3) -> void:
+	if not u.has("rams"): u.rams = {}
+	var rams: Dictionary = u.rams
+	var bid := int(b.id)
+	if _clock < float(rams.get(bid, 0.0)): return
+	var crushing := _crushes(u)
+	rams[bid] = _clock + (0.45 if crushing else 1.1)
+	u.bash = 1.0
+	var speed := (u.vel as Vector3).length()
+	if not crushing:
+		# Ours keep to the streets: pushed off the wall, a corner knocked if
+		# it came in at speed.
+		var away := Vector3(u.pos.x - at.x, 0.0, u.pos.z - at.z)
+		if away.length() > 0.01:
+			var to: Vector3 = u.pos + away.normalized() * 0.6
+			if walkable(to): u.pos = Vector3(to.x, float(map.ground_y(to.x, to.z)), to.z)
+		if speed < 2.0: return
+	var hit_at := Vector3(at.x, float(map.ground_y(at.x, at.z)) + 3.5, at.z)
+	_smash(b, hit_at, 3.4, 3 if crushing else 1, fwd * (3.0 + speed * 0.5), "raider" if crushing else "ours")
+
+## Knocks pieces out of building `b` round `at` and throws them as rubble
+## along `push`; past half its pieces gone (a greybox one, BUILDING_HITS
+## hits) it comes down.
+func _smash(b: Dictionary, at: Vector3, radius: float, most: int, push: Vector3, cause: String) -> void:
+	var bid := int(b.id)
+	var fell: Array = view.knock(bid, at, radius, most) if view != null else []
+	if fell.is_empty():
+		debris.shatter(at, push, Color(0.78, 0.73, 0.64), 5, 0.8)
+	for k in fell.size():
+		var e: Array = fell[k]
+		debris.shatter(e[0], push, e[1], 4 if k < 8 else 1, 0.9 if e[2] else 1.1)
+	_puff(at, 2.6, DUST, 3.5, 10)
+	_bhits[bid] = int(_bhits.get(bid, 0)) + 1
+	var share: float = view.intact(bid) if view != null else 1.0
+	var greybox: bool = share >= 0.999 and (view == null or (view.pieces_of(bid) as Array).is_empty())
+	if share < 0.5 or (greybox and int(_bhits[bid]) >= BUILDING_HITS) or int(_bhits[bid]) >= 14:
+		_collapse(b, push, cause)
+	elif log_events and not fell.is_empty():
+		print("walkers: %s knocks %d pieces off %s %d (%.0f%% standing)" % [cause, fell.size(), b.kind, bid, share * 100.0])
+
+## Building `b` comes down: what stood falls as a heap of rubble in a cloud
+## of dust, and the town loses it.
+func _collapse(b: Dictionary, push: Vector3, cause: String) -> void:
+	var bid := int(b.id)
+	var rect: Rect2i = b.rect
+	var centre: Vector3 = map.world_at(rect.position) + Vector3((rect.size.x - 1), 0.0, (rect.size.y - 1)) * float(map.cell_size) * 0.5
+	centre.y = float(map.ground_y(centre.x, centre.z))
+	var rest: Array = view.knock(bid, centre, 1e9, 100000) if view != null else []
+	var each := clampi(110 / maxi(rest.size(), 1), 1, 4)
+	for e: Array in rest:
+		var out := Vector3((e[0] as Vector3).x - centre.x, 0.0, (e[0] as Vector3).z - centre.z) * 0.35
+		debris.shatter(e[0], push * 0.3 + out, e[1], each, 1.1)
+	if rest.is_empty():
+		for k in 24:
+			var at := centre + Vector3(randf_range(-1, 1) * rect.size.x, randf_range(1.0, 5.0), randf_range(-1, 1) * rect.size.y) * float(map.cell_size) * 0.45
+			debris.shatter(at, push * 0.3, Color(0.78, 0.73, 0.64), 2, 1.1)
+	for k in 4:
+		var at := centre + Vector3(randf_range(-3, 3), 2.0 + k * 2.5, randf_range(-3, 3))
+		_puff(at, 4.0 + k, DUST, 6.0, 12)
+	hot = centre
+	heat = 1.0
+	var what := String(b.kind).replace("_", " ")
+	match cause:
+		"raider": said.emit("A raiding walker smashed through a %s" % what)
+		"ours": said.emit("Our walker knocked down a %s" % what)
+		_: said.emit("Shellfire brought down a %s" % what)
+	var t0 := Time.get_ticks_usec()
+	sim.demolish(rect.position)
+	if log_events: print("walkers: %s brings down %s %d (%d pieces, %.1f ms)" % [cause, b.kind, bid, rest.size(), (Time.get_ticks_usec() - t0) / 1000.0])
+
+## Where any shell bursts on the ground: the trees round it are blown over
+## and a building it lands on or by loses pieces (`skip`: one already hit).
+func _shell_lands(at: Vector3, power: float, skip: int) -> void:
+	var c0: Vector2i = map.cell_at(at)
+	var fl := _flora()
+	var reach := 4.0 * sqrt(power)
+	var r := ceili(reach / float(map.cell_size))
+	var near := {}
+	for dj in range(-r, r + 1):
+		for di in range(-r, r + 1):
+			var c := c0 + Vector2i(di, dj)
+			if not map.inside(c): continue
+			var w: Vector3 = map.world_at(c)
+			var off := Vector3(w.x - at.x, 0.0, w.z - at.z)
+			if off.length() > reach: continue
+			if fl != null: fl.topple(c, off)
+			var b: Dictionary = sim.building_at(c)
+			if not b.is_empty() and b.has("id") and int(b.id) != skip and not b.kind in OPEN_KINDS: near[int(b.id)] = b
+	for bid: int in near:
+		if sim.buildings.has(bid): _smash(near[bid], at + Vector3.UP * 1.5, 3.0 * sqrt(power), 2 + int(power), Vector3.ZERO, "shell")
 
 func _bucket_units() -> void:
 	_buckets.clear()

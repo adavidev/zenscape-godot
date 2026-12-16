@@ -376,6 +376,7 @@ func _build_walkers(args: PackedStringArray) -> void:
 	add_child(walkers)
 	var centre: Vector3 = cam.pivot if town_centre.x < 0 else map.world_at(town_centre)
 	walkers.setup(map, sim, cam, centre)
+	walkers.view = view
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
