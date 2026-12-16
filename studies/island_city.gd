@@ -225,6 +225,7 @@ func _ready() -> void:
 	if sea_obj != null and sea_obj.has_method("height_at"):
 		sea_fn = func(x: float, z: float) -> float: return map.sea_y + sea_obj.height_at(x, z)
 	seaplane_view.setup(seaplanes, sea_fn)
+	if sea_obj != null and sea_obj.get("material") is ShaderMaterial: seaplane_view.sea_material = sea_obj.material
 	harbours = Harbours.new(sim)
 	harbours.sync = DisplayServer.get_name() == "headless" or "--days=" in " ".join(args)
 	sim.set_meta("harbours", harbours)

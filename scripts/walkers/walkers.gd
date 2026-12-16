@@ -44,8 +44,8 @@ const TroopView = preload("res://scripts/walkers/troop_view.gd")
 const Commander = preload("res://scripts/walkers/commander.gd")
 const Scars = preload("res://scripts/walkers/scars.gd")
 const Puffs = preload("res://scripts/walkers/puffs.gd")
-const Carriers = preload("res://scripts/walkers/carriers.gd")
 const Debris = preload("res://scripts/walkers/debris.gd")
+const Carriers = preload("res://scripts/walkers/carriers.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -230,14 +230,14 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	puffs = Puffs.new()
 	puffs.name = "Puffs"
 	add_child(puffs)
-	carriers = Carriers.new()
-	carriers.name = "Carriers"
-	add_child(carriers)
-	carriers.setup(self)
 	debris = Debris.new()
 	debris.name = "Debris"
 	add_child(debris)
 	debris.setup(map)
+	carriers = Carriers.new()
+	carriers.name = "Carriers"
+	add_child(carriers)
+	carriers.setup(self)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()

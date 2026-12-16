@@ -230,7 +230,7 @@ func _air(dt: float) -> void:
 			_alt(pos.y)
 	# The machine follows: bank, climb and speed at their rates; a banked turn.
 	bank = move_toward(bank, _bank_cmd, 0.7 * dt)
-	climb = move_toward(climb, _climb_cmd, 2.0 * dt)
+	climb = move_toward(climb, _climb_cmd, (1.2 if phase == "flare" else 2.0) * dt)
 	speed = move_toward(speed, _speed_cmd, (1.6 if _speed_cmd > speed else 1.2) * dt)
 	speed = maxf(speed, V_LIFT * 0.9)
 	heading = wrapf(heading - G * tan(bank) / maxf(speed, 5.0) * dt, -PI, PI)
@@ -293,11 +293,14 @@ func _land(_dt: float) -> void:
 	var aim := at + dir * minf(along + 160.0, 60.0) - Vector3(-dir.z, 0.0, dir.x) * off * 0.2
 	_steer(aim, V_APPROACH)
 	var h := pos.y - (sea_y + _sea_here)
-	var want_h := maxf(-along, 0.0) * 0.085 + 1.0
-	if h < 5.0:
+	# A shallow approach (about 3.7 degrees), then the flare: her sink checked
+	# more and more as she nears the water (it slows with her height), the
+	# throttle off so she bleeds speed and holds her nose up to sit down.
+	var want_h := maxf(-along, 0.0) * 0.065 + 1.0
+	if h < 6.0 or phase == "flare":
 		phase = "flare"
-		_climb_cmd = -0.5
-		_speed_cmd = V_APPROACH - 4.0
+		_climb_cmd = -clampf(0.2 + h * 0.2, 0.2, 1.6)
+		_speed_cmd = V_APPROACH - 5.0
 	else:
 		_climb_cmd = clampf((want_h - h) * 0.35 - speed * 0.085, -3.2, 0.5)
 
