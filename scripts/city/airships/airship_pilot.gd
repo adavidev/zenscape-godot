@@ -6,6 +6,7 @@ extends Node3D
 ##
 ## Keys: W/S ahead and astern, A/D turn, Space rise, Shift or C sink, hold
 ## Ctrl for full speed, right mouse drags the camera round, the wheel zooms.
+## She is carried on the wind: crab into it to hold a course.
 
 const CRUISE := 38.0        ## m/s ahead
 const FULL := 75.0          ## m/s with Ctrl held
@@ -18,6 +19,9 @@ const FENCE_PAD := 450.0
 
 var map: RefCounted
 var ship: Dictionary = {}
+## The wind (world x, z; m/s, the way the air goes; the launcher sets it):
+## she is carried on it, and weathercocks nose into it when slow.
+var wind := Vector2.ZERO
 var camera: Camera3D
 var active := false
 var speed := 0.0
@@ -68,10 +72,15 @@ func _physics_process(delta: float) -> void:
 	climb = move_toward(climb, up * LIFT_RATE, LIFT_RATE * 2.0 * delta)
 	# It turns on the spot slowly, faster under way.
 	_turn = lerpf(_turn, -turn * TURN_RATE * (0.45 + 0.55 * minf(absf(speed) / CRUISE, 1.0)), clampf(delta * 3.0, 0.0, 1.0))
+	# Her fins weathercock her: slow, the nose comes round into the wind.
+	if wind.length() > 0.5:
+		var into := atan2(wind.x, wind.y)
+		var off := wrapf(into - float(ship.heading), -PI, PI)
+		_turn += sin(off) * 0.08 * (1.0 - 0.7 * minf(absf(speed) / CRUISE, 1.0)) * delta * 3.0
 	ship.heading = wrapf(float(ship.heading) + _turn * delta, -PI, PI)
 	var fwd := Vector3(-sin(float(ship.heading)), 0.0, -cos(float(ship.heading)))
 	var p: Vector3 = ship.pos
-	p += fwd * speed * delta
+	p += fwd * speed * delta + Vector3(wind.x, 0.0, wind.y) * delta
 	p.y += climb * delta
 	var floor_y := maxf(map.ground_y(p.x, p.z), map.sea_y) + GROUND_CLEAR
 	p.y = clampf(p.y, floor_y, map.sea_y + 520.0)

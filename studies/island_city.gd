@@ -974,6 +974,20 @@ func _cam_at_step() -> void:
 		if v.size() > 3: cam._tilt = float(v[3])
 		print("island city: camera at ", cam.pivot)
 
+## The airships fly in the sky's wind (EndlessLook's, as the sea's waves and
+## the trees have it): m/s = AIR_WIND_BASE + AIR_WIND_PER x its strength.
+const AIR_WIND_BASE := 2.0
+const AIR_WIND_PER := 6.0
+func _air_step() -> void:
+	if fleet == null: return
+	fleet.day_seconds = DAY_SECONDS
+	if look != null and look.get("wind_direction") != null:
+		var dir: Vector2 = look.wind_direction
+		var w := float(look.get("_wind")) if look.get("_wind") != null else 0.75
+		fleet.wind = dir.normalized() * (AIR_WIND_BASE + AIR_WIND_PER * w)
+	if helm != null: helm.wind = fleet.wind
+	if walkers != null and walkers.get("carriers") != null: walkers.carriers.wind = fleet.wind
+
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
 	var speed: float = SPEEDS[speed_i]
@@ -981,6 +995,7 @@ func _process(delta: float) -> void:
 		_day_s_read = true
 		for a: String in LaunchArgs.user_args():
 			if a.begins_with("--day-seconds="): DAY_SECONDS = maxf(a.get_slice("=", 1).to_float(), 1.0)
+	_air_step()
 	sim.step(delta * speed / DAY_SECONDS)
 	_light_step()
 	_tour_step(delta)

@@ -102,7 +102,7 @@ func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 	if not hull and not moored:
 		# The gondola swings out on a turn: the ship rolls away from it.
 		want_roll = clampf(-turn * 0.12, -ROLL_MOST, ROLL_MOST)
-		want_pitch = clampf(climb * 0.006, -PITCH_MOST, PITCH_MOST)
+		want_pitch = clampf(climb * 0.014, -PITCH_MOST, PITCH_MOST)
 	var k := clampf(delta * EASE, 0.0, 1.0)
 	v.roll = lerpf(float(v.roll), want_roll, k)
 	v.pitch = lerpf(float(v.pitch), want_pitch, k)
@@ -117,6 +117,9 @@ func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 	elif not hull:
 		bob = sin(_t * 0.5 + ph) * 0.6 + sin(_t * 1.3 + ph * 3.0) * 0.15
 		roll_sway = sin(_t * 0.8 + ph) * 0.02
+		# She hunts a little on her course in the wind, as the long hulls did.
+		var gusty := clampf(float(fleet.get("wind").length()) / 8.0, 0.0, 1.5) if fleet.get("wind") != null else 0.5
+		yaw_sway = (sin(_t * 0.31 + ph) * 0.025 + sin(_t * 0.83 + ph * 1.7) * 0.01) * gusty
 	root.position = p + Vector3.UP * bob
 	root.basis = Basis(Vector3.UP, h + yaw_sway)
 	body.basis = Basis(Vector3.RIGHT, float(v.pitch)) * Basis(Vector3.BACK, float(v.roll) + roll_sway)

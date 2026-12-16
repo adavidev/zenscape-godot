@@ -32,7 +32,7 @@ const SPEED := 16.0          # m/s, a Zeppelin's ~58 km/h
 const ACCEL := 1.2
 const CLIMB := 4.5           # m/s up or down
 const TURN := 0.22           # rad/s
-const CRUISE_CLEAR := 55.0   # m over the highest ground on the way
+const CRUISE_CLEAR := 110.0  # m over the highest ground on the way (she flies lofty)
 const HOLD_CLEAR := 30.0
 const LAND_CLEAR := 1.0      # the deck's underside over the highest ground under her
 const LADDER_TIME := 2.4     # s for a man from his place on deck to the ground
@@ -47,6 +47,10 @@ var selected: Dictionary = {}
 var mast_at := Vector3.ZERO
 var mast_heading := 0.0
 var follow := false          # the island city's camera follows the selected ship
+## The wind (world x, z; m/s, the way the air goes; the island city sets it
+## from the sky): on passage she crabs into it and is carried on it; holding
+## over a spot she heads into it.
+var wind := Vector2.ZERO
 var _next_id := 1
 var _t := 0.0
 var _mast_node: MeshInstance3D
@@ -417,6 +421,16 @@ func _fly(c: Dictionary, delta: float) -> void:
 		var to := Vector3(dest.x - pos.x, 0, dest.z - pos.z)
 		var dist := to.length()
 		var face := atan2(-to.x, -to.z)
+		# Crab into the wind to hold the track (her engines stem it near the spot).
+		var wk := clampf((dist - 30.0) / 60.0, 0.0, 1.0)
+		var wv := wind * wk
+		if wv.length() > 0.3 and dist > 1.0:
+			var track := Vector2(to.x, to.z) / dist
+			var nrm := Vector2(-track.y, track.x)
+			var side := wv.dot(nrm)
+			var along := sqrt(maxf(SPEED * SPEED - side * side, SPEED * SPEED * 0.09))
+			var a := track * along - nrm * side
+			face = atan2(-a.x, -a.y)
 		var dy := wrapf(face - h, -PI, PI)
 		# Turn (faster near the spot, as she checks her way and uses her rudders hard).
 		var turn := TURN * (1.0 if dist > 80.0 else 1.8)
@@ -426,11 +440,14 @@ func _fly(c: Dictionary, delta: float) -> void:
 		if dist < 120.0: want_y = minf(want_y, maxf(land_y(pos, h) + HOLD_CLEAR * 0.5, _route_top(pos, dest) + 20.0))
 		# Climb clear before she goes far; ease off as she nears it.
 		var up_ok := pos.y > want_y - 15.0 or dist < 60.0
-		var want := SPEED * pow(maxf(cos(dy), 0.0), 2.0) if up_ok else 2.0
+		# Climbing she makes way too, on a long slant, if the ground ahead is well under her.
+		var ahead := pos + Vector3(-sin(h), 0, -cos(h)) * 90.0
+		var clear := pos.y > maxf(_ground(ahead.x, ahead.z), _ground(pos.x, pos.z)) + 35.0
+		var want := SPEED * pow(maxf(cos(dy), 0.0), 2.0) * (1.0 if up_ok else (0.4 if clear else 0.12))
 		want = minf(want, maxf(dist * 0.18, 0.8))
 		c.speed = move_toward(float(c.speed), want, ACCEL * delta)
 		var fwd := Vector3(-sin(h), 0, -cos(h))
-		pos += fwd * float(c.speed) * delta
+		pos += fwd * float(c.speed) * delta + Vector3(wv.x, 0.0, wv.y) * delta * clampf(float(c.speed) / 3.0, 0.0, 1.0)
 		c.want_y = want_y
 		pos.y = move_toward(pos.y, want_y, CLIMB * delta)
 		if dist < 3.0 or (dist < 8.0 and float(c.speed) < 1.0):
@@ -443,6 +460,9 @@ func _fly(c: Dictionary, delta: float) -> void:
 		if bool(c.moored):
 			# Riding at her mast: weathervaning a touch, her nose held there.
 			h = lerp_angle(h, mast_heading, clampf(delta * 0.5, 0.0, 1.0))
+		elif not bool(c.low) and wind.length() > 0.5:
+			# Holding over a spot: nose into the wind, her engines stemming it.
+			h = lerp_angle(h, atan2(wind.x, wind.y), clampf(delta * 0.15, 0.0, 1.0))
 		c.want_y = want_y
 		pos.y = move_toward(pos.y, want_y, CLIMB * (0.5 if bool(c.low) and pos.y - want_y < 6.0 else 1.0) * delta)
 		if c.then == "deploy" and landed(c): _start_deploy(c)
