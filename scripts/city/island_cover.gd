@@ -43,8 +43,10 @@ func setup(island: RefCounted, city: RefCounted, streets: Object, look: Node, on
 		add_child(grass)
 		grass.set_enabled(true)
 	print("island cover: %d plants, grass %s" % [flora.count_all(), "on" if grass != null else "off"])
-	sim.placed.connect(func(_b: Dictionary) -> void: sync())
-	sim.removed.connect(func(_b: Dictionary) -> void: sync())
+	# A building or road changes only its own cells: look at those, not the
+	# whole island (sync's pass is ~40 ms, and a battle brings houses down).
+	sim.placed.connect(_sync_of)
+	sim.removed.connect(_sync_of)
 	if streets != null and streets.has_signal("changed"): streets.changed.connect(sync)
 	sync()
 
@@ -74,6 +76,33 @@ func sync() -> void:
 	_bare = now
 	MedIsland.set_bare(now.duplicate())
 	if hi.x < 0 or grass == null: return
+	var cs: float = map.cell_size
+	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs
+	grass.regrow(Rect2(p, Vector2(hi - lo + Vector2i(3, 3)) * cs))
+
+func _sync_of(b: Dictionary) -> void:
+	if b.has("rect") and b.rect is Rect2i and _bare.size() == map.width * map.height: sync_rect(b.rect)
+	else: sync()
+
+## sync() for the cells of `rect` only.
+func sync_rect(rect: Rect2i) -> void:
+	rect = rect.intersection(Rect2i(0, 0, map.width, map.height))
+	var roads: PackedByteArray = sim.roads
+	var occupied: PackedInt32Array = sim.occupied
+	var lo := Vector2i(map.width, map.height)
+	var hi := Vector2i(-1, -1)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var i: int = y * map.width + x
+			var b := 1 if (i < roads.size() and roads[i] != 0) or (i < occupied.size() and occupied[i] != 0) or (i < extra.size() and extra[i] != 0) else 0
+			if b == _bare[i]: continue
+			_bare[i] = b
+			lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+			hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+			if b == 1: flora.clear_rect(Rect2i(x, y, 1, 1))
+	if hi.x < 0: return
+	MedIsland.set_bare(_bare.duplicate())
+	if grass == null: return
 	var cs: float = map.cell_size
 	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs
 	grass.regrow(Rect2(p, Vector2(hi - lo + Vector2i(3, 3)) * cs))

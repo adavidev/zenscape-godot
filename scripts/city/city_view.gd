@@ -54,6 +54,14 @@ var lights: Dictionary = {}
 var _windows: Dictionary = {}
 ## The glow's share showing (the night's dark), on the kit's materials.
 var _glow := -1.0
+## Pieces knocked out of buildings (walkers shouldering into them, shells):
+## building id -> {module index: true}. They are left out of the rebuild, and
+## `knock` hides them at once through `_slots` (building id -> {module index:
+## [moduleId key, instance]}), so a hit costs no rebuild of the town.
+var knocked: Dictionary = {}
+var _slots: Dictionary = {}
+const ROOF_TILE := Color(0.64, 0.36, 0.26)
+const STONE := Color(0.62, 0.58, 0.52)
 var _glow_pieces := -1
 
 func setup(city: RefCounted) -> void:
@@ -79,6 +87,7 @@ func setup(city: RefCounted) -> void:
 func _on_change(b: Dictionary) -> void:
 	if b.is_empty(): return
 	if b.kind != Types.ROAD and int(b.id) > 0:
+		knocked.erase(b.id)
 		if sim.buildings.has(b.id) and dresser.is_valid():
 			var built: Variant = dresser.call(sim.plot_for(b))
 			if built is Dictionary and not (built as Dictionary).is_empty(): _dressed[b.id] = built
@@ -112,6 +121,7 @@ func rebuild() -> void:
 	var poles: Array = []
 	var planks: Array = []
 	_windows.clear()
+	_slots.clear()
 	for b: Dictionary in sim.buildings.values():
 		var stage := int(b.get("stage", Types.FINISHED))
 		var first := not bool(b.get("done", true))
@@ -156,10 +166,12 @@ func rebuild() -> void:
 			mmi.multimesh.set_instance_transform(n, list[n][0])
 			mmi.multimesh.set_instance_custom_data(n, list[n][1])
 			mmi.multimesh.set_instance_color(n, Color.WHITE)
-			if list[n].size() > 2:
-				var bid: int = list[n][2]
+			var bid: int = list[n][2]
+			if not _slots.has(bid): _slots[bid] = {}
+			_slots[bid][int(list[n][3])] = [id, n]
+			if float(list[n][4]) >= 0.0:
 				if not _windows.has(bid): _windows[bid] = []
-				(_windows[bid] as Array).append([id, n, list[n][1], list[n][3]])
+				(_windows[bid] as Array).append([id, n, list[n][1], list[n][4]])
 	for bid: int in _windows: _light(bid)
 
 ## Lights `ids`' windows as `lights` has them (building_lights.gd).
@@ -231,7 +243,11 @@ func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary, stage := 
 	var srgb: Color = built.get("tint", Color.WHITE)
 	var tint := srgb.srgb_to_linear()
 	tint.a = 1.0
-	for m: Dictionary in built.modules:
+	var gone: Dictionary = knocked.get(b.id, {})
+	var mods: Array = built.modules
+	for mi in mods.size():
+		if gone.has(mi): continue
+		var m: Dictionary = mods[mi]
 		var mid := String(m.get("moduleId", ""))
 		var id := _key(mid)
 		if not modules_lib.has(id): continue
@@ -249,11 +265,10 @@ func _place_modules(b: Dictionary, built: Dictionary, out: Dictionary, stage := 
 		if sy != 1.0: basis = basis * Basis.from_scale(Vector3(1.0, sy, 1.0))
 		if not out.has(id): out[id] = []
 		var wpiece := mid.get_slice("/", 1)
+		var hsh := -1.0
 		if wpiece in WINDOWED:
-			var hsh := float(hash([int(b.id), c.x, c.y, int(m.get("level", 0)), int(m.get("rotation", 0))]) & 0xffff) / 65535.0
-			(out[id] as Array).append([Transform3D(basis, p), data, int(b.id), hsh])
-		else:
-			(out[id] as Array).append([Transform3D(basis, p), data])
+			hsh = float(hash([int(b.id), c.x, c.y, int(m.get("level", 0)), int(m.get("rotation", 0))]) & 0xffff) / 65535.0
+		(out[id] as Array).append([Transform3D(basis, p), data, int(b.id), mi, hsh])
 		top = maxf(top, p.y + storey)
 	return top if top > -INF else origin_h + map.sea_y + storey
 
@@ -375,3 +390,80 @@ static func _box(size: Vector3) -> BoxMesh:
 	var b := BoxMesh.new()
 	b.size = size
 	return b
+
+# --- knocked about (scripts/walkers/walkers.gd) -------------------------------
+
+## Where each of building `bid`'s pieces stands (its middle) and what it is
+## made of: [module index, world position, colour, is roof]. Empty for a
+## greybox building (no modules).
+func pieces_of(bid: int) -> Array:
+	var out: Array = []
+	var built: Dictionary = _dressed.get(bid, {})
+	if not sim.buildings.has(bid) or not built.has("modules") or not _has_modules(built.modules): return out
+	var b: Dictionary = sim.buildings[bid]
+	var rect: Rect2i = b.rect
+	var origin_h := float(built.get("originHeight", sim.plot_for(b).baseHeight))
+	var storey := float(built.get("storey", level_height))
+	var wall: Color = built.get("tint", Color(0.85, 0.8, 0.7))
+	var gone: Dictionary = knocked.get(bid, {})
+	var mods: Array = built.modules
+	for mi in mods.size():
+		if gone.has(mi): continue
+		var m: Dictionary = mods[mi]
+		var mid := String(m.get("moduleId", ""))
+		if not modules_lib.has(_key(mid)): continue
+		var piece := mid.get_slice("/", 1)
+		var c := rect.position + Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
+		var p: Vector3 = map.world_at(c)
+		p.y = origin_h + map.sea_y + (float(m.get("level", 0)) + 0.5) * storey
+		var roof := _starts(piece, ROOF_PIECES)
+		var col := STONE
+		if piece.begins_with("roof_pitched"): col = ROOF_TILE
+		elif piece.begins_with("wall") or roof or piece.begins_with("court_wall") or piece == "plinth" or piece == "bell_tower": col = wall
+		elif piece.begins_with("yard_") or piece.begins_with("edge_") or piece.begins_with("line_"): col = Color(0.5, 0.42, 0.33)
+		out.append([mi, p, col, roof])
+	return out
+
+## The share of building `bid`'s pieces still standing (1 for a greybox one).
+func intact(bid: int) -> float:
+	var built: Dictionary = _dressed.get(bid, {})
+	if not built.has("modules") or not built.modules is Array or (built.modules as Array).is_empty(): return 1.0
+	return 1.0 - float((knocked.get(bid, {}) as Dictionary).size()) / float((built.modules as Array).size())
+
+## Knocks out up to `most` of building `bid`'s pieces within `radius` m of
+## `at` (nearest first), and whatever stood on top of them (the storeys above
+## the same cell come down with them). Returns what fell: [position, colour,
+## is roof] each, for the rubble to fly from.
+func knock(bid: int, at: Vector3, radius: float, most: int) -> Array:
+	var all := pieces_of(bid)
+	if all.is_empty(): return []
+	var near := all.filter(func(e: Array) -> bool: return (e[1] as Vector3).distance_to(at) <= radius)
+	near.sort_custom(func(a: Array, b: Array) -> bool: return (a[1] as Vector3).distance_squared_to(at) < (b[1] as Vector3).distance_squared_to(at))
+	near = near.slice(0, most)
+	if near.is_empty(): return []
+	var mods: Array = (_dressed[bid] as Dictionary).modules
+	var hit := {}
+	for e: Array in near: hit[int(e[0])] = true
+	# What stood over a knocked piece falls with it.
+	var under := {}
+	for e: Array in near:
+		var m: Dictionary = mods[int(e[0])]
+		var cell := Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
+		under[cell] = mini(int(under.get(cell, 99)), int(m.get("level", 0)))
+	for e: Array in all:
+		var m: Dictionary = mods[int(e[0])]
+		var cell := Vector2i(int(m.get("x", 0)), int(m.get("y", 0)))
+		if under.has(cell) and int(m.get("level", 0)) > int(under[cell]): hit[int(e[0])] = true
+	if not knocked.has(bid): knocked[bid] = {}
+	var out: Array = []
+	var slots: Dictionary = _slots.get(bid, {})
+	for e: Array in all:
+		var mi := int(e[0])
+		if not hit.has(mi): continue
+		knocked[bid][mi] = true
+		out.append([e[1], e[2], e[3]])
+		if slots.has(mi):
+			var mmi: MultiMeshInstance3D = _modules.get(slots[mi][0])
+			if mmi != null and int(slots[mi][1]) < mmi.multimesh.instance_count:
+				mmi.multimesh.set_instance_transform(int(slots[mi][1]), Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -1000, 0)))
+	return out

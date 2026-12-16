@@ -92,6 +92,9 @@ var _next_family := 1
 var _jobs_dirty := true
 var _graph_dirty := false
 var _graph_ms := 0
+## ms between walk-graph rebuilds: longer while buildings are coming down (a
+## raid ploughing through the town), so a run of them costs one rebuild.
+var _graph_wait := 400
 var _watched := false
 var _need_slice := 0
 var _need_acc := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
@@ -235,7 +238,7 @@ func step(days: float) -> void:
 	if days <= 0.0: return
 	var t0 := Time.get_ticks_msec()
 	if not _watched: _watch_streets()
-	if _graph_dirty and (t0 - _graph_ms > 400 or count < 50):
+	if _graph_dirty and (t0 - _graph_ms > _graph_wait or count < 50):
 		_rebuild_graph()
 	var day: float = sim.day
 	_clock(day)
@@ -1509,6 +1512,8 @@ func _on_change(b: Dictionary) -> void:
 	if b.is_empty() or int(b.get("id", 0)) <= 0: return
 	if sim.buildings.has(b.id): return
 	# A building came down: its people are out on the street, its workers idle.
+	_graph_wait = 2500
+	_graph_ms = maxi(_graph_ms, Time.get_ticks_msec() - 400)
 	var id := int(b.id)
 	for i in alive.size():
 		if alive[i] == 0: continue
@@ -1524,6 +1529,7 @@ func _on_change(b: Dictionary) -> void:
 func _rebuild_graph() -> void:
 	_graph_dirty = false
 	_graph_ms = Time.get_ticks_msec()
+	_graph_wait = 400
 	fields.clear_overlaps()
 	_graph_layout = fields.layout_version
 	var at: Array[Vector2i] = []
