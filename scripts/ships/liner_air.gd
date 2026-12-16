@@ -21,6 +21,7 @@ extends Node3D
 const Seaplane = preload("res://scripts/planes/seaplane.gd")
 const PlaneModel = preload("res://scripts/planes/plane_model.gd")
 const AK = preload("res://scripts/city/airships/airship_kit.gd")
+const Spray = preload("res://scripts/planes/plane_spray.gd")
 
 const LIFT := 3.5               ## m the whip lifts her clear of the deck
 const HOIST := [4.0, 6.0, 7.0]  ## s: lift, swing out, lower
@@ -296,6 +297,17 @@ func _process(_delta: float) -> void:
 			m.transform = Transform3D(Basis(a.basis.get_rotation_quaternion().slerp(c.basis.get_rotation_quaternion(), u)), a.origin.lerp(c.origin, u))
 		m.turn_prop((pd.plane as RefCounted).prop_rate(), _delta)
 		m.visible = m.position.distance_to(eye) < 6000.0
+		# Her wake and spray on the water near the eye.
+		var pl: RefCounted = pd.plane
+		var afloat: bool = not (pd.state in ["stowed", "hoist_out", "hoist_in"]) and not pl.airborne
+		if pd.get("spray") == null and afloat and m.position.distance_to(eye) < 900.0:
+			var sp := Spray.new()
+			sp.name = m.name + "Spray"
+			add_child(sp)
+			sp.setup(String(pl.kind), navy.water, float(navy.sea_y))
+			pd.spray = sp
+		if pd.get("spray") != null:
+			(pd.spray as Node3D).track(_delta, m.transform, pl.ground_speed() if afloat else 0.0, afloat)
 	# The derrick: boom from the gooseneck to over the hook, the whip down.
 	var mx: Transform3D = (ship.model as Node3D).transform
 	var hull: RefCounted = ship.body.hull

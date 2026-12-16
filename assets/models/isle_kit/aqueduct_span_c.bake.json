@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_span_c",
+ "near_tris": 2495,
+ "far_tris": 900,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 30418,
+  "stone": 8652
+ },
+ "code_coarse": {
+  "ivy": 8820,
+  "stone": 3714
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2496
+ },
+ "seed": 37,
+ "weathered": 0.6,
+ "piece": "span"
+}

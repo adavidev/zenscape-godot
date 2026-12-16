@@ -14,6 +14,20 @@ front, orthographic, on a clear film.
 
 A card's v runs down the cell from the stem's top (where it hangs from) to
 the tip; u across. Cell k (0..3) is at column k % 2, row k / 2 from the top.
+
+--atlas=strands renders the second atlas, assets/textures/ivy_strands.png
+(same channels, same 2x2 layout; the growth shader's cells 4..7), for the
+baked isle kit's cards (tools/isle_kit/ivy_cards.gd):
+
+  4  through: three vines crossing the cell top to bottom, each leaving the
+     bottom where it came in at the top, so cards stacked down a curtain join
+  5  ends: four vines from the top, ending at different depths
+  6  ends, sparse: two vines
+  7  mat: small leaves scattered over the whole cell on a few twigs, gaps
+     between (a wall's or a top's spread)
+
+Leaves a third of the cell or more (the code ivy's own size on a card), not one big cluster, so a card
+reads as fine growth and stacked cards don't stamp.
 """
 import bpy
 import bmesh
@@ -29,6 +43,8 @@ ARGS = dict(a[2:].split("=", 1) for a in sys.argv[sys.argv.index("--") + 1:] if 
 SEED = int(ARGS.get("seed", "5"))
 CELL = int(ARGS.get("cell", "512"))
 PREVIEW = ARGS.get("preview", "")
+ATLAS = ARGS.get("atlas", "clusters")
+NAME = "ivy_strands" if ATLAS == "strands" else "ivy_cards"
 
 rng = random.Random(SEED)
 ROOT = Path(__file__).resolve().parents[3]
@@ -148,6 +164,96 @@ def cluster(k):
     return obs
 
 
+def vine(k, i, x0, length, through, size_at):
+    """One hanging vine from (x0, top of the cell) down `length` (cell units),
+    leaves alternating on short stalks, smaller toward the tip. A `through`
+    vine leaves the bottom edge at x0 (a whole number of wiggles)."""
+    obs = []
+    top = 0.53
+    waves = rng.choice((1, 2)) if through else rng.uniform(0.6, 1.6)
+    amp = rng.uniform(0.015, 0.04)
+    ph = 0.0 if through else rng.uniform(0, 6.28)
+    steps = 24
+    pts = []
+    for s in range(steps + 1):
+        t = s / steps
+        x = x0 + amp * (math.sin(2 * math.pi * waves * t + ph) - (math.sin(ph) if not through else 0.0))
+        pts.append((x, top - t * length, -0.02 * math.sin(t * 3.1)))
+    obs.append(tube(f"vine{k}_{i}", pts, 0.0065))
+    # Leaves spaced so the vine shows between them (the code ivy's stems show).
+    n = max(2, int(length / rng.uniform(0.21, 0.26)))
+    for j in range(n):
+        t = (j + rng.uniform(0.2, 0.8)) / n
+        if through:
+            t = (j + 0.5) / n
+        s0 = mathutils.Vector(pts[min(steps, int(t * steps))])
+        side = 1 if (j + i) % 2 == 0 else -1
+        size = size_at(t) * rng.uniform(0.8, 1.15)
+        stalk = rng.uniform(0.015, 0.035)
+        end = s0 + mathutils.Vector((side * stalk, -stalk * 0.3, rng.uniform(0.0, 0.02)))
+        obs.append(tube(f"vstalk{k}_{i}_{j}", [tuple(s0), tuple(end)], 0.0035))
+        lf = leaf(f"leaf{k}_{i}_{j}", size, 5 if rng.random() < 0.5 else 3)
+        lf.location = end
+        lf.rotation_euler = (math.radians(rng.uniform(-50, 50)), math.radians(rng.uniform(-45, 45)),
+                             math.radians(side * rng.uniform(10, 75) + rng.uniform(-20, 20)))
+        lf["tone"] = rng.uniform(0.62, 1.12)
+        obs.append(lf)
+    return obs
+
+
+def strand_cell(k):
+    """Strand atlas cell k (4..7), in the cell's own frame [-0.5, 0.5]^2 (not
+    refitted: a through vine must meet the edges)."""
+    obs = []
+    if k == 7:
+        # The mat: a few short twigs across the cell, leaves scattered on them
+        # and loose between, gaps left.
+        for i in range(rng.randint(4, 6)):
+            a = mathutils.Vector((rng.uniform(-0.45, 0.45), rng.uniform(-0.45, 0.45), 0))
+            d = mathutils.Vector((math.cos(rng.uniform(0, 6.28)), math.sin(rng.uniform(0, 6.28)), 0)) * rng.uniform(0.25, 0.45)
+            obs.append(tube(f"twig{k}_{i}", [tuple(a), tuple(a + d * 0.5 + mathutils.Vector((0, 0.03, 0))), tuple(a + d)], 0.006))
+        placed = []
+        tries = 0
+        while len(placed) < 8 and tries < 4000:
+            tries += 1
+            p = mathutils.Vector((rng.uniform(-0.36, 0.36), rng.uniform(-0.28, 0.42), rng.uniform(-0.03, 0.03)))
+            # A ragged outline: fewer leaves toward the corners.
+            if max(abs(p.x), abs(p.y - 0.07)) > 0.26 and rng.random() < 0.55:
+                continue
+            # Clear patches: skip points near a few hole centres.
+            if any((p.xy - h).length < 0.09 for h in HOLES):
+                continue
+            if any((p.xy - q.xy).length < 0.2 for q in placed):
+                continue
+            placed.append(p)
+            lf = leaf(f"leaf{k}_{len(placed)}", rng.uniform(0.34, 0.44), 5 if rng.random() < 0.5 else 3)
+            lf.location = p
+            lf.rotation_euler = (math.radians(rng.uniform(-40, 40)), math.radians(rng.uniform(-40, 40)), rng.uniform(0, 6.28))
+            lf["tone"] = rng.uniform(0.62, 1.12)
+            obs.append(lf)
+        return obs
+    if k == 4:
+        xs = [-0.3, -0.02, 0.29]
+        for i, x in enumerate(xs):
+            obs += vine(k, i, x + rng.uniform(-0.04, 0.04), 1.1, True, lambda t: 0.36)
+    elif k == 5:
+        xs = [-0.32, -0.05, 0.18, 0.36]
+        lengths = [0.95, 0.55, 1.0, 0.7]
+        rng.shuffle(lengths)
+        for i, x in enumerate(xs):
+            L = lengths[i]
+            obs += vine(k, i, x + rng.uniform(-0.04, 0.04), L, False, lambda t: 0.4 - 0.12 * t)
+    else:
+        xs = [-0.22, 0.22]
+        lengths = [0.9, 0.55]
+        rng.shuffle(lengths)
+        for i, x in enumerate(xs):
+            obs += vine(k, i, x + rng.uniform(-0.05, 0.05), lengths[i], False, lambda t: 0.4 - 0.12 * t)
+    return obs
+
+
+HOLES = []
+
 # Materials: leaves a light grey-green each its own tone, stems darker.
 stem_mat = material("stem", (0.18, 0.16, 0.12, 1), False)
 scene.render.engine = "CYCLES"
@@ -177,7 +283,11 @@ scene.camera = co
 
 lum_cells, mask_cells, alpha_cells = [], [], []
 for k in range(4):
-    obs = cluster(k)
+    if ATLAS == "strands":
+        HOLES[:] = [mathutils.Vector((rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35))) for _ in range(2)]
+        obs = strand_cell(4 + k)
+    else:
+        obs = cluster(k)
     for ob in obs:
         if ob.name.startswith("leaf"):
             t = ob["tone"]
@@ -200,22 +310,23 @@ for k in range(4):
     link(pivot)
     for ob in obs:
         ob.parent = pivot
-    pivot.scale = (s, s, s)
-    pivot.location = (-(lo.x + hi.x) / 2 * s, 0.5 - 0.02 - hi.y * s, 0)
-    path = TMP / f"cell{k}.png"
+    if ATLAS != "strands":
+        pivot.scale = (s, s, s)
+        pivot.location = (-(lo.x + hi.x) / 2 * s, 0.5 - 0.02 - hi.y * s, 0)
+    path = TMP / f"{NAME}_cell{k}.png"
     scene.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)
     # Which pixels are leaf: the stems hidden, rendered again for the alpha.
     for ob in obs:
         if not ob.name.startswith("leaf"):
             ob.hide_render = True
-    scene.render.filepath = str(TMP / f"cell{k}_leaf.png")
+    scene.render.filepath = str(TMP / f"{NAME}_cell{k}_leaf.png")
     scene.cycles.samples = 8
     bpy.ops.render.render(write_still=True)
     scene.cycles.samples = 64
     img = bpy.data.images.load(str(path))
     px = np.array(img.pixels[:], dtype=np.float32).reshape(CELL, CELL, 4)   # rows from the bottom
-    img2 = bpy.data.images.load(str(TMP / f"cell{k}_leaf.png"))
+    img2 = bpy.data.images.load(str(TMP / f"{NAME}_cell{k}_leaf.png"))
     px2 = np.array(img2.pixels[:], dtype=np.float32).reshape(CELL, CELL, 4)
     lum = px[:, :, 0] * 0.3 + px[:, :, 1] * 0.55 + px[:, :, 2] * 0.15
     lum_cells.append(lum)
@@ -261,12 +372,12 @@ for _ in range(24):
     known = known | fill
 rgb[~known] = 0.5
 atlas[:, :, :3] = rgb
-out = bpy.data.images.new("ivy_cards", CELL * 2, CELL * 2, alpha=True)
+out = bpy.data.images.new(NAME, CELL * 2, CELL * 2, alpha=True)
 out.colorspace_settings.name = "Non-Color"
 out.alpha_mode = "STRAIGHT"
 out.pixels.foreach_set(atlas.ravel())
 OUT.mkdir(parents=True, exist_ok=True)
-out.filepath_raw = str(OUT / "ivy_cards.png")
+out.filepath_raw = str(OUT / f"{NAME}.png")
 out.file_format = "PNG"
 out.save()
 print("IVY saved", out.filepath_raw, "mean", round(mean, 3))

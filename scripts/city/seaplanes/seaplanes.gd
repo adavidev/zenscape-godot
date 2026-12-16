@@ -13,27 +13,56 @@ extends "res://scripts/city/airships/airships.gd"
 ##   floatplane   a Short-type tractor biplane on two main floats and a tail
 ##                float (the "Folder", whose wings fold back for stowing).
 ##
-## A trip is a path of legs ({p, v (m a sim day), mode: "slip", "water" or
-## "air"}): down the slipway when new, taxi out from the mooring to the head
-## of a clear run of water, the take-off run, the climb out, the cruise over
-## everything between, the approach down to the water off the far slipway, the
-## landing run and the taxi in to the mooring. Moored, they lie to a buoy off
-## their slipway. Each ship dict also carries `path`, `leg`, `on_water` and
-## `plane` (the kind), for the view (seaplane_view.gd).
+## A trip is a path of legs ({p, v0, v1 (m/s at the leg's start and end;
+## speed changes evenly over it, v^2 linear in distance), mode: "slip",
+## "water" or "air"}): down the slipway when new, taxi out from the mooring to
+## the head of a clear run of water, the take-off run (from a crawl to flying
+## speed, about 20 s and 220 m), the lift-off held low over the water while
+## she gathers speed and the climb steepening out of it, the cruise over
+## everything between (flown in banked turns), a long, shallow
+## approach (about 3.5 degrees) lined up on the landing run, the flare (her
+## sink checked over the last 120 m, nose up, speed bleeding off), the
+## touch-down and the run off her way on the water, and the taxi in to the
+## mooring. Moored, they lie to a buoy off their slipway. Each ship dict also
+## carries `path`, `leg`, `leg_at` (where the leg began), `on_water`, `plane`
+## (the kind) and `v`, `vy` (speed and climb now, m/s), for the view
+## (seaplane_view.gd), which trims her on the water and pitches her in the air
+## from them.
 
 const SLIP := "seaplane_slip"
 const KINDS := ["flying_boat", "floatplane"]
-## Metres a sim day (the city's day is 10 s, so time-lapse, as the airships).
-const AIR_SPEED := 9000.0
-const TAXI_SPEED := 700.0
-const RUN_SPEED := 2600.0
-const SLIP_SPEED := 160.0
-## The take-off and landing runs (m), the climb out and the approach (m out,
-## m up), the cruise's clearance over the ground.
-const RUN_LEN := 150.0
-const CLIMB_OUT := 380.0
-const APPROACH := 420.0
+## Metres a sim day for one metre a second: the city's day is DAY_SECONDS
+## (300 s) at speed x1, so legs flown in m/s keep real-time speeds there.
+const MS := 300.0
+## Speeds (m/s): the cruise, taxiing, down the slip, off the water (her
+## floats come out at V_LIFT), the approach and the touch-down.
+const V_AIR := 30.0
+const V_TAXI := 3.0
+const V_SLIP := 0.55
+const V_LIFT := 22.0
+const V_APPROACH := 25.0
+const V_TOUCH := 20.0
+## The take-off run, the climb out, the landing run (m); the approach's slope
+## and the height it starts from, the flare's length and height.
+const RUN_LEN := 220.0
+const CLIMB_OUT := 520.0
+const CLIMB_SLOPE := 0.13
+const ROLL_LEN := 170.0
+const GLIDE := 0.06
 const APPROACH_UP := 40.0
+const FLARE_LEN := 120.0
+const FLARE_UP := 4.0
+## Flying her between points: metres a step, the bank her turns are flown at,
+## the steepest climb or descent, how near a point counts as reached.
+const STEER_STEP := 30.0
+const BANK_TURN := 0.42
+const STEER_SLOPE := 0.1
+const STEER_REACH := 90.0
+## A taxiing turn's radius (m).
+const TAXI_TURN_R := 14.0
+## The fastest her heading may swing (rad/s), against a snap when a trip
+## is re-planned under her.
+const HEAD_RATE := 1.5
 ## Moorings: depth wanted under a buoy (m), how far out from the slipway's
 ## shore they may be looked for (cells), and spacing between buoys (m).
 const MOOR_DEPTH := 1.6
@@ -164,56 +193,179 @@ func _route_to(s: Dictionary, dest: Vector3, to: int, job: String) -> void:
 	var launch: bool = s.state == "hull"
 	super(s, dest, to, job)
 	var path: Array = []
+	s.leg_at = s.pos
 	var from_dock := int(s.dock) if launch else _dock_under(s.pos)
 	if launch:
 		var m := mooring(int(s.dock))
-		path.append(_leg(m.foot, SLIP_SPEED, "slip"))
-		path.append(_leg(dest, TAXI_SPEED, "water"))
+		path.append(_leg(m.foot, V_SLIP, V_SLIP, "slip"))
+		path.append(_leg(dest, V_TAXI, V_TAXI, "water"))
 		s.path = path
 		s.leg = 0
 		return
 	var start: Vector3 = s.pos
 	var cruise_y := float(s.cruise_y)
+	var v_now := maxf(float(s.get("v", 0.0)), 0.0)
+	# The air part of the trip as points {p, v}, rounded before it is laid.
+	var air: Array = []
 	if bool(s.get("on_water", false)):
 		# Taxi out to the run's head, the run, and up and away.
 		var run := _run_from(from_dock, start, float(s.heading))
-		var head: Vector3 = run[0]
 		var dir: Vector3 = run[1]
-		path.append(_leg(head, TAXI_SPEED, "water"))
+		# Swung round on the water (a taxiing turn, TAXI_TURN_R) until she
+		# points down the run, and off from there.
+		var v_in := maxf(minf(v_now, V_TAXI), 1.0)
+		var head := start
+		for q: Vector3 in _turn_arc(start, float(s.heading), dir):
+			path.append(_leg(q, v_in, V_TAXI, "water"))
+			v_in = V_TAXI
+			head = q
+		head += dir * 12.0
+		path.append(_leg(head, V_TAXI, V_TAXI, "water"))
 		var lift := head + dir * RUN_LEN
-		path.append(_leg(lift, RUN_SPEED, "water"))
-		var up := lift + dir * CLIMB_OUT
-		up.y = maxf(cruise_y * 0.5 + map.sea_y * 0.5, map.sea_y + 25.0)
-		path.append(_leg(up, AIR_SPEED * 0.7, "air"))
-		start = up
+		path.append(_leg(lift, V_TAXI, V_LIFT, "water"))
+		# Off: held low over the water while she gathers speed (a slope
+		# growing from nothing, h ~ d^1.6), then climbing at CLIMB_SLOPE.
+		var hh := maxf(maxf(cruise_y * 0.5 + map.sea_y * 0.5, map.sea_y + 25.0) - map.sea_y, 10.0)
+		var dl := maxf(CLIMB_OUT, 1.6 * hh / CLIMB_SLOPE)
+		air.append({"p": lift, "v": V_LIFT})
+		for u: float in [0.06, 0.13, 0.22, 0.34, 0.48, 0.64, 0.82, 1.0]:
+			var q := lift + dir * dl * u
+			q.y = map.sea_y + hh * pow(u, 1.6)
+			air.append({"p": q, "v": lerpf(V_LIFT, V_AIR, sqrt(u))})
+		start = air[-1].p
+	else:
+		air.append({"p": start, "v": maxf(v_now, V_AIR * 0.9)})
 	if to != 0 and sim.buildings.has(to):
 		var m := mooring(to)
 		var dir_in := -(m.run as Vector3)
 		var stop: Vector3 = (m.buoy as Vector3) - dir_in * 24.0
 		stop.y = map.sea_y
-		var touch := stop - dir_in * RUN_LEN
-		var gate := touch - dir_in * APPROACH
+		var touch := stop - dir_in * ROLL_LEN
+		# The approach: down a GLIDE slope from APPROACH_UP to FLARE_UP, then
+		# the flare (h ~ u^1.8 over FLARE_LEN, its slope the glide's where it
+		# starts), lined up on the run all the way.
+		var glide_len := (APPROACH_UP - FLARE_UP) / GLIDE
+		var gate := touch - dir_in * (FLARE_LEN + glide_len)
 		gate.y = map.sea_y + APPROACH_UP
-		var over := gate - dir_in * 160.0
-		over.y = maxf(cruise_y, gate.y)
+		# Down to the gate from the cruise no steeper than ~6 degrees.
+		var over_y := maxf(cruise_y, gate.y)
+		var over := gate - dir_in * maxf(900.0, (over_y - gate.y) / 0.1 + 300.0)
+		over.y = over_y
 		var top := start.lerp(over, 0.5)
 		top.y = cruise_y
-		path.append(_leg(top, AIR_SPEED, "air"))
-		path.append(_leg(over, AIR_SPEED, "air"))
-		path.append(_leg(gate, AIR_SPEED * 0.6, "air"))
-		path.append(_leg(touch, AIR_SPEED * 0.4, "air"))
-		path.append(_leg(stop, RUN_SPEED * 0.6, "water"))
-		path.append(_leg(dest, TAXI_SPEED, "water"))
+		# Flown there as a pilot would: banked turns at her rate of turn, then
+		# onto the approach line from well out, lined up by the gate.
+		var h0 := float(s.heading) if air.size() < 2 else _yaw_of((air[-1].p as Vector3) - (air[-2].p as Vector3))
+		air.append_array(_steer_path(air[-1].p, h0, float(air[-1].v), [{"p": top, "v": V_AIR}, {"p": over, "v": V_AIR}], gate, dir_in))
+		air.append({"p": gate, "v": V_APPROACH})
+		for u: float in [0.5]:
+			var q := gate.lerp(touch - dir_in * FLARE_LEN, u)
+			air.append({"p": q, "v": V_APPROACH})
+		for u: float in [1.0, 0.75, 0.55, 0.38, 0.24, 0.12, 0.05, 0.0]:
+			var q := touch - dir_in * FLARE_LEN * u
+			q.y = map.sea_y + 0.22 + (FLARE_UP - 0.22) * pow(u, 1.8)
+			air.append({"p": q, "v": lerpf(V_TOUCH, V_APPROACH - 1.0, u)})
+		_lay_air(path, air)
+		# On the water: her way runs off fast at first (the water's drag grows
+		# as the square of her speed), then she settles off the step.
+		var mid := touch.lerp(stop, 0.55)
+		mid.y = map.sea_y
+		path.append(_leg(mid, V_TOUCH, 8.0, "water"))
+		path.append(_leg(stop, 8.0, V_TAXI, "water"))
+		path.append(_leg(dest, V_TAXI, 0.6, "water"))
 	else:
 		# Off the map (a mainland run): out at cruise height.
 		var out := dest
 		out.y = maxf(cruise_y, dest.y)
-		path.append(_leg(out, AIR_SPEED, "air"))
+		var h0 := float(s.heading) if air.size() < 2 else _yaw_of((air[-1].p as Vector3) - (air[-2].p as Vector3))
+		air.append_array(_steer_path(air[-1].p, h0, float(air[-1].v), [{"p": out, "v": V_AIR}], Vector3.ZERO, Vector3.ZERO))
+		air.append({"p": out, "v": V_AIR})
+		_lay_air(path, air)
 	s.path = path
 	s.leg = 0
 
-func _leg(p: Vector3, v: float, mode: String) -> Dictionary:
-	return {"p": p, "v": v, "mode": mode}
+## Points round a turning circle from `p`, heading `h`, until she faces `dir`
+## (none when she already does).
+func _turn_arc(p: Vector3, h: float, dir: Vector3) -> Array:
+	var want := atan2(-dir.x, -dir.z)
+	var turn := wrapf(want - h, -PI, PI)
+	if absf(turn) < 0.2: return []
+	var sgn := signf(turn)
+	var fwd := Vector3(-sin(h), 0.0, -cos(h))
+	# Left turn (heading up) about a centre on her left.
+	var left := Vector3(-cos(h), 0.0, sin(h))
+	var c := p + left * sgn * TAXI_TURN_R
+	var n := maxi(int(absf(turn) / 0.35), 2)
+	var out: Array = []
+	for i in range(1, n + 1):
+		var a := turn * float(i) / float(n)
+		var r := (p - c).rotated(Vector3.UP, a)
+		var q := c + r
+		q.y = map.sea_y
+		out.append(q)
+	return out
+
+func _leg(p: Vector3, v0: float, v1: float, mode: String) -> Dictionary:
+	return {"p": p, "v0": v0, "v1": v1, "mode": mode}
+
+## The air points as legs.
+func _lay_air(path: Array, pts: Array) -> void:
+	for i in range(1, pts.size()):
+		path.append(_leg(pts[i].p, float(pts[i - 1].v), float(pts[i].v), "air"))
+
+static func _yaw_of(d: Vector3) -> float:
+	return atan2(-d.x, -d.z)
+
+## Her way through the air from `p` (heading `h`, `v` m/s) by `targets`
+## ({p, v}) and then, when `line_dir` is given, onto the line through
+## `line_at` along it, as points every STEER_STEP m: she turns no faster than
+## a BANK_TURN bank allows at her speed, climbs or sinks no steeper than
+## STEER_SLOPE, and joins the line by a point running ahead of her on it. If
+## she comes abreast of `line_at` off the line, she goes out and round again.
+## The list ends abreast of `line_at` (or at the last target).
+func _steer_path(p: Vector3, h: float, v: float, targets: Array, line_at: Vector3, line_dir: Vector3) -> Array:
+	var out: Array = []
+	var i := 0
+	var go_round := Vector3.INF
+	var side := Vector3(-line_dir.z, 0.0, line_dir.x)
+	for _n in 3000:
+		var tgt: Vector3
+		var tv := V_AIR
+		if i < targets.size():
+			tgt = targets[i].p
+			tv = float(targets[i].v)
+			if Vector2(tgt.x - p.x, tgt.z - p.z).length() < STEER_REACH:
+				i += 1
+				continue
+		elif line_dir != Vector3.ZERO:
+			var rel := Vector3(p.x - line_at.x, 0.0, p.z - line_at.z)
+			var along := rel.dot(line_dir)
+			var off := rel.dot(side)
+			if go_round.is_finite():
+				tgt = go_round
+				if Vector2(tgt.x - p.x, tgt.z - p.z).length() < STEER_REACH * 1.5: go_round = Vector3.INF
+			elif along > -STEER_STEP:
+				var lined := absf(off) < 25.0 and Vector3(-sin(h), 0.0, -cos(h)).dot(line_dir) > 0.95
+				if lined: break
+				go_round = line_at - line_dir * 1100.0 + side * signf(off + 0.01) * 300.0
+				go_round.y = line_at.y + 30.0
+				continue
+			else:
+				tgt = line_at + line_dir * minf(along + 280.0, 0.0) - side * off * 0.15
+				tgt.y = line_at.y
+				tv = V_APPROACH
+		else:
+			break
+		var want := atan2(-(tgt.x - p.x), -(tgt.z - p.z))
+		var turn := STEER_STEP * 9.81 * tan(BANK_TURN) / (v * v)
+		h = wrapf(h + clampf(wrapf(want - h, -PI, PI), -turn, turn), -PI, PI)
+		v = move_toward(v, tv, 0.5 * STEER_STEP / maxf(v, 1.0))
+		p += Vector3(-sin(h), 0.0, -cos(h)) * STEER_STEP
+		p.y += clampf(tgt.y - p.y, -STEER_SLOPE * STEER_STEP, STEER_SLOPE * STEER_STEP)
+		# Never down into the land under her.
+		p.y = maxf(p.y, map.ground_y(p.x, p.z) + 30.0)
+		out.append({"p": p, "v": v})
+	return out
 
 ## The slipway whose buoys a point on the water is at, 0 none.
 func _dock_under(p: Vector3) -> int:
@@ -248,7 +400,8 @@ func cruise_height(a: Vector3, b: Vector3) -> float:
 		top = maxf(top, map.ground_y(p.x, p.z))
 	return maxf(top + 60.0, map.sea_y + 90.0)
 
-## One step along the path's legs.
+## One step along the path's legs, at each leg's speed (v^2 eased from v0
+## to v1 with distance along it), her heading turning to the way she goes.
 func _fly(s: Dictionary, days: float, landed: Array) -> void:
 	var path: Array = s.get("path", [])
 	if path.is_empty():
@@ -257,27 +410,58 @@ func _fly(s: Dictionary, days: float, landed: Array) -> void:
 	var left := days
 	var leg := int(s.leg)
 	var p: Vector3 = s.pos
-	while left > 0.0 and leg < path.size():
+	var from: Vector3 = s.get("leg_at", p)
+	var v := 0.0
+	var vy := 0.0
+	var guard := 0
+	while left > 0.0 and leg < path.size() and guard < 400:
+		guard += 1
 		var L: Dictionary = path[leg]
 		var to: Vector3 = L.p
+		var v0 := float(L.get("v0", float(L.get("v", 0.0)) / MS))
+		var v1 := float(L.get("v1", v0))
+		var span := maxf(from.distance_to(to), 0.01)
 		var d := p.distance_to(to)
-		var go := float(L.v) * left
+		var u := clampf(1.0 - d / span, 0.0, 1.0)
+		v = maxf(sqrt(maxf(lerpf(v0 * v0, v1 * v1, u), 0.0)), 0.3)
+		var wet := String(L.mode) != "air"
+		if wet != bool(s.get("on_water", wet)) and String(L.mode) != "slip":
+			print("seaplane %d %s at (%.0f, %.0f) %.1f m/s, day %.2f" % [int(s.id), "alights" if wet else "off the water", p.x, p.z, v, float(sim.day)])
+		s.on_water = wet
+		# A few metres at a time, so the speed follows the leg's.
+		var go := minf(v * MS * left, 12.0)
 		var flat := Vector2(to.x - p.x, to.z - p.z)
-		if flat.length() > 2.0 and String(L.mode) != "slip":
-			var want := atan2(-flat.x, -flat.y)
-			s.heading = rotate_toward(float(s.heading), want, TURN * 1.6 * left)
-		s.on_water = String(L.mode) != "air"
+		if d > 0.01: vy = (to.y - p.y) / d * v
+		if String(L.mode) != "slip" and Vector2(to.x - from.x, to.z - from.z).length() > 0.5:
+			# Her heading eased through the path's corners: halfway between this
+			# leg's way and the last one's where it starts, this leg's at its
+			# middle, halfway to the next one's at its end.
+			var here := atan2(-(to.x - from.x), -(to.z - from.z))
+			var prev := float(s.get("last_way", here))
+			var next := here
+			if leg + 1 < path.size():
+				var n2: Vector3 = path[leg + 1].p
+				if Vector2(n2.x - to.x, n2.z - to.z).length() > 0.5: next = atan2(-(n2.x - to.x), -(n2.z - to.z))
+			var want := lerp_angle(lerp_angle(prev, here, 0.5), here, u * 2.0) if u < 0.5 else lerp_angle(here, lerp_angle(here, next, 0.5), (u - 0.5) * 2.0)
+			s.heading = wrapf(rotate_toward(float(s.heading), want, HEAD_RATE * go / v), -PI, PI)
 		if go >= d:
+			if Vector2(to.x - from.x, to.z - from.z).length() > 0.5: s.last_way = atan2(-(to.x - from.x), -(to.z - from.z))
 			p = to
-			left -= d / maxf(float(L.v), 1.0)
+			left -= d / (v * MS)
 			leg += 1
+			from = to
 		else:
 			p = p.move_toward(to, go)
-			left = 0.0
+			left -= go / (v * MS)
 	s.pos = p
 	s.leg = leg
+	s.leg_at = from
+	s.v = v
+	s.vy = vy
 	if leg >= path.size():
 		s.path = []
+		s.v = 0.0
+		s.vy = 0.0
 		s.on_water = int(s.dest_dock) != 0
 		landed.append([s, int(s.dest_dock)])
 
@@ -292,12 +476,9 @@ func _settle(s: Dictionary, d: int) -> void:
 	super(s, d)
 	s.path = []
 	s.leg = 0
+	# She lies to her buoy heading as she came in (her next trip's taxi swings
+	# her round).
 	s.on_water = d != 0
-	if d != 0:
-		var m := mooring(d)
-		if not m.is_empty():
-			var o: Vector3 = -(m.out as Vector3)
-			s.heading = atan2(-o.x, -o.z)
 
 ## --- The mail -------------------------------------------------------------------
 

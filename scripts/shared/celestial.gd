@@ -90,14 +90,15 @@ var _yaw := atan2(20.0, 12.0)
 ## the source put it (`--classic-orbit`, the studies, the captures).
 var room_yaw := 0.0
 ## How deep the sun may sink (sun height under the horizon), or 0 for no floor
-## (a full night, the isles' and studies' own). Endless flight's day cycle
-## (scripts/endless/day_cycle.gd) sets it, so night is only a blue hour: the
+## (a full night, the isles' and studies' own). Endless flight's --night=0
+## sets it, so night is only a blue hour: the
 ## sun goes down as ever, then eases toward this depth instead of falling to
 ## the bottom of its ring, and runs along under the horizon at it, keeping
 ## its ring's bearing, to where it rises (as the sun does on a midsummer
 ## night in the far north). The ring's own height is unchanged above the
 ## horizon, so a day's light is as it was.
 var night_floor := 0.0
+var flight_twilight := false
 ## The blue hour (with a night floor): as the sun sinks from BLUE_E.x to .y
 ## (the floor's depth), after the afterglow's rose, the sky turns a deep
 ## clear blue (BLUE_UP overhead, BLUE_DOWN low) instead of going on to the
@@ -274,6 +275,10 @@ const GOLDEN_E := Vector2(0.42, 0.14)
 ## takes more of the sky behind each pixel and more of the sun's scatter
 ## (scripts/endless/endless_look.gd `_haze`). --haze-sun=0 turns it off.
 static var haze_sun := _arg_float("--haze-sun=", 1.0)
+
+## Clear mornings can have daylight blue above a still low, warm key.
+## Keep the transition at sunrise and the normal sunset when time runs.
+var dawn_clarity := clampf(_arg_float("--dawn-clarity=", 0.0),0.0,1.0)
 ## Backlight: grass tips and spruce silhouettes seen against a low sun glow
 ## in its colour (shaders/backlight.gdshaderinc). zs_backlight follows
 ## golden hour (GOLDEN_E, clear sky, light follow) times --backlight=X
@@ -418,13 +423,16 @@ func update_rig() -> void:
 	sun_height = e
 	var day := smoothstep(-0.06, 0.28, e)
 	daylight = day
-	var blue := smoothstep(BLUE_E.x, BLUE_E.y, e) if night_floor > 0.0 else 0.0
+	var blue := smoothstep(BLUE_E.x, BLUE_E.y, e) if night_floor > 0.0 or flight_twilight else 0.0
+	# Aurora scheduling uses the depth of night, even after twilight ends.
 	blue_hour = blue
+	if flight_twilight: blue *= 1.0 - smoothstep(0.09,0.35,-e)
 	# (The land's night fill keeps the whole night's: the blue hour's sky
 	# lights it as the night's would.)
 	var night_full := 1.0 - smoothstep(-0.16, 0.02, e)
 	var night := night_full * (1.0 - BLUE_NIGHT * blue)
-	var warmth := exp(-e * e / (2.0 * 0.13 * 0.13))
+	var clarity := dawn_clarity * smoothstep(0.0,0.11,e) if phase < 0.5 else 0.0
+	var warmth := exp(-e * e / (2.0 * 0.13 * 0.13)) * (1.0-clarity)
 	# A low sun stays a strong key down to the horizon (golden hour's long
 	# light) and goes out over the last degree or two.
 	var sun_energy := 3.4 * smoothstep(-0.035, 0.05, e) * (0.68 + 0.32 * smoothstep(0.08, 0.45, e))
@@ -440,7 +448,7 @@ func update_rig() -> void:
 	var autumn_lit := autumn * lerpf(1.0, NIGHT_AUTUMN, dark)
 	var moon_tint := _rgb(MOON_TINT[0]).lerp(_rgb(MOON_TINT[1]), moon_lit)
 	var tint := look.rgb("sun").lerp(Vector3(1, 0.97, 0.9), smoothstep(0.35, 0.9, e) * 0.5)
-	tint = _rgb("ff6222").lerp(_rgb("ffb45c"), smoothstep(-0.02, 0.1, e)).lerp(tint, smoothstep(0.1, 0.4, e))
+	tint = _rgb("ff6222").lerp(_rgb("ffb45c"), smoothstep(-0.02, 0.1, e)).lerp(tint, smoothstep(0.1, 0.4, e + 0.21 * clarity))
 	# Golden hour (a low sun, up, under a clear sky): with light follow on, the
 	# sun's hue deepens past the reference's (GOLDEN_DEEPEN) and the key grows
 	# (GOLDEN_KEY_LIFT) as the fill and rim ease off, so the low sun leads.
@@ -451,7 +459,7 @@ func update_rig() -> void:
 	var deepen := _vpow(_lean(_hue(tint) / REF_SUN_HUE), GOLDEN_DEEPEN * golden_f * follow)
 	tint = _hue_keep(tint, deepen)
 	var sun_tint := tint
-	var key_direction := _lifted(sun)
+	var key_direction := _lifted(sun, clarity)
 	var energy := sun_energy
 	if moon_energy > sun_energy:
 		key_direction = moon
@@ -656,10 +664,12 @@ func _aurora_target() -> float:
 
 ## The key light's direction for a sun at `sun`: raised near the horizon by
 ## KEY_LIFT, keeping its bearing.
-func _lifted(sun: Vector3) -> Vector3:
+func _lifted(sun: Vector3, clarity: float) -> Vector3:
 	var flat := Vector2(sun.x, sun.z).length()
 	if flat < 0.0001: return sun
-	var height := sun.y + KEY_LIFT * (1.0 - smoothstep(KEY_LIFT_E.x, KEY_LIFT_E.y, sun.y))
+	# Raise the clear morning key enough to catch the faces of the
+	# grassy slopes while the reflected disc stays low over the water.
+	var height := sun.y + (KEY_LIFT + 0.115 * clarity) * (1.0 - smoothstep(KEY_LIFT_E.x, KEY_LIFT_E.y, sun.y))
 	return Vector3(sun.x / flat * sqrt(maxf(0.0, 1.0 - height * height)), height, sun.z / flat * sqrt(maxf(0.0, 1.0 - height * height))).normalized()
 
 ## The sun's direction `sun` under the night floor: its height eased (a
@@ -715,21 +725,41 @@ var _meteor_window := -1
 var _meteor_start := Vector3.ZERO
 var _meteor_tangent := Vector3.ZERO
 var _meteor_fires := false
-func sample_sky_motion(time: float) -> void:
-	var window := floori(time/5.0)
+var _meteor_delay := 0.0
+var _meteor_active := true
+
+func sample_sky_motion(time: float, flight_seed: int = -1) -> void:
+	var flight := flight_seed != -1
+	var span := 18.0 if flight else 5.0
+	var window := floori(time/span)
 	if window != _meteor_window:
 		_meteor_window = window
 		var rng := RandomNumberGenerator.new()
-		rng.seed = window*7919+19237
+		rng.seed = window*7919+19237 + (flight_seed*1031 if flight else 0)
 		_meteor_fires = rng.randf()>0.45
-		_meteor_start = Vector3(rng.randf()-0.5,rng.randf_range(-0.35,0.5),rng.randf()-0.5).normalized()
-		_meteor_tangent = _meteor_start.cross(Vector3(rng.randf()-0.5,rng.randf()-0.5,rng.randf()-0.5)).normalized()
-	var progress := (time-window*5.0)/0.9
+		if flight:
+			# A short descending arc, fixed to the sky rather than the camera.
+			_meteor_delay = rng.randf_range(1.5,span-1.5)
+			var bearing := rng.randf_range(-PI,PI)
+			var elevation := rng.randf_range(0.36,1.1)
+			var horizontal := Vector3(sin(bearing),0.0,cos(bearing))
+			_meteor_start = horizontal*cos(elevation) + Vector3.UP*sin(elevation)
+			var side := horizontal.cross(Vector3.UP) * (-1.0 if rng.randf()<0.5 else 1.0)
+			var down := horizontal*sin(elevation)-Vector3.UP*cos(elevation)
+			_meteor_tangent = (side+down*rng.randf_range(0.25,0.85)).normalized()
+		else:
+			_meteor_start = Vector3(rng.randf()-0.5,rng.randf_range(-0.35,0.5),rng.randf()-0.5).normalized()
+			_meteor_tangent = _meteor_start.cross(Vector3(rng.randf()-0.5,rng.randf()-0.5,rng.randf()-0.5)).normalized()
+	var progress := (time-window*span-_meteor_delay)/0.9
+	# Once the trail has gone, leave the globals at zero until the next event.
+	if flight and (not _meteor_fires or progress<0.0 or progress>=1.0) and not _meteor_active:
+		return
+	_meteor_active = _meteor_fires and progress>=0.0 and progress<1.0
 	meteor = {}
 	var head := Vector3.ZERO
 	var tail := Vector3.ZERO
 	var envelope := 0.0
-	if _meteor_fires and progress<1.0:
+	if _meteor_active:
 		# The streak crosses the room's sky, so it turns with the room.
 		head = (_meteor_start+_meteor_tangent*progress*0.45).normalized().rotated(Vector3.UP,room_yaw)
 		tail = (_meteor_start+_meteor_tangent*maxf(progress-0.22,0.0)*0.45).normalized().rotated(Vector3.UP,room_yaw)

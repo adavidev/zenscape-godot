@@ -47,6 +47,7 @@ const ROWS: Array[Dictionary] = [
 	{"id":"master","label":"Master","slider":true},
 	{"id":"effects","label":"Effects","slider":true},
 	{"id":"ambience","label":"Ambience","slider":true},
+	{"id":"music","label":"Music","slider":true},
 	{"head":"Controls"},
 	{"id":"mouse","label":"Mouse sensitivity","slider":true},
 	{"id":"invert","label":"Invert pitch","opts":["On","Off"]},

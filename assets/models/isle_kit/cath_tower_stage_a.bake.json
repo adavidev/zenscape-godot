@@ -1,0 +1,21 @@
+{
+ "id": "cath_tower_stage_a",
+ "near_tris": 3992,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 33153,
+  "stone": 8313
+ },
+ "code_coarse": {
+  "ivy": 33153,
+  "stone": 8313
+ },
+ "ivy_cards": {
+  "far": 400,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "tower_stage"
+}

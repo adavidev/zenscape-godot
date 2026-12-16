@@ -10,7 +10,7 @@ extends Node3D
 ## people, more squads and landships) comes ashore on the defender's island
 ## and fights the defender's own levy at its town (walkers.gd start_war; both
 ## sides under the AI commanders). The fallen come off each nation's people.
-## F2 starts the next war at once; M shows the world map.
+## F2 starts the next war at once; F4 shows the world map.
 ##
 ## Each town flies its nation's ensign, with its name over it.
 
@@ -149,7 +149,7 @@ func summary() -> String:
 	for e: Dictionary in list:
 		parts.append("%s%s %d" % ["* " if int(e.id) == 0 else "", e.name, people(e)])
 	var next := "war on" if walkers != null and walkers.battle and walkers.war else "next war in %d s" % maxi(int(_t), 0)
-	return "Nations (people): %s   %s   M world map, F2 war now" % ["   ".join(parts), next]
+	return "Nations (people): %s   %s   F4 world map, F2 war now" % ["   ".join(parts), next]
 
 ## The rival towns grow: a house when their people fill the homes, a farm
 ## when food runs short, near the town's middle.
@@ -266,4 +266,4 @@ func _draw_map() -> void:
 	if cam != null:
 		var p := o + Vector2(map.cell_at(cam.global_position)) * k
 		_map_panel.draw_circle(p, 4.0, Color.WHITE)
-	_map_panel.draw_string(font, o + Vector2(8, side - 10), "World map (M)   %s" % (last if last != "" else "peace, for now"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
+	_map_panel.draw_string(font, o + Vector2(8, side - 10), "World map (F4)   %s" % (last if last != "" else "peace, for now"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)

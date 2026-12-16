@@ -173,6 +173,13 @@ static func spruce_g_uniforms(knobs: Dictionary) -> Dictionary:
 		u["spruce_tier2"] = Vector4(knobs.warmlit,knobs.fardab,knobs.dabpx,knobs.dabfrom)
 	return u
 
+## The sprays mesh carries the bough UVs. Keep the older texture studies
+## available for comparisons when explicitly selected.
+static func _spruce_needles_enabled() -> bool:
+	var args := preload("res://scripts/launch_args.gd").user_args()
+	if "--no-spruce-needles" in args or spruce_glb() != SPRUCE_LOOKS["sprays"]: return false
+	return "--spruce-needles" in args or spruce_texture() == 2
+
 ## Puts the painted crown on a crown material; `tint` is the crowns'
 ## instance tint (so the shader can read the grey bake back out of COLOR).
 static func spruce_paint(material: Material, tint: Color) -> void:
@@ -187,6 +194,9 @@ static func spruce_paint(material: Material, tint: Color) -> void:
 	m.set_shader_parameter("spruce_tone2",Vector4(knobs.speck,knobs.floor,knobs.olive,knobs.hemiolive))
 	m.set_shader_parameter("spruce_bake_luma",maxf(tint.get_luminance(),0.001))
 	m.set_shader_parameter("spruce_texture",spruce_texture())
+	if _spruce_needles_enabled():
+		m.set_shader_parameter("spruce_needles",true)
+		m.set_shader_parameter("spruce_detail_map",load("res://assets/textures/spruce_needles.png"))
 	m.set_shader_parameter("spruce_texture_gain",knobs.texgain)
 	m.set_shader_parameter("spruce_value",Vector2(knobs.value,knobs.bfar))
 	var g := spruce_g_uniforms(knobs)
@@ -229,7 +239,13 @@ static func spruce_keys() -> Array:
 static func spruce_mesh(index: int, canopy: bool, material: Material) -> Mesh:
 	var variant: String = SPRUCE[index][0]
 	var part := "canopy b" if canopy and spruce_texture() == 2 else ("canopy" if canopy else "trunk")
-	return _build(spruce_glb(), "%s %s" % [variant, part], spruce_scale(), GREY, material)
+	var mesh := _build(spruce_glb(), "%s %s" % [variant, part], spruce_scale(), GREY, material)
+	if not canopy and _spruce_needles_enabled():
+		var bark := mesh.surface_get_material(0) as ShaderMaterial
+		if bark != null:
+			bark.set_shader_parameter("spruce_bark",true)
+			bark.set_shader_parameter("spruce_detail_map",load("res://assets/textures/spruce_bark.png"))
+	return mesh
 
 ## True when the picked look carries a far level of detail ("<variant> canopy far").
 static func spruce_has_far() -> bool:
@@ -304,6 +320,27 @@ static func spruce_index(item: Dictionary) -> int:
 		if roll <= 0.0: return i
 	return 0
 
+## Inside each tier the sprays mesh has a solid cone for distant views.
+## Its vertices share a branch id, with length zero. Store its centre in
+## the unused UV components so it can recede toward even a leaning trunk.
+static func _spruce_cores(arrays: Array, vertices: PackedVector3Array) -> void:
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var bounds := {}
+	var cores := PackedInt32Array()
+	for i in uv2.size():
+		if uv2[i].y > 0.0: continue
+		cores.append(i)
+		var point := Vector2(vertices[i].x,vertices[i].z)
+		var box: Rect2 = bounds.get(uv[i].y,Rect2(point,Vector2.ZERO))
+		bounds[uv[i].y] = box.expand(point)
+	for i in cores:
+		var center: Vector2 = bounds[uv[i].y].get_center()
+		uv[i].x = center.x
+		uv2[i].x = center.y
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+
 static func _build(path: String, node_name: String, scale: Vector3, mode: int, material: Material) -> ArrayMesh:
 	if not _scenes.has(path):
 		var scene: Node = load(path).instantiate()
@@ -319,6 +356,8 @@ static func _build(path: String, node_name: String, scale: Vector3, mode: int, m
 	for i in range(vertices.size()):
 		vertices[i] *= scale
 	arrays[Mesh.ARRAY_VERTEX] = vertices
+	if path == SPRUCE_LOOKS["sprays"] and (node_name.ends_with(" canopy b") or node_name.ends_with(" canopy")) and material is ShaderMaterial and material.get_shader_parameter("spruce_needles") == true:
+		_spruce_cores(arrays,vertices)
 	if arrays[Mesh.ARRAY_NORMAL] != null:
 		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 		for i in range(normals.size()):

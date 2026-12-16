@@ -18,7 +18,8 @@ uniform float baked = 1.0;
 uniform float sway_tall = 4.3;
 
 varying float keep;
-varying vec3 far_foot;
+// Flat: one foot a tree (interpolated, the hash in zs_tree_vary grains).
+varying flat vec3 far_foot;
 
 void vertex() {
 	vec3 foot = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;

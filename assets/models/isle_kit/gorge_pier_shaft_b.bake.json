@@ -1,0 +1,21 @@
+{
+ "id": "gorge_pier_shaft_b",
+ "near_tris": 3989,
+ "far_tris": 1200,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 33895,
+  "stone": 4208
+ },
+ "code_coarse": {
+  "ivy": 33895,
+  "stone": 4208
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2000
+ },
+ "seed": 23,
+ "weathered": 0.6,
+ "piece": "pier_shaft"
+}

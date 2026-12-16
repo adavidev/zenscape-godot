@@ -1,0 +1,21 @@
+{
+ "id": "span_col50_snap_tilt_a",
+ "near_tris": 3793,
+ "far_tris": 900,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 30186,
+  "stone": 2607
+ },
+ "code_coarse": {
+  "ivy": 30186,
+  "stone": 2607
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2398
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "col50_snap_tilt"
+}

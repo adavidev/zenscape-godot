@@ -53,7 +53,7 @@ extends Node3D
 ## tools/islandgen/worldgen.js): island clusters far apart over open sea, each
 ## a nation (scripts/city/nations.gd) in one of two blocs. Your town is on
 ## nation 0's islands; each rival has its own town, and nations of opposite
-## blocs land armies on each other's shores now and then. M shows the world
+## blocs land armies on each other's shores now and then. F4 shows the world
 ## map, F2 starts the next war; --war-now (one in 5 s), --no-wars, --raids
 ## (the old raids too). --load-times prints the slow steps of the start.
 
@@ -165,15 +165,17 @@ func _ready() -> void:
 	var given := " ".join(LaunchArgs.user_args())
 	if "--tour" in given and not "--hour=" in given: LaunchArgs.defaults.append("--hour=13")
 	# The city's own trades on the engine look (measured on an M5 Air: 22 to
-	# 29 fps): no MSAA, no clouds (none in view from the city camera), a 2048
-	# shadow map. Named flags win.
+	# 29 fps): no MSAA and a 2048 shadow map. Named flags win. David's clouds
+	# (formations, lit fringes, sunbeams, their shadows sweeping the island
+	# and the sea) stay on, so his sky shows in the city; --no-clouds to trade
+	# them for frame time.
 	# A slow frame runs up to 8 physics steps by default, and the fleet's step
 	# (its sea reads) is heavy: on the M5 Air a slow frame made the next one
 	# slower. Two at most (--physics-steps=N); the sim slows a little instead.
 	Engine.max_physics_steps_per_frame = 2
 	for a: String in OS.get_cmdline_user_args():
 		if a.begins_with("--physics-steps="): Engine.max_physics_steps_per_frame = clampi(int(a.get_slice("=", 1)), 1, 8)
-	for d: String in ["--msaa=0", "--no-clouds", "--shadow-size=2048"]:
+	for d: String in ["--msaa=0", "--shadow-size=2048"]:
 		if not d.get_slice("=", 0) in given: LaunchArgs.defaults.append(d)
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH
@@ -201,97 +203,63 @@ func _ready() -> void:
 		elif a.begins_with("--shots="):
 			_tour_dir = a.get_slice("=", 1)
 			DirAccess.make_dir_recursive_absolute(_tour_dir)
+	_lap("")
 	map = IslandMap.load_file(path)
-	_lap('map = IslandMap.load_file(path)')
+	_lap("island.json")
 	if map == null:
 		push_error("island city: no island at %s (bake one: node run.mjs <seed> assets/islands/test_island)" % path)
 		return
 	sim = CitySim.new(map)
 	if not map.nations.is_empty(): sim.region = map.nation_rect(0)
-	_lap('sim = CitySim.new(map)')
 	_build_world(plain)
-	_lap('_build_world(plain)')
+	_lap("world")
 	view = CityView.new()
-	_lap('view = CityView.new()')
 	view.name = "City"
-	_lap("view.name = 'City'")
 	add_child(view)
-	_lap('add_child(view)')
 	view.setup(sim)
-	_lap('view.setup(sim)')
 	_hook_dresser()
-	_lap('_hook_dresser()')
 	streets = StreetNet.new(sim)
-	_lap('streets = StreetNet.new(sim)')
 	sim.set_meta("streets", streets)
-	_lap("sim.set_meta('streets', streets)")
 	street_view = StreetView.new()
-	_lap('street_view = StreetView.new()')
 	street_view.name = "Streets"
-	_lap("street_view.name = 'Streets'")
 	add_child(street_view)
-	_lap('add_child(street_view)')
 	street_view.setup(streets)
-	_lap('street_view.setup(streets)')
 	cover = IslandCover.new()
-	_lap('cover = IslandCover.new()')
 	add_child(cover)
-	_lap('add_child(cover)')
 	cover.setup(map, sim, streets, look, land != null)
-	_lap('cover.setup(map, sim, streets, look, lan')
+	_lap("cover")
 	fleet = Airships.new(sim)
-	_lap('fleet = Airships.new(sim)')
 	sim.set_meta("airships", fleet)
-	_lap("sim.set_meta('airships', fleet)")
 	var av := AirshipView.new()
-	_lap('var av := AirshipView.new()')
 	av.name = "Airships"
-	_lap("av.name = 'Airships'")
 	add_child(av)
-	_lap('add_child(av)')
 	av.setup(fleet)
-	_lap('av.setup(fleet)')
 	seaplanes = Seaplanes.new(sim)
-	_lap('seaplanes = Seaplanes.new(sim)')
 	sim.set_meta("seaplanes", seaplanes)
-	_lap("sim.set_meta('seaplanes', seaplanes)")
 	sim.set_meta("transit", Transit.new([fleet, seaplanes]))
-	_lap("sim.set_meta('transit', Transit.new([fle")
 	seaplane_view = SeaplaneView.new()
-	_lap('seaplane_view = SeaplaneView.new()')
 	seaplane_view.name = "Seaplanes"
-	_lap("seaplane_view.name = 'Seaplanes'")
 	add_child(seaplane_view)
-	_lap('add_child(seaplane_view)')
 	var sea_obj: RefCounted = look.get("water") if look != null else null
-	_lap("var sea_obj: RefCounted = look.get('wate")
 	var sea_fn := Callable()
-	_lap('var sea_fn := Callable()')
 	if sea_obj != null and sea_obj.has_method("height_at"):
 		sea_fn = func(x: float, z: float) -> float: return map.sea_y + sea_obj.height_at(x, z)
 	seaplane_view.setup(seaplanes, sea_fn)
-	_lap('seaplane_view.setup(seaplanes, sea_fn)')
+	if sea_obj != null and sea_obj.get("material") is ShaderMaterial: seaplane_view.sea_material = sea_obj.material
 	harbours = Harbours.new(sim)
-	_lap('harbours = Harbours.new(sim)')
 	harbours.sync = DisplayServer.get_name() == "headless" or "--days=" in " ".join(args)
-	_lap('harbours.sync = DisplayServer.get_name()')
 	sim.set_meta("harbours", harbours)
-	_lap("sim.set_meta('harbours', harbours)")
 	var hv := HarbourView.new()
-	_lap('var hv := HarbourView.new()')
 	hv.name = "Harbours"
-	_lap("hv.name = 'Harbours'")
 	add_child(hv)
-	_lap('add_child(hv)')
 	hv.setup(harbours, look.water if look != null else null)
-	_lap('hv.setup(harbours, look.water if look !=')
 	if "--no-harbour-view" in args: hv.visible = false   # debug: hide the harbour pieces, keep the land
-	_lap("if '--no-harbour-view' in args: hv.visib")
 	if not "--empty" in args: starter_town()
+	_lap("starter town")
 	if not map.nations.is_empty() and not "--empty" in args: _build_rivals()
-	_lap("if not '--empty' in args: starter_town()")
+	_lap("rival towns")
 	if not "--no-villagers" in args: _hook_villagers()
-	_lap("if not '--no-villagers' in args: _hook_v")
+	_lap("villagers")
 	if not "--no-lights" in args:
 		lights = BuildingLights.new(sim)
 		view.lights = lights.lights
@@ -299,41 +267,28 @@ func _ready() -> void:
 		if look != null and look.get("celestial") != null:
 			lights.hour = func() -> float: return float(look.celestial.phase)
 	_sky_town = "--sky=town" in args and look != null and look.get("cycle") != null
-	_lap("_sky_town = '--sky=town' in args and loo")
 	_build_camera()
-	_lap('_build_camera()')
 	fly = FlyMode.new()
-	_lap('fly = FlyMode.new()')
 	fly.name = "Fly"
-	_lap("fly.name = 'Fly'")
 	add_child(fly)
-	_lap('add_child(fly)')
 	fly.setup(map)
-	_lap('fly.setup(map)')
 	helm = AirshipPilot.new()
-	_lap('helm = AirshipPilot.new()')
 	helm.name = "Helm"
-	_lap("helm.name = 'Helm'")
 	add_child(helm)
-	_lap('add_child(helm)')
 	helm.setup(map)
-	_lap('helm.setup(map)')
 	if not "--no-ships" in args: _build_navy()
-	_lap("if not '--no-ships' in args: _build_navy")
+	_lap("navy")
 	_build_hud()
-	_lap('_build_hud()')
 	if not "--no-walkers" in args: _build_walkers(args)
+	_lap("walkers")
 	if not map.nations.is_empty(): _build_nations(args)
-	_lap("if not '--no-walkers' in args: _build_wa")
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
 		sim.step(minf(days, 0.01))
 		days -= 0.01
 	harbours.sync = false
-	_lap('harbours.sync = false')
 	# The harbour's boats lie alongside its quays from the start.
 	if navy != null: print("island city: %d boats alongside" % navy.fill_quays(true))
-	_lap("if navy != null: print('island city: %d ")
 	print("island city: %dx%d cells at %.0f m, %d plots, ground %s, look %s" % [map.width, map.height, map.cell_size, map.plots.size(), "LandStream" if land != null else "stand-in mesh", "plain" if look == null else "EndlessLook"])
 
 var _lap_t := 0
@@ -459,6 +414,7 @@ func _build_walkers(args: PackedStringArray) -> void:
 	if not map.nations.is_empty(): walkers.land_box = map.nation_rect(0)
 	var centre: Vector3 = cam.pivot if town_centre.x < 0 else map.world_at(town_centre)
 	walkers.setup(map, sim, cam, centre)
+	walkers.view = view
 	var layer := CanvasLayer.new()
 	layer.layer = 0
 	add_child(layer)
@@ -485,6 +441,14 @@ func _build_walkers(args: PackedStringArray) -> void:
 	# --battle: two AI armies fight it out (F2 starts or stops one), and the
 	# camera follows the fighting (F3 lets go or follows again).
 	if "--battle" in args: walkers.start_battle()
+	# The army's troop-carrier airship at her mast by the town (--no-troopship);
+	# --carrier-demo runs her through an island hop on her own, the camera after her.
+	if not "--no-troopship" in args:
+		var ship: Dictionary = walkers.carriers.spawn_at_mast()
+		print("island city: a troopship at her mast, %s" % str(ship.pos))
+		if "--carrier-demo" in args:
+			walkers.carriers.demo = true
+			walkers.carriers.follow = true
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -1010,7 +974,7 @@ func _place_near(kind: String, at: Vector2i, reach: int) -> Dictionary:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if sim == null: return
-	if nations != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_M:
+	if nations != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F4:
 		nations.toggle_map()
 		get_viewport().set_input_as_handled()
 		return
@@ -1043,8 +1007,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if _flying() or _at_helm() or _at_ship(): return
 	# With no tool in hand, the mouse commands the walkers.
 	if walkers != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F3:
-		_battle_cam = not _battle_cam
-		_say("Battle camera follows the fighting" if _battle_cam else "Battle camera let go")
+		if walkers.battle or not walkers.carriers.follow:
+			_battle_cam = not _battle_cam
+			_say("Battle camera follows the fighting" if _battle_cam else "Battle camera let go")
+		if not walkers.battle and walkers.carriers.demo:
+			walkers.carriers.follow = not walkers.carriers.follow
+			_say("Camera follows the troopship" if walkers.carriers.follow else "Camera let go of the troopship")
 		return
 	if walkers != null and tool == "" and not demolishing and walkers.handle(e): return
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -1157,6 +1125,11 @@ func _process(delta: float) -> void:
 		var to: Vector3 = walkers.hot
 		cam.pivot = cam.pivot.lerp(Vector3(to.x, cam.pivot.y, to.z), k)
 		cam._boom_to = lerpf(cam._boom_to, 230.0, k * 0.5)
+	elif walkers != null and walkers.carriers.follow and not walkers.carriers.list.is_empty() and cam.current:
+		var k := clampf(delta * 0.6, 0.0, 1.0)
+		var to: Vector3 = walkers.carriers.list[0].pos
+		cam.pivot = cam.pivot.lerp(Vector3(to.x, cam.pivot.y, to.z), k)
+		cam._boom_to = lerpf(cam._boom_to, 160.0, k * 0.5)
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	if seaplane_view != null: seaplane_view.eye = eye
@@ -1743,7 +1716,7 @@ func _update_hud() -> void:
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
-		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, F2 AI battle, F3 battle camera" % walkers.summary()
+		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, F2 AI battle, F3 battle camera" % walkers.summary()
 	if nations != null: _hud.text += "\n" + nations.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():

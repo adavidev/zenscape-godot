@@ -402,42 +402,117 @@ func step(delta: float, events: Dictionary) -> void:
 	if travel.length() > 30.0: travel = Vector3.ZERO
 	_last = p
 	_spray_step(p,ahead,right,speed,travel)
+	_passers_step()
 	_marks_step(delta,p,ahead,right,speed,travel)
 	_screen_step(delta,p,speed)
 	_sound_step(delta)
 	_hum = clampf(spray+maxf(tips.x,tips.y)*0.5,0.0,1.0)
 
-## The running spray under the plane: on the water under its tail.
-func _spray_step(p: Vector3, ahead: Vector3, right: Vector3, speed: float, travel: Vector3) -> void:
-	var s := snappedf(spray,0.02)
-	var running := spray > 0.004
-	for e: GPUParticles3D in [_tail,_fan,_mist]:
+## The running spray under the plane: on the water under its tail. `sp`, `lv`
+## and `emitters` (tail, fan, mist) another passer's spray, water level and
+## emitters (`_passers_step`); the plane's by default.
+func _spray_step(p: Vector3, ahead: Vector3, right: Vector3, speed: float, travel: Vector3, sp := NAN, lv := NAN, emitters: Array = []) -> void:
+	if is_nan(sp): sp = spray
+	if is_nan(lv): lv = level
+	var tail: GPUParticles3D = emitters[0] if not emitters.is_empty() else _tail
+	var fan_e: GPUParticles3D = emitters[1] if not emitters.is_empty() else _fan
+	var mist: GPUParticles3D = emitters[2] if not emitters.is_empty() else _mist
+	var s := snappedf(sp,0.02)
+	var running := sp > 0.004
+	for e: GPUParticles3D in [tail,fan_e,mist]:
 		if running and not e.emitting: e.emitting = true
 		elif not running and e.emitting: e.emitting = false
 	if not running: return
 	var span := WorldScale.span
-	var foot := Vector3(p.x,level,p.z)-ahead*span*0.3
-	_tail.global_position = foot
-	_fan.global_position = foot+ahead*span*0.25
-	_mist.global_position = foot
-	var water_y := level
+	var foot := Vector3(p.x,lv,p.z)-ahead*span*0.3
+	tail.global_position = foot
+	fan_e.global_position = foot+ahead*span*0.25
+	mist.global_position = foot
+	var water_y := lv
 	var back := clampf(speed/40.0,0.4,1.6)
-	_params(_tail,{"rate":clampf(s*1.3,0.0,1.0),"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
+	_params(tail,{"rate":clampf(s*1.3,0.0,1.0),"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
 		"carry":Vector2(0.25,0.55),"up_speed":Vector2(1.0,3.0+11.0*s*s),"side_speed":Vector2(0.0,0.6+1.6*s),
 		"back_speed":Vector2(0.0,2.0*back),"strength":0.6+0.5*s,"box":Vector3(0.12+0.12*s,0.05,0.3)*span,
 		"size_range":Vector2(0.012,0.035)*(0.8+0.6*s),"growth":0.3,"drag":0.4,"gravity":9.8,"buoyancy":0.0,
 		"stretch":0.03,"water_y":water_y})
 	var fan := smoothstep(0.15,0.8,s)
-	_params(_fan,{"rate":fan,"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
+	_params(fan_e,{"rate":fan,"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
 		"carry":Vector2(0.45,0.7),"up_speed":Vector2(1.0,2.0+5.0*s),"side_speed":Vector2(2.0,4.0+8.0*s),
 		"back_speed":Vector2(0.0,1.5),"strength":0.6+0.5*s,"box":Vector3(0.3,0.03,0.25)*span,
 		"size_range":Vector2(0.01,0.03),"growth":0.3,"drag":0.7,"gravity":9.8,"buoyancy":0.0,
 		"stretch":0.03,"water_y":water_y})
-	_params(_mist,{"rate":clampf(pow(s,0.8)*1.1,0.0,1.0),"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
+	_params(mist,{"rate":clampf(pow(s,0.8)*1.1,0.0,1.0),"travel":travel,"ahead":ahead,"right":right,"plane_speed":speed,
 		"carry":Vector2(0.35,0.6),"up_speed":Vector2(0.8,2.0+5.0*s),"side_speed":Vector2(0.3,1.5+3.0*s),
 		"back_speed":Vector2(0.0,1.0),"strength":1.0,"box":Vector3(0.3,0.1,0.4)*span,
 		"size_range":Vector2(0.2,0.45)*(0.6+0.9*s)*span*0.5,"growth":3.5,"drag":1.2,"gravity":1.5,"buoyancy":0.9,
 		"stretch":0.0,"water_y":water_y-2.0})
+
+## Others flying past (scripts/endless/passers.gd: the ghost line's ghost):
+## low and fast over any water they throw a rooster tail and lay foam and
+## belly rings, on the plane's terms. Nothing else: no cushion, wingtips,
+## sound, screen or splash events. One set of emitters, made the first time,
+## for the first passer.
+var _others := {}
+var _other_spray: Array = []
+
+func _passers_step() -> void:
+	var list: Array = _game.passers.list() if on and _game.get("passers") != null else []
+	if list.is_empty():
+		if not _others.is_empty():
+			_others.clear()
+			for e: GPUParticles3D in _other_spray: e.emitting = false
+		return
+	var span := WorldScale.span
+	var reach := REACH*span
+	var cruise: float = _game.plane.cruise()
+	var first := true
+	for o: Dictionary in list:
+		var p: Vector3 = o.position
+		var st: Dictionary = _others.get(o.id,{})
+		if st.is_empty():
+			st = {"laid": 0.0, "last": p, "ring": 0.0}
+			_others[o.id] = st
+		var travel: Vector3 = p-Vector3(st.last)
+		if travel.length() > 30.0: travel = Vector3.ZERO
+		st.last = p
+		var vel: Vector3 = o.velocity
+		var speed := vel.length()
+		var way := Vector3(vel.x,0.0,vel.z)
+		var ahead: Vector3 = way.normalized() if way.length() > 0.5 else Vector3(o.forward.x,0.0,o.forward.z).normalized()
+		if ahead.length() < 0.01: ahead = Vector3.FORWARD
+		var right := ahead.cross(Vector3.UP).normalized()
+		var lv: float = _game.water_at(p)
+		var clear_o := p.y-SkyGlide.SKIM-lv
+		var wet: bool = not bool(o.ground) and clear_o < reach+span and float(_field.height(p.x,p.z)) < lv-0.02
+		var close_o := clampf(1.0-clear_o/reach,0.0,1.0) if wet else 0.0
+		var fast := smoothstep(SPRAY_SPEED.x,maxf(cruise*SPRAY_SPEED.y,SPRAY_SPEED.x+1.0),speed)
+		var sp := pow(close_o,SPRAY_POW)*fast
+		if first:
+			if _other_spray.is_empty() and sp > 0.004:
+				_other_spray = [_emitter(1800,1.2,0,false),_emitter(1400,0.9,0,false),_emitter(700,1.8,1,false)]
+			if not _other_spray.is_empty(): _spray_step(p,ahead,right,speed,travel,sp,lv,_other_spray)
+			first = false
+		if close_o > FOAM_LEAST and speed > SPRAY_SPEED.x:
+			st.laid = float(st.laid)+travel.length()
+			var k := smoothstep(FOAM_LEAST,0.9,close_o)*fast
+			while float(st.laid) >= FOAM_EVERY:
+				st.laid = float(st.laid)-FOAM_EVERY
+				var foot := Vector3(p.x,lv,p.z)-ahead*span*0.4-travel.normalized()*float(st.laid)
+				_lay_foam(foot,ahead,k,0.0,0.6+0.8*close_o)
+				if close_o > 0.3:
+					for side in [-1.0,1.0]:
+						_lay_foam(foot+right*side*span*ARM,ahead,k*0.7,side*ARM_DRIFT*close_o,0.5+0.5*close_o,right)
+		else:
+			st.laid = 0.0
+		st.ring = float(st.ring)-get_process_delta_time()
+		if close_o > RING_BELLY and float(st.ring) <= 0.0:
+			st.ring = RING_EVERY
+			_ring(Vector3(p.x,lv,p.z)-ahead*span*0.2,0.7,smoothstep(RING_BELLY,1.0,close_o))
+	for id: StringName in _others.keys():
+		var alive := false
+		for o: Dictionary in list:
+			if o.id == id: alive = true
+		if not alive: _others.erase(id)
 
 func _tip_step(s: int, tip: Vector3, ahead: Vector3, right: Vector3, speed: float) -> void:
 	var e := _tip[s]

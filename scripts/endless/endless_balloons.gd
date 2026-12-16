@@ -58,6 +58,10 @@ extends Node3D
 ## --balloon-bounce=old the plane turned off the cloth at the touch (the first
 ## bounce), not taken in and thrown out.
 ##
+## A world profile can shape the sightings (WorldProfile `balloons`): Nahanni
+## puts its groups only over its valley floors and lakes, nearer, more often,
+## a few groups up at once, and no fields or odd groups.
+##
 ## The model: art/blender/balloon/balloon_build.py (keep R, MOUTH_Y and
 ## FLOOR_Y on its numbers).
 
@@ -118,6 +122,15 @@ const FADE := 3.0
 ## --balloons-now: each balloon's place ahead of the plane (m ahead, m right)
 ## and its floor over the ground.
 const NOW: Array[Vector3] = [Vector3(320.0,-22.0,11.0),Vector3(430.0,38.0,17.0),Vector3(580.0,-75.0,48.0)]
+## Over placed valleys (the profile's `vale` rows, LandField VALE_ROW floats a
+## row): the floor looked for across the row this far each way at most (m) in
+## VALE_CUTS steps a side, the group's middle within VALE_JITTER of the lowest,
+## and a member pulled in while it stands VALE_RISE m over the middle's land.
+const VALE_ROW := 9
+const VALE_SEEK := 180.0
+const VALE_CUTS := 4
+const VALE_JITTER := 25.0
+const VALE_RISE := 30.0
 
 # --- Fields ---
 ## The mean wait between fields (s, from half to one and a half), and the first.
@@ -341,7 +354,8 @@ const FESTIVAL_WEAR := Vector2(0.2,0.45)
 const PATTERNS := 5
 
 enum { AIR, GROUND, LIFT }
-enum { SOLO, FIELD, ODD }
+## GUEST: one put back by a ghost line (the "Line guests" section).
+enum { SOLO, FIELD, ODD, GUEST }
 
 class Balloon:
 	var root: Node3D
@@ -420,6 +434,10 @@ class Balloon:
 	var site := -1
 	var odd := false
 	var lit := 0.0
+	## Bumped each time it is put (a ghost line tells one life from the
+	## next), and whether a ghost line plays it back now.
+	var life := 0
+	var played := false
 
 ## None at all (--balloons=0, --no-balloons, or the world's `balloons` layer off).
 var enabled := true
@@ -484,6 +502,15 @@ var _caught_b: Balloon
 var _catches := true
 var _seed := 0
 var _odd_tried := false
+## The world profile's `balloons` table (WorldProfile `balloons`): the valley
+## rows groups are put over (empty: anywhere ahead), how far ahead, how many
+## of the groups' may be up when the next comes, the odd groups on or off.
+var _vale := PackedFloat32Array()
+var _appear_at := APPEAR
+var _room := 0
+var _odd_on := true
+## The share of groups whose first balloon is low (the rest: the middle band).
+var _low_first := 1.0
 
 ## Whether to make any: --balloons=0 or --no-balloons none.
 static func wanted() -> bool:
@@ -493,8 +520,18 @@ static func wanted() -> bool:
 	return true
 
 func setup(land_seed: int) -> void:
+	add_to_group(&"line_guests")
 	_rng.seed = hash([land_seed,"balloons"])
 	_seed = land_seed
+	var prof: Dictionary = WorldProfile.current().balloons
+	_vale = prof.get("vale",PackedFloat32Array())
+	_appear_at = prof.get("appear",APPEAR)
+	_gap = float(prof.get("gap",GAP))
+	_room = int(prof.get("room",0))
+	_fields_on = bool(prof.get("fields",true))
+	_odd_on = bool(prof.get("odd",true))
+	_low_first = float(prof.get("low_first",1.0))
+	var first: Vector2 = prof.get("first",FIRST_GAP)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--balloons="): _most = clampi(int(a.get_slice("=",1)),1,GROUP)
 		elif a.begins_with("--balloon-gap="): _gap = maxf(float(a.get_slice("=",1)),1.0)
@@ -508,7 +545,7 @@ func setup(land_seed: int) -> void:
 		elif a == "--balloon-bounce=old": _catches = false
 		elif a.begins_with("--balloon-pool="): _pool = clampi(int(a.get_slice("=",1)),GROUP,64)
 	_span = WorldScale.span
-	_wait = _rng.randf_range(FIRST_GAP.x,FIRST_GAP.y)
+	_wait = _rng.randf_range(first.x,first.y)
 	_field_wait = _rng.randf_range(FIRST_FIELD.x,FIRST_FIELD.y)*(_field_gap/FIELD_GAP)
 	_palette = _rng.randi()%997
 	_festival = _rng.randi()%997
@@ -620,11 +657,13 @@ func step(delta: float, game: Node) -> void:
 	if not enabled: return
 	var t0 := Time.get_ticks_usec()
 	_clock += delta
+	_game = game
+	if not _hold.is_empty(): _hold_back(delta)
 	var plane: RefCounted = game.plane
 	var eye: Vector3 = game.camera.global_position
 	if not _odd_tried:
 		_odd_tried = true
-		if Finds.wanted(_seed) and game.get("finds") != null:
+		if _odd_on and Finds.wanted(_seed) and game.get("finds") != null:
 			odd_groups = BalloonOdd.new()
 			odd_groups.setup(game)
 	if odd_groups != null: odd_groups.step(self,game)
@@ -634,14 +673,15 @@ func step(delta: float, game: Node) -> void:
 		if _field_now: _field_ahead(game)
 		_now = false
 		_field_now = false
-	if _solo == 0 and _queue.is_empty():
+	if _solo <= _room and _queue.is_empty():
 		_wait -= delta
 		if _wait <= 0.0:
 			_try_in -= delta
 			if _try_in <= 0.0:
 				_try_in = 2.0
+				var had := groups
 				_appear(game)
-				if _solo > 0: _wait = _gap*_rng.randf_range(0.5,1.5)
+				if groups > had: _wait = _gap*_rng.randf_range(0.5,1.5)
 	if _fields_on and _field == 0 and _queue.is_empty():
 		_field_wait -= delta
 		if _field_wait <= 0.0:
@@ -663,7 +703,7 @@ func step(delta: float, game: Node) -> void:
 		# Every one glides; the hot ones are stepped now, the rest by turns.
 		for b in balloons:
 			if not b.live: continue
-			if b.state != GROUND:
+			if b.state != GROUND and not b.played:
 				b.at += drift*(b.drift_k*delta)
 				b.at.y += b.rise*delta
 				b.root.position = b.at+b.jolt
@@ -721,9 +761,12 @@ func _size_k(lo := SIZES.x, hi := SIZES.y) -> float:
 ## A group somewhere ahead of the plane, out past APPEAR, off the Peak.
 func _appear(game: Node) -> void:
 	var plane: RefCounted = game.plane
-	var turn := float(plane.heading)+_rng.randf_range(-APPEAR_ARC,APPEAR_ARC)
-	var mid: Vector3 = plane.position+Vector3(-sin(turn),0.0,-cos(turn))*_rng.randf_range(APPEAR.x,APPEAR.y)
-	if not _free(game,mid): return
+	var mid := Vector3.INF
+	if not _vale.is_empty(): mid = _vale_spot(game)
+	else:
+		var turn := float(plane.heading)+_rng.randf_range(-APPEAR_ARC,APPEAR_ARC)
+		mid = plane.position+Vector3(-sin(turn),0.0,-cos(turn))*_rng.randf_range(_appear_at.x,_appear_at.y)
+	if mid == Vector3.INF or not _free(game,mid): return
 	var count := 1
 	var roll := _rng.randf()
 	if roll > GROUP_SHARES[0]: count = 2
@@ -733,9 +776,11 @@ func _appear(game: Node) -> void:
 	for i in count:
 		var at := mid
 		var band := LOW
+		if i == 0 and _low_first < 1.0 and _rng.randf() >= _low_first: band = MID
 		if i > 0:
 			way += _rng.randf_range(1.6,2.6)
 			at += Vector3(cos(way),0.0,sin(way))*_rng.randf_range(SPREAD.x,SPREAD.y)
+			if not _vale.is_empty(): at = _vale_pull(game,mid,at)
 			# The second is often low too, the third higher up, now and then
 			# far up in the sky.
 			if i == 1: band = LOW if _rng.randf() < 0.5 else MID
@@ -755,6 +800,57 @@ func _free(game: Node, p: Vector3) -> bool:
 	if field.peak() == null: return true
 	field.sample(p.x,p.z)
 	return not bool(field.get("_m_on"))
+
+## A spot over a valley's floor out ahead of the plane, from the profile's
+## `vale` rows (LandField's: x, z, floor, half-width, ... VALE_ROW floats):
+## a row `_appear_at` off within APPEAR_ARC of the heading, else within a
+## right angle of it; moved across the valley to its lowest ground (the land's
+## warp moves the floor up to 110 m off the rows). Vector3.INF if none.
+func _vale_spot(game: Node) -> Vector3:
+	var plane: RefCounted = game.plane
+	var p: Vector3 = plane.position
+	var ahead := Vector2(-sin(float(plane.heading)),-cos(float(plane.heading)))
+	var near := PackedInt32Array()
+	var wide := PackedInt32Array()
+	var n := _vale.size()/VALE_ROW
+	for i in n:
+		var o := i*VALE_ROW
+		var d := Vector2(_vale[o]-p.x,_vale[o+1]-p.z)
+		var l := d.length()
+		if l < _appear_at.x or l > _appear_at.y: continue
+		var c := d.dot(ahead)/l
+		if c > cos(APPEAR_ARC): near.append(i)
+		elif c > 0.0: wide.append(i)
+	var pick := near if not near.is_empty() else wide
+	if pick.is_empty(): return Vector3.INF
+	var i := pick[_rng.randi()%pick.size()]
+	var o := i*VALE_ROW
+	# Across: square to the line here (the next row of the same line, else the last).
+	var j := i+1 if i+1 < n and _vale[(i+1)*VALE_ROW+4] < 0.5 else i-1
+	var along := Vector2(_vale[j*VALE_ROW]-_vale[o],_vale[j*VALE_ROW+1]-_vale[o+1]).normalized()
+	var across := Vector3(-along.y,0.0,along.x)
+	var at := Vector3(_vale[o],0.0,_vale[o+1])
+	var reach := clampf(_vale[o+3],60.0,VALE_SEEK)
+	var field: RefCounted = game.field
+	var best := at
+	var low := INF
+	for s in range(-VALE_CUTS,VALE_CUTS+1):
+		var q := at+across*(reach*float(s)/float(VALE_CUTS))
+		var h: float = field.height(q.x,q.z)
+		if h < low:
+			low = h
+			best = q
+	return best+across*_rng.randf_range(-VALE_JITTER,VALE_JITTER)
+
+## A group's member at `at` pulled back toward `mid` while the land under it
+## stands more than VALE_RISE over the land under `mid` (up a valley's side).
+func _vale_pull(game: Node, mid: Vector3, at: Vector3) -> Vector3:
+	var field: RefCounted = game.field
+	var g: float = field.height(mid.x,mid.z)
+	for t in 4:
+		if float(field.height(at.x,at.z))-g < VALE_RISE: return at
+		at = mid.lerp(at,0.5)
+	return at
 
 ## --balloons-now: the low group ahead of the plane, already there.
 func _place_now(game: Node) -> void:
@@ -831,6 +927,10 @@ func _lay_field(start: Vector3, way: Vector3, fade: float) -> void:
 ## Puts the next of the queue.
 func _put_next(game: Node) -> void:
 	var q: Dictionary = _queue.pop_front()
+	# A ghost line out: none put near it (the line's own are put back).
+	if not _hold.is_empty() and _held(q.site if q.has("site") else q.at):
+		if not q.has("site"): _lost(int(q.kind))
+		return
 	if q.has("site"):
 		_meadow_site(game,q)
 		return
@@ -938,6 +1038,8 @@ func _put(b: Balloon, game: Node, q: Dictionary) -> void:
 	if game.look != null: _wind = game.look.wind_direction
 	b.live = true
 	b.leaving = false
+	b.life += 1
+	b.played = false
 	b.kind = int(q.kind)
 	b.k = float(q.k)
 	b.scale = _size*b.k
@@ -1021,6 +1123,7 @@ func _put(b: Balloon, game: Node, q: Dictionary) -> void:
 
 func _take(b: Balloon) -> void:
 	if not b.live: return
+	if _taping: _tape_close(b)
 	b.live = false
 	b.root.visible = false
 	if b.roar.playing: b.roar.stop()
@@ -1097,6 +1200,9 @@ func _think(b: Balloon, game: Node, plane: RefCounted, eye: Vector3, view: Vecto
 	b.last = _clock
 	if dt <= 0.0: return
 	dt = minf(dt,0.5)
+	if b.played:
+		_played_think(b,game,plane,dt)
+		return
 	b.bob_phase += b.bob_rate*dt
 	var floor_y := b.at.y+FLOOR_Y*b.scale
 	var to: Vector3 = plane.position-b.at
@@ -1448,6 +1554,272 @@ func _swing(b: Balloon, delta: float) -> void:
 		b.jolt_v = Vector3.ZERO
 		b.root.position = b.at
 		b.envelope.set_instance_shader_parameter(&"poke",Vector4.ZERO)
+
+# --- Line guests (scripts/endless/line_guests.gd) ----------------------------------
+# A ghost line keeps the balloons that came within GUEST_RANGE of the plane
+# while it was taped: each one's cloth and size, and its track (TAPE_CALM s
+# apart while it hangs still, TAPE_BUSY while it rocks or was bumped, with
+# the jolt, rock, swing, dent and shudder then). Played back, the ordinary
+# ones are kept off the line (none put within GUEST_RANGE of it, those there
+# faded out) and the line's own stand where they were at the line's clock,
+# fading in as they came; the plane can still bump them (the live springs
+# add to the taped ones). The odd groups' (balloon_odd.gd) are sited and
+# hold finds: taped, never put back, never held back.
+
+const GUEST_RANGE := 600.0
+const TAPE_CALM := 1.0
+const TAPE_BUSY := 0.2
+## A row: t, x, y, z, turn, burn, fade; busy rows add jolt (3), rock (2),
+## swing (2), poke and its way (4), shudder, dent and its way (4).
+const TAPE_BASE := 7
+const TAPE_BUSY_COLS := 16
+
+var line_guest_name := "balloons"
+var _game: Node
+## Taping: "pool index:life" -> {info, rows, near, last}.
+var _tape := {}
+var _taping := false
+var _tape_t := 0.0
+## Playing back: the data's tracks [{info, rows (PackedFloat32Arrays), first, last, b}],
+## the data played, its fade in, the line's points held clear (every s).
+var _tracks: Array = []
+var _played_data: Variant = null
+var _play_fade := 0.0
+var _play_clock := 0.0
+var _hold := PackedVector3Array()
+var _hold_in := 0.0
+
+func line_record_begin() -> void:
+	_tape = {}
+	_taping = enabled
+
+func line_record_step(t: float, plane_pos: Vector3) -> void:
+	if not _taping: return
+	_tape_t = t
+	for i in balloons.size():
+		var b := balloons[i]
+		if not b.live: continue
+		var key := "%d:%d" % [i,b.life]
+		var e: Dictionary = _tape.get(key,{})
+		if e.is_empty():
+			e = {"info":_cloth_of(b),"rows":[],"near":false,"last":-INF}
+			_tape[key] = e
+		var busy := not b.still or (caught != null and _caught_b == b)
+		if t-float(e.last) >= (TAPE_BUSY if busy else TAPE_CALM):
+			e.rows.append(_tape_row(b,t,busy))
+			e.last = t
+		if not bool(e.near) and plane_pos.distance_squared_to(b.at) < GUEST_RANGE*GUEST_RANGE: e.near = true
+
+## A track's last row as its balloon is taken (or the taping ends).
+func _tape_close(b: Balloon) -> void:
+	var e: Dictionary = _tape.get("%d:%d" % [balloons.find(b),b.life],{})
+	if e.is_empty() or float(e.last) >= _tape_t: return
+	e.rows.append(_tape_row(b,_tape_t,not b.still))
+	e.last = _tape_t
+
+## The tracks of the ones that came near, from `t0` on (one row before it kept).
+func line_record_end(t0: float) -> Variant:
+	for b in balloons:
+		if b.live: _tape_close(b)
+	var out: Array = []
+	for key: String in _tape:
+		var e: Dictionary = _tape[key]
+		if not bool(e.near): continue
+		var rows: Array = []
+		var src: Array = e.rows
+		for j in src.size():
+			var r: Array = src[j]
+			if float(r[0]) < t0 and j+1 < src.size() and float(src[j+1][0]) <= t0: continue
+			var o: Array = [snappedf(float(r[0])-t0,0.001)]
+			for c in range(1,r.size()): o.append(snappedf(float(r[c]),0.01 if c < 4 else 0.001))
+			rows.append(o)
+		if not rows.is_empty(): out.append({"info":e.info,"rows":rows})
+	_tape = {}
+	_taping = false
+	return {"range":GUEST_RANGE,"tracks":out} if not out.is_empty() else null
+
+func _cloth_of(b: Balloon) -> Dictionary:
+	var g := b.envelope
+	var tones: Array = []
+	for p: StringName in [&"tone_a",&"tone_b",&"tone_c"]:
+		var c: Variant = g.get_instance_shader_parameter(p)
+		tones.append((c as Color).to_html(false) if c is Color else "ffffff")
+	return {"k":snappedf(b.k,0.001),"kind":b.kind,"odd":b.odd,"site":b.site,"lit":b.lit,"tones":tones,
+		"pattern":float(g.get_instance_shader_parameter(&"pattern")),"wear":snappedf(float(g.get_instance_shader_parameter(&"wear")),0.001)}
+
+func _tape_row(b: Balloon, t: float, busy: bool) -> Array:
+	var r: Array = [t,b.at.x,b.at.y,b.at.z,b.turn,b.burn,b.fade]
+	if busy:
+		r.append_array([b.jolt.x,b.jolt.y,b.jolt.z,b.rock.x,b.rock.y,b.swing.x,b.swing.y,
+			b.poke,b.poke_way.x,b.poke_way.y,b.poke_way.z,b.shudder,b.dent,b.dent_way.x,b.dent_way.y,b.dent_way.z])
+	return r
+
+## Each frame of a line out: `data` as line_record_end gave it (null: an old
+## line, nothing done), `t` the line's clock, `path` its points.
+func line_restore(data: Variant, t: float, path: PackedVector3Array) -> void:
+	if not enabled or not (data is Dictionary) or _game == null: return
+	if not is_same(data,_played_data): _play_begin(data,path)
+	var dt := clampf(_clock-_play_clock,0.0,0.5)
+	_play_clock = _clock
+	_play_fade = minf(_play_fade+dt/FADE,1.0)
+	var eye: Vector3 = _game.camera.global_position
+	for tr: Dictionary in _tracks:
+		var rows: Array = tr.rows
+		var on := t >= float(tr.first)-0.001 and t <= float(tr.last)+0.001
+		var b: Balloon = tr.b
+		if b != null and (not b.live or not b.played): b = null
+		if not on:
+			if b != null:
+				b.played = false
+				_take(b)
+			tr.b = null
+			continue
+		if b == null:
+			b = _guest_balloon(tr,eye)
+			tr.b = b
+			if b == null: continue
+		_play_at(b,rows,t,eye)
+
+func line_release() -> void:
+	for tr: Dictionary in _tracks:
+		var b: Balloon = tr.b
+		if b != null and b.live and b.played:
+			b.played = false
+			b.drift_k = 1.0
+			b.leaving = true
+			b.still = false
+	_tracks = []
+	_played_data = null
+	_hold = PackedVector3Array()
+
+func _play_begin(data: Dictionary, path: PackedVector3Array) -> void:
+	line_release()
+	_played_data = data
+	_play_fade = 0.0
+	_play_clock = _clock
+	_hold = path
+	_hold_in = 0.0
+	for tr: Dictionary in data.get("tracks",[]):
+		var info: Dictionary = tr.get("info",{})
+		# The odd groups stand at their sites with their finds: theirs, not the line's.
+		if bool(info.get("odd",false)) or int(info.get("kind",SOLO)) == ODD: continue
+		var rows: Array = []
+		for r: Array in tr.get("rows",[]): rows.append(PackedFloat32Array(r))
+		if rows.is_empty(): continue
+		_tracks.append({"info":info,"rows":rows,"first":float(rows[0][0]),"last":float(rows[-1][0]),"b":null})
+
+## A balloon of the pool for track `tr`: a free one, else the farthest of
+## the ordinary ones taken for it.
+func _guest_balloon(tr: Dictionary, eye: Vector3) -> Balloon:
+	var b := _free_balloon()
+	if b == null:
+		var far := -1.0
+		for o in balloons:
+			if o.played or o.kind == ODD: continue
+			var d := (o.at-eye).length_squared()
+			if d > far:
+				far = d
+				b = o
+		if b == null: return null
+		_take(b)
+	var info: Dictionary = tr.info
+	var r0: PackedFloat32Array = tr.rows[0]
+	_put(b,_game,{"at":Vector3(r0[1],r0[2],r0[3]),"clear":LOW.x,"k":float(info.get("k",1.0)),"kind":GUEST,"fade":0.0,"festival":0.0})
+	b.played = true
+	b.drift_k = 0.0
+	b.rise = 0.0
+	b.lit = float(info.get("lit",0.0))
+	var tones: Array = info.get("tones",[])
+	for g: GeometryInstance3D in [b.envelope,b.far]:
+		for i in mini(tones.size(),3):
+			g.set_instance_shader_parameter([&"tone_a",&"tone_b",&"tone_c"][i],Color.html(str(tones[i])))
+		g.set_instance_shader_parameter(&"pattern",float(info.get("pattern",0.0)))
+		g.set_instance_shader_parameter(&"wear",float(info.get("wear",1.0)))
+	return b
+
+## `b` as its track has it at `t`, the live springs (a bump now) added on.
+func _play_at(b: Balloon, rows: Array, t: float, eye: Vector3) -> void:
+	var lo := 0
+	var hi := rows.size()-1
+	var f := 0.0
+	if hi > 0 and t > float(rows[0][0]):
+		if t >= float(rows[hi][0]): lo = hi
+		else:
+			while hi-lo > 1:
+				var mid := (lo+hi)/2
+				if float(rows[mid][0]) <= t: lo = mid
+				else: hi = mid
+			f = (t-float(rows[lo][0]))/maxf(float(rows[hi][0])-float(rows[lo][0]),0.0001)
+	var a: PackedFloat32Array = rows[lo]
+	var c: PackedFloat32Array = rows[mini(lo+1,rows.size()-1)] if f > 0.0 else a
+	var x := PackedFloat32Array()
+	x.resize(TAPE_BASE+TAPE_BUSY_COLS)
+	for i in x.size():
+		var va := a[i] if i < a.size() else 0.0
+		var vc := c[i] if i < c.size() else 0.0
+		x[i] = lerp_angle(va,vc,f) if i == 4 else lerpf(va,vc,f)
+	b.at = Vector3(x[1],x[2],x[3])
+	b.turn = x[4]
+	if absf(b.burn-x[5]) > 0.002:
+		b.burn = x[5]
+		_set_burn(b,b.burn)
+	var hear := (b.at-eye).length_squared() < HEAR*HEAR
+	if b.burn > 0.05 and hear and not b.roar.playing: b.roar.play(_rng.randf()*1.5)
+	if b.roar.playing:
+		if b.burn <= 0.01 or not hear: b.roar.stop()
+		else: b.roar.volume_db = ROAR_DB+linear_to_db(maxf(b.burn,0.02))
+	var fade := minf(x[6],_play_fade)
+	if absf(fade-b.fade) > 0.002:
+		b.fade = fade
+		_set_fade(b,fade)
+	# The pose: the taped disturbance with the live one on top.
+	var jolt := b.jolt+Vector3(x[7],x[8],x[9])
+	var rock := b.rock+Vector2(x[10],x[11])
+	var swing := b.swing+Vector2(x[12],x[13])
+	b.root.position = b.at+jolt
+	var spin := Basis(Vector3.UP,b.turn)
+	var lean := rock.length()
+	var basis := spin
+	if lean > 0.0001: basis = Basis(Vector3(rock.x,0.0,rock.y).cross(Vector3.UP)/lean,lean)*spin
+	b.root.basis = basis.scaled(Vector3.ONE*b.scale)
+	var hang := swing.length()
+	if hang > 0.0001:
+		var way := spin.inverse()*Vector3(swing.x,0.0,swing.y)
+		b.gondola.basis = Basis(way.cross(Vector3.UP)/hang,hang)
+	else: b.gondola.basis = Basis.IDENTITY
+	var poke := Vector4(b.poke_way.x,b.poke_way.y,b.poke_way.z,b.poke)
+	if absf(x[14]) > absf(b.poke): poke = Vector4(x[15],x[16],x[17],x[14])
+	b.envelope.set_instance_shader_parameter(&"poke",poke if absf(poke.w) > 0.0005 else Vector4.ZERO)
+	b.envelope.set_instance_shader_parameter(&"shudder",maxf(b.shudder,x[18]))
+	var wash := Vector4(b.dent_way.x,b.dent_way.y,b.dent_way.z,b.dent)
+	if x[19] > b.dent: wash = Vector4(x[20],x[21],x[22],x[19])
+	b.envelope.set_instance_shader_parameter(&"wash",wash)
+
+## A played balloon's step: no climb, drift, burner or going of its own (the
+## track has them); the plane's wash and bump as any balloon's.
+func _played_think(b: Balloon, game: Node, plane: RefCounted, dt: float) -> void:
+	var to: Vector3 = plane.position-b.at
+	if to.length_squared() < AWAKE*AWAKE*b.k*b.k:
+		if _catches: _catch(b,game,plane,dt)
+		else: _bounce(b,game,plane)
+		to = plane.position-b.at
+		_wash(b,dt,game,plane,to,to.length())
+		_swing(b,dt)
+	elif not b.still: _swing(b,dt)
+
+## Whether `p` is within GUEST_RANGE of the line held clear (across).
+func _held(p: Vector3) -> bool:
+	for q in _hold:
+		if Vector2(q.x-p.x,q.z-p.z).length_squared() < GUEST_RANGE*GUEST_RANGE: return true
+	return false
+
+## The ordinary ones near the line held clear fade out (every half second).
+func _hold_back(delta: float) -> void:
+	_hold_in -= delta
+	if _hold_in > 0.0: return
+	_hold_in = 0.5
+	for b in balloons:
+		if b.live and not b.played and not b.leaving and b.kind != ODD and _held(b.at): b.leaving = true
 
 # --- The burner's roar ------------------------------------------------------------
 

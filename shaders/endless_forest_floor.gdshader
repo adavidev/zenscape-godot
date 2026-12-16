@@ -20,6 +20,9 @@ render_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert, specular_di
 // The canopy's shade olive turns with the shade's hue (light_leans).
 #include "res://shaders/light_leans.gdshaderinc"
 #include "res://shaders/distance_read.gdshaderinc"
+#include "res://shaders/reference_display.gdshaderinc"
+#include "res://shaders/far_side_air.gdshaderinc"
+uniform bool far_side = false;
 
 uniform vec4 band = vec4(-1.0, 1.0, 1e6, 1.0);
 uniform vec4 colour : source_color = vec4(0.1, 0.16, 0.08, 1.0);
@@ -105,7 +108,14 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	// The painted canopy a share more of the haze, as the crowns (distance_read).
 	if (crown > 0.0) {
-		ZS_TREE_HAZE(zs_tree_haze(distance(world, CAMERA_POSITION_WORLD)) * crown);
+		float reach = distance(world, CAMERA_POSITION_WORLD);
+		ZS_TREE_HAZE(zs_tree_haze(reach) * crown);
+		if (far_side && world.z < -255.0) {
+			vec4 air = pass_air(world,reach);
+			float haze = pass_basin(world.xz) * crown * air.a * smoothstep(-0.065,0.11,zs_sun_direction.y) * zs_celestial_clear;
+			ALBEDO *= 1.0-haze;
+			EMISSION = mix(EMISSION,air.rgb,haze);
+		}
 	}
 	ALPHA = clamp(alpha * fade, 0.0, 1.0);
 }

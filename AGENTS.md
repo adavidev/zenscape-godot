@@ -105,6 +105,9 @@ existing test its change breaks. Run the full suite only when the user asks.
 
 - When the user is talking through ideas, only discuss. Start work, or add
   asks to a running agent, only on an explicit go.
+- All work in this project runs through the `iterate` skill: load it before
+  starting any build, fix or experiment, whatever its size, and follow its
+  lanes, budgets and context rules. A small ask is one lane.
 - Delegated work goes one round per agent. A round ends with its commits and
   a short handoff doc, and the next round is a fresh agent briefed from that
   doc. A build that spans several stages, or would run long in one agent,

@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_broken_r_c",
+ "near_tris": 1600,
+ "far_tris": 699,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 20469,
+  "stone": 1931
+ },
+ "code_coarse": {
+  "ivy": 8408,
+  "stone": 1239
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2500
+ },
+ "seed": 37,
+ "weathered": 0.6,
+ "piece": "broken_r"
+}

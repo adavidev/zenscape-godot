@@ -59,6 +59,13 @@ var _density := 1.0
 var _sim: RefCounted
 var _cards := true
 static var _atlas: ImageTexture
+## Blocks something has knocked plants over in: block -> {"cells": cell index
+## -> [[group, instance], ...], "mms": group -> [near MultiMesh, far]}.
+var _slots := {}
+## Trees going over (`topple`) and lying where they fell.
+var _falling: Array = []
+const FALL_CAP := 60
+const FALLEN_LIE := 90.0
 
 func setup(island: RefCounted) -> void:
 	name = "Flora"
@@ -82,7 +89,8 @@ func setup(island: RefCounted) -> void:
 func watch(sim: RefCounted) -> void:
 	_sim = sim
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if not _falling.is_empty(): _fall_step(minf(delta, 0.05))
 	if _sim != null and "day" in _sim: _regrow(float(_sim.day))
 	if _dirty.is_empty(): return
 	for key: Vector2i in _dirty: _draw_block(key)
@@ -131,6 +139,94 @@ func fell(c: Vector2i) -> Dictionary:
 	felled[map.index(c)] = day
 	_dirty[_block_of(c)] = true
 	return YIELD.get(kind, {})
+
+## Knocks over what stands on `c` (a walker shouldering through, a shell's
+## blast): it is felled (and regrows in time, as a woodcutter's), and its trees
+## topple away along `dir` and lie where they fell a while. Returns how many
+## trees went over (0 if only scrub or crops were crushed, -1 if nothing stood).
+func topple(c: Vector2i, dir: Vector3) -> int:
+	if not map.inside(c): return -1
+	var i: int = map.index(c)
+	if kinds[i] == 0: return -1
+	var kind := kind_at(c)
+	var plants := _plants_at(c, i)
+	kinds[i] = 0
+	felled[i] = day
+	var key := _block_of(c)
+	var rec: Dictionary = _slots.get(key, {})
+	if rec.has("cells") and (rec.cells as Dictionary).has(i):
+		var gone := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -1000, 0))
+		for slot: Array in rec.cells[i]:
+			for mm: MultiMesh in rec.mms.get(slot[0], []):
+				if int(slot[1]) < mm.instance_count: mm.set_instance_transform(int(slot[1]), gone)
+		(rec.cells as Dictionary).erase(i)
+	else:
+		# First time in this block: redrawn once, keeping its slots after.
+		_slots[key] = {}
+		_dirty[key] = true
+	if not kind in TREES and kind != "maquis": return 0
+	var n := 0
+	dir.y = 0.0
+	if dir.length() < 0.01: dir = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+	dir = dir.normalized()
+	for plant: Array in plants:
+		if _falling.size() >= FALL_CAP:
+			var old: Dictionary = _falling.pop_front()
+			(old.node as Node).queue_free()
+		var group: String = plant[0]
+		var spec: Array = _meshes[kind]
+		var variant := group.get_slice("#", 1).to_int() if "#" in group else -1
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = plant[2] != null
+		mm.mesh = (spec[0] as Array)[variant] if variant >= 0 else spec[0]
+		mm.instance_count = 1
+		if plant[2] != null: mm.set_instance_color(0, plant[2])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		if plant[2] == null: mi.material_override = _mats[kind]
+		mi.top_level = true
+		add_child(mi)
+		var xf: Transform3D = plant[1]
+		mi.global_transform = xf
+		# A little off the push, each its own way.
+		var d := dir.rotated(Vector3.UP, randf_range(-0.45, 0.45))
+		_falling.append({"node": mi, "mm": mm, "xf": xf, "axis": Vector3.UP.cross(d).normalized(),
+			"a": 0.03, "w": randf_range(0.25, 0.6), "max": (1.42 if kind != "maquis" else 1.25) + randf_range(-0.1, 0.08),
+			"t": 0.0, "down": -1.0})
+		n += 1
+	return n
+
+## The toppling trees: each falls like a pole from its root, gathering speed,
+## bounces once on its crown, lies FALLEN_LIE s, then sinks away.
+func _fall_step(delta: float) -> void:
+	for k in range(_falling.size() - 1, -1, -1):
+		var f: Dictionary = _falling[k]
+		f.t = float(f.t) + delta
+		var a := float(f.a)
+		if float(f.down) < 0.0:
+			f.w = float(f.w) + (4.5 * sin(a) + 0.4) * delta
+			a += float(f.w) * delta
+			if a >= float(f.max):
+				a = float(f.max)
+				f.w = -float(f.w) * 0.18
+				if absf(float(f.w)) < 0.12: f.down = float(f.t)
+				else: f.w = minf(float(f.w), -0.05)
+			f.a = a
+		var xf: Transform3D = f.xf
+		var t := Transform3D(Basis(f.axis as Vector3, a) * xf.basis, xf.origin)
+		if float(f.down) >= 0.0:
+			var lie := float(f.t) - float(f.down)
+			if lie < 0.5: pass
+			elif lie < FALLEN_LIE: continue
+			else:
+				var sink := (lie - FALLEN_LIE) / 6.0
+				if sink >= 1.0:
+					(f.node as Node).queue_free()
+					_falling.remove_at(k)
+					continue
+				t.origin.y -= sink * 4.0
+		(f.node as MultiMeshInstance3D).global_transform = t
 
 ## Clears every cell of `rect` for good (built on): no regrowth.
 func clear_rect(rect: Rect2i) -> void:
@@ -195,58 +291,26 @@ func _draw_block(key: Vector2i) -> void:
 	var x0 := key.x * BLOCK
 	var y0 := key.y * BLOCK
 	var cs: float = map.cell_size
+	# A block that walkers or shells have been through keeps where each cell's
+	# plants sit in its MultiMeshes, so the next one felled is hidden in place.
+	var record := _slots.has(key)
+	var slots := {}
 	for y in range(y0, mini(y0 + BLOCK, map.height)):
 		for x in range(x0, mini(x0 + BLOCK, map.width)):
 			var c := Vector2i(x, y)
 			var i: int = map.index(c)
-			var v := kinds[i]
-			if v == 0: continue
-			var kind: String = map.vegetation_names[v]
-			if not _meshes.has(kind): continue
-			var spec: Array = _meshes[kind]
-			var count := int(spec[2])
-			var h := hash(i * 7919 + 17)
-			for k in count:
-				var r1 := float((h >> (k * 3)) & 1023) / 1023.0
-				var r2 := float((h >> (k * 5 + 7)) & 1023) / 1023.0
-				if k > 0 and r1 > _density: continue
-				# Spread within the cell: one plant jittered, or a few on a grid.
-				var off := Vector2((r1 - 0.5) * 0.7, (r2 - 0.5) * 0.7) * cs
-				if count > 1: off = Vector2((k % 2 - 0.5) * 0.5 + (r1 - 0.5) * 0.3, (k / 2 - 0.5) * 0.5 + (r2 - 0.5) * 0.3) * cs
-				var wx: float = map.origin.x + x * cs + off.x
-				var wz: float = map.origin.y + y * cs + off.y
-				var gy: float = map.ground_y(wx, wz)
-				if gy < map.sea_y + 0.3: continue
-				var s := 0.8 + 0.45 * r2
-				var yaw := r1 * TAU
-				if kind == "vineyard":
-					# Rows along the slope's contour.
-					var gx: float = map.ground_y(wx + 1.0, wz) - map.ground_y(wx - 1.0, wz)
-					var gz: float = map.ground_y(wx, wz + 1.0) - map.ground_y(wx, wz - 1.0)
-					yaw = atan2(gx, gz) + PI * 0.5 if absf(gx) + absf(gz) > 0.05 else 0.0
-					s = 1.0
-				var carded := _cards and kind in CARDED
-				if carded:
-					# Among other trees the crown spreads to meet theirs.
-					# The scrub in a wood grows up into its understorey.
-					var near := _wooded(c)
-					s *= 1.0 + 0.5 * near
-					if kind == "maquis": s *= 1.0 + 1.1 * near
-				var basis := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + 0.2 * r1), s))
-				var group := kind
-				if carded:
-					# One of the kind's grown crowns, stretched its own way:
-					# wider one way than the other, taller or squatter.
-					var r3 := float((h >> 11) & 1023) / 1023.0
-					var r4 := float((h >> 21) & 1023) / 1023.0
-					group = "%s#%d" % [kind, int(r3 * VARIANTS) % VARIANTS]
-					var hs := 0.78 + 0.5 * r4 if kind != "cypress" else 0.8 + 0.45 * r4
-					basis = Basis(Vector3.UP, yaw).scaled(Vector3(s * (0.82 + 0.36 * r3), s * hs, s * (1.18 - 0.36 * r3)))
+			if kinds[i] == 0: continue
+			for plant: Array in _plants_at(c, i):
+				var group: String = plant[0]
 				if not per.has(group):
 					per[group] = []
 					tints[group] = []
-				(per[group] as Array).append(Transform3D(basis, Vector3(wx, gy - 0.15, wz)))
-				if carded: (tints[group] as Array).append(_tint(wx, wz, r1, r2))
+				if record:
+					if not slots.has(i): slots[i] = []
+					(slots[i] as Array).append([group, (per[group] as Array).size()])
+				(per[group] as Array).append(plant[1])
+				if plant[2] != null: (tints[group] as Array).append(plant[2])
+	if record: _slots[key] = {"cells": slots, "mms": {}}
 	if per.is_empty(): return
 	var node := Node3D.new()
 	node.name = "Block%d_%d" % [key.x, key.y]
@@ -288,6 +352,64 @@ func _draw_block(key: Vector2i) -> void:
 			mi.visibility_range_end_margin = 20.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			node.add_child(mi)
+			if record:
+				var mms: Dictionary = _slots[key].mms
+				if not mms.has(group): mms[group] = []
+				(mms[group] as Array).append(mm)
+
+
+## The plants drawn on cell `c` (index `i`): [group ("kind" or
+## "kind#variant"), transform, tint (carded kinds) or null] each.
+func _plants_at(c: Vector2i, i: int) -> Array:
+	var out: Array = []
+	var v := kinds[i]
+	if v == 0: return out
+	var kind: String = map.vegetation_names[v]
+	if not _meshes.has(kind): return out
+	var cs: float = map.cell_size
+	var x := c.x
+	var y := c.y
+	var spec: Array = _meshes[kind]
+	var count := int(spec[2])
+	var h := hash(i * 7919 + 17)
+	for k in count:
+		var r1 := float((h >> (k * 3)) & 1023) / 1023.0
+		var r2 := float((h >> (k * 5 + 7)) & 1023) / 1023.0
+		if k > 0 and r1 > _density: continue
+		# Spread within the cell: one plant jittered, or a few on a grid.
+		var off := Vector2((r1 - 0.5) * 0.7, (r2 - 0.5) * 0.7) * cs
+		if count > 1: off = Vector2((k % 2 - 0.5) * 0.5 + (r1 - 0.5) * 0.3, (k / 2 - 0.5) * 0.5 + (r2 - 0.5) * 0.3) * cs
+		var wx: float = map.origin.x + x * cs + off.x
+		var wz: float = map.origin.y + y * cs + off.y
+		var gy: float = map.ground_y(wx, wz)
+		if gy < map.sea_y + 0.3: continue
+		var s := 0.8 + 0.45 * r2
+		var yaw := r1 * TAU
+		if kind == "vineyard":
+			# Rows along the slope's contour.
+			var gx: float = map.ground_y(wx + 1.0, wz) - map.ground_y(wx - 1.0, wz)
+			var gz: float = map.ground_y(wx, wz + 1.0) - map.ground_y(wx, wz - 1.0)
+			yaw = atan2(gx, gz) + PI * 0.5 if absf(gx) + absf(gz) > 0.05 else 0.0
+			s = 1.0
+		var carded := _cards and kind in CARDED
+		if carded:
+			# Among other trees the crown spreads to meet theirs.
+			# The scrub in a wood grows up into its understorey.
+			var near := _wooded(c)
+			s *= 1.0 + 0.5 * near
+			if kind == "maquis": s *= 1.0 + 1.1 * near
+		var basis := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * (0.9 + 0.2 * r1), s))
+		var group := kind
+		if carded:
+			# One of the kind's grown crowns, stretched its own way:
+			# wider one way than the other, taller or squatter.
+			var r3 := float((h >> 11) & 1023) / 1023.0
+			var r4 := float((h >> 21) & 1023) / 1023.0
+			group = "%s#%d" % [kind, int(r3 * VARIANTS) % VARIANTS]
+			var hs := 0.78 + 0.5 * r4 if kind != "cypress" else 0.8 + 0.45 * r4
+			basis = Basis(Vector3.UP, yaw).scaled(Vector3(s * (0.82 + 0.36 * r3), s * hs, s * (1.18 - 0.36 * r3)))
+		out.append([group, Transform3D(basis, Vector3(wx, gy - 0.15, wz)), _tint(wx, wz, r1, r2) if carded else null])
+	return out
 
 # --- the meshes ----------------------------------------------------------------
 

@@ -46,8 +46,9 @@ const CELL := 128.0
 const SLOT := 6.0
 ## The far plan (`far_cell`): its cell, its lattice's slot, and the share of
 ## the near trees it keeps (each grown FAR_GROW wide and tall to cover).
-const FAR_CELL := 1024.0
 const FAR_SLOT := 24.0
+# Tile whole slots. A fractional row leaves gaps in the distant canopy.
+const FAR_CELL := 42.0 * FAR_SLOT
 ## Toy widths (WorldScale.opening): the least gap between two crowns in the
 ## dense woods (where their radius is SPACE_AT of their widest), and a
 ## lane's width.
@@ -61,6 +62,15 @@ const SPACE_AT := 0.5
 const BORDER := 2.0
 ## The gap's spread over its least, by kind (x..y times opening(TOY_GAP)).
 const GAP_DENSE := Vector2(1.0,1.5)
+## The dense woods' gap in force is GAP_DENSE times WOODS_GAP (`gap_dense`),
+## wide enough to fly through flat out; --woods-gap=old (or 1) the old
+## spacing, --woods-gap=X X times GAP_DENSE. The groves, copses, lone trees
+## and the woods' edge (where the dense weight fades into grove) keep theirs.
+## A world may set its own in its flora (`woods_gap`). 1.5 chosen 2026-12-08:
+## steered low passes knocked a third fewer trees on the default world and a
+## quarter as many on Nahanni, and the woods still read as woods from 150 m;
+## 2.0 read as open parkland from inside.
+const WOODS_GAP := 1.5
 const GAP_GROVE := Vector2(1.5,3.2)
 const GAP_LONE := 9.0
 ## A slot's chance of a candidate, by kind (the rank thins them after).
@@ -144,6 +154,8 @@ var seed := 1
 ## The tree line (m over the sea, thinning from x to none at y): TREE_LINE
 ## unless the world's flora sets `tree_line`.
 var tree_line := TREE_LINE
+## Apply an upland tree line and meadow copses only on the mainland.
+var upland_from_x := 0.0
 ## The share: 1 the default; 0 none (--forest=X).
 var share := 1.0
 ## How much of the meadows the woods may take (1; 0 none: --forest-meadows=X).
@@ -160,6 +172,11 @@ var last_scatter := 0.0
 ## Per variant Vector3(crown radius, crown top, crown bottom) at scale 1.
 var dims: Array = []
 var arches := {"density":1.0,"rock":1.0,"ruin":1.0}
+## The dense woods' gap spread (x..y times opening(TOY_GAP)) and the near
+## plan's dense trees a hectare at full weight for the far plan (`far_cell`):
+## from --woods-gap (`woods_gap`), set in `_init`.
+var gap_dense := GAP_DENSE
+var dense_per := DENSITY.x
 
 var _forest := FastNoiseLite.new()
 var _clump := FastNoiseLite.new()
@@ -190,6 +207,37 @@ func _init(land_seed := 1, forest_share := 1.0, variant_dims: Array = [], arch_f
 	_noise(_meadow_keep,6,MEADOW_KEEP,2,FastNoiseLite.FRACTAL_FBM)
 	_noise(_copse,7,COPSE,2,FastNoiseLite.FRACTAL_FBM)
 	_weights = variant_weights()
+	set_woods_gap(woods_gap())
+
+## --woods-gap=X (X times GAP_DENSE; `old` 1), else the world's (its flora
+## `woods_gap`, `world_gap`).
+static func woods_gap(world_gap := WOODS_GAP) -> float:
+	for a: String in preload("res://scripts/launch_args.gd").user_args():
+		if a.begins_with("--woods-gap="):
+			var v := a.get_slice("=",1)
+			return 1.0 if v == "old" else maxf(v.to_float(),0.1)
+	return world_gap
+
+## The dense woods' gaps `scale` times GAP_DENSE, and the far plan's dense
+## density with them: DENSITY.x (measured at GAP_DENSE) over the square of
+## the trunks' mean spacing grown (two crowns' mean reach plus the mean gap).
+func set_woods_gap(scale: float) -> void:
+	gap_dense = GAP_DENSE*scale
+	dense_per = DENSITY.x*dense_ratio(scale)
+
+## The far plan's dense density at `scale` over GAP_DENSE's (see set_woods_gap).
+func dense_ratio(scale: float) -> float:
+	return dense_ratio_of(dims,scale)
+
+static func dense_ratio_of(variant_dims: Array, scale: float) -> float:
+	var r := 0.0
+	for d: Vector3 in variant_dims: r += d.x
+	r /= maxf(variant_dims.size(),1)
+	var reach := 2.0*r*(SIZE_DENSE.x+SIZE_DENSE.y)*0.5*(WIDE_DENSE.x+WIDE_DENSE.y)*0.5*SPACE_AT
+	var g := WorldScale.opening(TOY_GAP)*(GAP_DENSE.x+GAP_DENSE.y)*0.5
+	# Measured 2026-12-08 (scratch/woods.gd, 5 dense spots, default world):
+	# the near plan's dense trees fall as this ratio to the power 1.7, not 2.
+	return pow((reach+g)/(reach+g*scale),1.7)
 
 ## The spruce family's variant weights: the world's flora `tree_weights`, or
 ## HeroTrees.SPRUCE's own (wilderness).
@@ -228,12 +276,16 @@ func suits(field: RefCounted, x: float, z: float, s: Dictionary, up: float) -> f
 	var over := float(s.height)-Field.SEA_Y
 	last_wild = 0.0
 	last_base = 0.0
+	# Open shingle between the Braids. Reserve the full roll and runout.
+	if upland_from_x > 0.0 and absf(x-5920.0) < 191.0 and absf(z-6630.0+0.68*(x-5900.0)) < 37.0: return 0.0
 	if over < BEACH_CLEAR: return 0.0
 	if float(s.river) < RIVER_KEEP: return 0.0
 	if up < STEEP.x: return 0.0
 	var k := smoothstep(STEEP.x,STEEP.y,up)
-	k *= 1.0-smoothstep(tree_line.x,tree_line.y,over)
-	if scatter > 0.0 and float(s.river) >= SCATTER_RIVER: last_base = k
+	var local := upland_from_x == 0.0 or x >= upland_from_x
+	var line := tree_line if local else TREE_LINE
+	k *= 1.0-smoothstep(line.x,line.y,over)
+	if local and scatter > 0.0 and float(s.river) >= SCATTER_RIVER: last_base = k
 	var off := MEADOW_OFF
 	var v := float(s.valley)
 	if v < INF and v < float(s.half): return 0.0
@@ -316,6 +368,26 @@ func mask(field: RefCounted, x: float, z: float, s: Dictionary, up: float) -> Ve
 		var c := bare*smoothstep(on-COPSE_SOFT,on+COPSE_SOFT,_copse.get_noise_2d(x,z))
 		out.y += c
 		last_scatter = bare-c
+	# Mirror the Hanging Garden stands and forest belt in tree_cell.h.
+	if upland_from_x > 0.0 and x > 7470.0 and x < 10050.0 and z > 1450.0 and z < 3040.0:
+		var u := -0.28*(x-9620.0)-0.96*(z-2410.0)
+		var v := -0.96*(x-9620.0)+0.28*(z-2410.0)
+		var over := float(s.height)-Field.SEA_Y
+		var site := smoothstep(0.79,0.94,up)*smoothstep(5.0,13.0,float(s.river))
+		if over > 504.0 and u > -198.0 and u < 50.0 and v > -195.0 and v < 173.0:
+			var group := minf(Vector2(u+101,v+38).length()-16,Vector2(u+128,v-86).length()-19)
+			group = minf(group,Vector2(u+81,v-139).length()-22)
+			group = minf(group,Vector2(u-7,v-96).length()-15)
+			group = minf(group,Vector2(u+31,v-145).length()-11)
+			var weight := site*(1.0-smoothstep(-3.0,4.0,group))
+			last_scatter = 0.0
+			return Vector3(weight*0.25,weight*0.75,0)
+		var belt := smoothstep(56.0,175.0,v)*(1.0-smoothstep(1450.0,1980.0,v))*(1.0-smoothstep(380.0,752.0,absf(u-225.0)))
+		var canopy := site*belt*(1.0-smoothstep(426.0,566.0,over))
+		if canopy > 0.0:
+			var wood := smoothstep(-0.48,0.02,_forest.get_noise_2d(x,z))
+			last_scatter *= 1.0-canopy
+			out = out.lerp(Vector3(wood*0.84,wood*0.16,0),canopy)
 	return out
 
 ## Whether a grove's clump stands at a point (0..1).
@@ -351,6 +423,15 @@ func _arches_near(field: RefCounted, x0: float, z0: float, x1: float, z1: float)
 	if seed == 1: out.append_array(preload("res://scripts/endless/way_towers.gd").tree_keepouts(x0,z0,x1,z1))
 	# The placed sites' clear footprints (placed_list.gd).
 	out.append_array(preload("res://scripts/endless/placed_list.gd").tree_keepouts(field.get("world"),x0-pad,z0-pad,x1+pad,z1+pad,ARCH_CLEAR))
+	var world: RefCounted = field.get("world")
+	if world != null and world.flora.has("meadow_glide"):
+		var line: Array = world.flora.meadow_glide
+		var middle: Vector2 = (line[0]+line[1])*0.5
+		var span: Vector2 = line[1]-line[0]
+		var axis := span.normalized()
+		var reach := span.length()*0.5+ARCH_CLEAR
+		if middle.x >= x0-reach and middle.x <= x1+reach and middle.y >= z0-reach and middle.y <= z1+reach:
+			out.append([middle,axis.y,axis.x,0.0,span.length()*0.5])
 	var rocks := _rock_flags()
 	var any_rocks: bool = RockPlan.any(rocks,false)
 	if float(arches.density) <= 0.0 and not any_rocks: return out
@@ -431,7 +512,7 @@ func sample_pad() -> float:
 	var gap := WorldScale.opening(TOY_GAP)
 	var r_most := 0.0
 	for d: Vector3 in dims: r_most = maxf(r_most,d.x)
-	var reach_most := r_most*maxf(SIZE_LONE.y,SIZE_DENSE.y)*maxf(WIDE_LONE.y,WIDE_DENSE.y)*SPACE_AT*2.0+gap*maxf(GAP_GROVE.y,GAP_DENSE.y)
+	var reach_most := r_most*maxf(SIZE_LONE.y,SIZE_DENSE.y)*maxf(WIDE_LONE.y,WIDE_DENSE.y)*SPACE_AT*2.0+gap*maxf(GAP_GROVE.y,gap_dense.y)
 	var border := int(ceil(reach_most*BORDER/SLOT))+1
 	return maxf((border+3)*SLOT,FAR_SLOT*3.0)+FLAT_REACH+FLAT_STEP+8.0
 
@@ -478,7 +559,7 @@ func area(field: RefCounted, x0: float, z0: float, size: float) -> PackedFloat32
 	var gap := WorldScale.opening(TOY_GAP)
 	var r_most := 0.0
 	for d: Vector3 in dims: r_most = maxf(r_most,d.x)
-	var reach_most := r_most*maxf(SIZE_LONE.y,SIZE_DENSE.y)*maxf(WIDE_LONE.y,WIDE_DENSE.y)*SPACE_AT*2.0+gap*maxf(GAP_GROVE.y,GAP_DENSE.y)
+	var reach_most := r_most*maxf(SIZE_LONE.y,SIZE_DENSE.y)*maxf(WIDE_LONE.y,WIDE_DENSE.y)*SPACE_AT*2.0+gap*maxf(GAP_GROVE.y,gap_dense.y)
 	var border := int(ceil(reach_most*BORDER/SLOT))+1
 	var i0 := floori(x0/SLOT)-border
 	var j0 := floori(z0/SLOT)-border
@@ -522,7 +603,7 @@ func area(field: RefCounted, x0: float, z0: float, size: float) -> PackedFloat32
 			var wide := WIDE_LONE if kind == LONE else WIDE_DENSE
 			var sc := lerpf(sizes.x,sizes.y,_hash01(si,sj,5))
 			var wd := lerpf(wide.x,wide.y,_hash01(si,sj,6))
-			var spread := GAP_DENSE if kind == DENSE else GAP_GROVE
+			var spread := gap_dense if kind == DENSE else GAP_GROVE
 			var g := gap*(GAP_LONE if kind == LONE else lerpf(spread.x,spread.y,_hash01(si,sj,7)))
 			cand.append([px,pz,_hash01(si,sj,8),(dims[v] as Vector3).x*sc*wd*SPACE_AT,g,kind,si,sj,v,sc,wd])
 	# The thinning, in rank order (highest first) over the cell and its
@@ -536,7 +617,7 @@ func area(field: RefCounted, x0: float, z0: float, size: float) -> PackedFloat32
 	grid.fill(-1)
 	var kept := PackedByteArray()
 	kept.resize(cand.size())
-	var gap_most := gap*maxf(GAP_GROVE.y,GAP_DENSE.y)
+	var gap_most := gap*maxf(GAP_GROVE.y,gap_dense.y)
 	var r_reach := r_most*maxf(SIZE_LONE.y,SIZE_DENSE.y)*maxf(WIDE_LONE.y,WIDE_DENSE.y)*SPACE_AT
 	for k in cand.size():
 		var c: Array = cand[k]
@@ -613,7 +694,7 @@ func far_cell(field: RefCounted, cx: int, cz: int) -> Dictionary:
 	ws.resize((n-2)*(n-2))
 	# Near trees a slot of this lattice, by kind (the near plan's density,
 	# measured: scratch/forest/map.gd), kept FAR_KEEP of.
-	var per := Vector3(DENSITY.x,DENSITY.y,DENSITY.z)*FAR_SLOT*FAR_SLOT/10000.0
+	var per := Vector3(dense_per,DENSITY.y,DENSITY.z)*FAR_SLOT*FAR_SLOT/10000.0
 	for j in range(1,n-1):
 		for i in range(1,n-1):
 			var si := i0+i

@@ -178,6 +178,9 @@ var gap := INF
 ## Skimming now (holds the bank timer), and the score so far this flight.
 var skimming := false
 var total := 0.0
+## During a freestyle attempt, completed combos stay at risk until the stop.
+var freestyle := false
+
 ## The skim's rate times this now (the pirate ship sets it, near her).
 var skim_scale := 1.0
 var _prizes: Array[Dictionary] = []
@@ -299,6 +302,7 @@ func _clear_line() -> void:
 
 ## Everything back to nothing but the meter (a respawn).
 func reset() -> void:
+	_gate_last = Vector3.INF
 	_ground.cancel()
 	_stone.cancel()
 	_ground.armed = true
@@ -314,6 +318,19 @@ func reset() -> void:
 	touching = {}
 	_last_ground = INF
 	moves.drop()
+
+func start_attempt() -> void:
+	reset()
+	moves = LineMoves.new()
+	_gate_t = -INF
+	_recent.clear()
+	freestyle = true
+
+func finish_combo(game: Node3D) -> Dictionary:
+	if chain_points <= 0.0: return {}
+	var line := _line(chain_points*multiplier(),game)
+	_clear_line()
+	return line
 
 ## A ball went past `clear` m off, a pass scoring under `reach` m, the plane at
 ## `at`: scored in the next `score` (one a frame).
@@ -524,6 +541,8 @@ func score(delta: float, game: Node3D, surge_held: bool) -> Dictionary:
 	if _gate_last != Vector3.INF and fast and bool(game.hand_landing.flying()):
 		var arches = game.get("arches")
 		var hit: Dictionary = arches.gate_crossed(_gate_last,p_now) if arches != null else {}
+		if hit.is_empty() and game.get("crossing") != null and _gate_last.distance_to(p_now) <= speed*delta+1.0:
+			hit = game.crossing.crossed(_gate_last,p_now)
 		# A plug's hole in a bore (BorePlugs `crossed`) is threaded the same way.
 		if hit.is_empty() and game.tunnels != null and game.tunnels.plugs != null: hit = game.tunnels.plugs.crossed(_gate_last,p_now)
 		if not hit.is_empty():
@@ -580,11 +599,12 @@ func score(delta: float, game: Node3D, surge_held: bool) -> Dictionary:
 	if chain_points > 0.0 and not skimming and not moves.holding:
 		bank_left -= delta
 		if bank_left <= 0.0:
-			var banked := chain_points*multiplier()
-			var line := _line(banked,game)
-			out["banked"] = {"points":banked,"line":line}
-			out["line"] = line
-			_clear_line()
+			var line := finish_combo(game)
+			if freestyle:
+				out["combo"] = line
+			else:
+				out["banked"] = {"points":line.points,"line":line}
+				out["line"] = line
 	if not _prizes.is_empty() and not out.has("banked"):
 		var line := _prize_line(_prizes.pop_front(),game)
 		meter = minf(1.0,meter+float(line.points)/meter_full())
@@ -624,6 +644,18 @@ func _track(t: Tracker, clear: float, reach: float, speed: float, game: Node3D) 
 		t.active = false
 		return true
 	return false
+
+## Grounded frames skip score(). Count the touchdown before a full
+## stop can secure the line, and restart the gate sweep after taxiing.
+func deck_landing(game: Node3D, out: Dictionary) -> void:
+	_gate_last = Vector3.INF
+	var p: Vector3 = game.plane.position
+	var speed := float(game.plane.speed)
+	var id := hash(Vector2i(0,roundi(p.z)))
+	var m := {"kind":"deck landing","of":"deck landing","band":"near","at":p,
+		"points":180.0,"speed":speed,"pace":speed/maxf(1.0,game.plane.cruise()),
+		"surface":"stone","terrain":"ruin","clear":INF,"id":id,"farm":_farm(p,id)}
+	_chain(m,out,game)
 
 ## A moment of `kind` scored from tracker `t`, named for how it was flown
 ## (LineMoves `dress`), chained, the speed kicked.
@@ -710,7 +742,7 @@ func _line(points: float, game: Node3D) -> Dictionary:
 		line.closest = closest
 		line.speed = flown/maxf(line_moments.size(),1)
 	var book = game.get("book")
-	if book != null:
+	if book != null and not freestyle:
 		book.line_banked(line)
 		for m: Dictionary in line_moments:
 			if str(m.get("of",m.kind)) == "thread": book.best("tightest_gap",maxf(float(m.clear),0.0))

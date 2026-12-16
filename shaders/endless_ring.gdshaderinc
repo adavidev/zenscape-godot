@@ -11,6 +11,15 @@
 // a 3D distance would. `.w` 0: the plain 3D distance (the isles' rule).
 uniform vec4 ring_lead = vec4(0.0);
 
+// Short grass on the exposed lip of the pass.
+uniform bool far_side_turf = false;
+float saddle_growth(vec2 point) {
+	vec2 q = (point - vec2(8550.0,-148.0))/vec2(320.0,395.0);
+	float grass = mix(0.28, 1.0, smoothstep(0.32,1.0,dot(q,q)));
+	// Thin, wind-scoured turf near the exposed end of the landing run.
+	return grass * mix(0.23,1.0,smoothstep(2.3,7.0,distance(point,vec2(8554.0,-302.0))));
+}
+
 float endless_ring_d(vec3 eye, vec3 p) {
 	if (ring_lead.w <= 0.0) return distance(eye, p);
 	vec2 q = p.xz - eye.xz;

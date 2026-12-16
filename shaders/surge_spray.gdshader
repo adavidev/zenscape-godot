@@ -74,7 +74,10 @@ void vertex() {
 	if (surge_edge.z > 0.0 && off0 > surge_belt.x && kept > 0.0) {
 		vec3 shift, crest;
 		float jac, lift, share;
-		float crest_speed = sqrt(GRAVITY * SURGE_CREST_LENGTH / TAU);
+		float reef = zs_surf_weight(w0);
+		float wavelength = mix(SURGE_CREST_LENGTH, 72.0, reef);
+		if (reef > 0.0) way_out = normalize(mix(way_out, -normalize(surf_a.xy), reef));
+		float crest_speed = sqrt(GRAVITY * wavelength / TAU);
 		// The point runs in with the crests, so it keeps to the crest it was born
 		// by, and is moved onto that crest's lip now: the spray goes where the
 		// crest goes and stops where it stops breaking.
@@ -84,11 +87,11 @@ void vertex() {
 		if (behind > 0.5) behind -= 1.0;
 		// Halfway between two crests the nearest one changes: hidden there.
 		float held = 1.0 - smoothstep(0.34, 0.44, abs(behind));
-		w -= way_out * behind * SURGE_CREST_LENGTH;
+		w -= way_out * behind * wavelength;
 		zs_surge(w, t, 0.0, shift, jac, lift, share, crest);
 		float off, along, back;
 		float breaks = zs_surge_breaks(w, t, crest, off, along, back);
-		w -= way_out * back;
+		w -= way_out * back * (wavelength / SURGE_CREST_LENGTH);
 		float tall = length(crest.xy);
 		float from_eye = length(w - cam.xz);
 		// The sea's heave fades with distance from the eye; so does this.
@@ -122,6 +125,7 @@ void vertex() {
 		if (CUSTOM0.y <= 0.0) ring = 1.0 - smoothstep(CUSTOM0.z * 0.8, CUSTOM0.z, from);
 		float lived = smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.4, 0.95, age));
 		v_show = breaks * share * ring * lived * held * kept * (1.0 - smoothstep(6.0, 14.0, abs(back)));
+		v_show *= 1.0 - 0.91*reef;
 		v_age = age;
 		// Its foot held on the lip, a little under the water, which hides it; its
 		// top torn back and up off it, so it never leaves the crest.

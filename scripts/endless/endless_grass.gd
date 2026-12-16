@@ -57,7 +57,8 @@ extends Node3D
 ## carpet's density, a share of the isle's, 1), --grass-range=M (where the
 ## far ring ends, LOD.w; the rest of the rings scaled with it),
 ## --grass-lod=x,y,z,w (the four ring distances), --no-flowers,
-## --flower-head=X (the heads' growth, FLOWER_HEAD),
+## --flower-head=X (the heads' growth, FLOWER_HEAD), --dandelions=0 (no
+## dandelions or seed clocks among the meadow's flowers; see `dandelions`),
 ## --grass-fine=X (the near ring's FINE tuft at X of the isle's density;
 ## 0: the isle's own tuft at its own), --grass-patches=X (how much of the
 ## ground's patches the tufts carry, 1), --grass-set=, --far-set=,
@@ -169,6 +170,32 @@ const BLOOM_TRIES := 3.4
 const BLOOM_COMPANION := 0.12
 const BLOOM_KIND := 0.12
 const FAR_WASH := 0.35
+## A world's placed flower fields (flora `flower_fields`, Patch `field_rows`;
+## --flower-fields=0 none). A field keeps at most FIELD_KEEP (or its row's
+## `keep`) of its flower tries, whatever the kind (native placement only;
+## --flower-field-keep=X over every row): the
+## ground's paint carries its colour between them, and every try kept costs
+## the GPU (all of them cost about 4 ms skimming one).
+const FIELD_KEEP := 0.35
+var flower_fields := true
+## Dandelions (endless_patch.gd `weed`): a share of the meadow's own flowers
+## come up as dandelions and seed clocks, the count unchanged (native grower
+## only, ZenScapeGrass 8). --dandelions=0 (or --no-dandelions) none;
+## --dandelions=X their share times X; --dandelion-share=S the most share
+## (Patch.weed_share, 0.3), --dandelion-clocks=C the clocks' share of them.
+## DANDELION_LIFT: the share of the flowers' stem lift each takes (the
+## dandelion low in the grass, the clock's stalk over it).
+var dandelions := 1.0
+const DANDELION_LIFT := {"dandelion":0.7,"dandelion_clock":1.05}
+const CLOCK_KEY := "dandelion_clock:meadow-flower-dandelion_clock"
+## The seed clock's neck and its head's centre past it (m, the plant at size 1:
+## MeadowFlowerMesh dandelion_clock), for where its seeds start.
+const CLOCK_NECK := 0.34
+const CLOCK_HEAD := 0.046
+## flower_head for the workers (static).
+static var flower_head_now := FLOWER_HEAD
+static var field_keep := FIELD_KEEP
+static var field_keep_flag := false
 ## The silvery undersides the wind flips into view (shaders/
 ## grass_silver.gdshaderinc): their strength (0: off), on the near tufts,
 ## the far ring and the paint alike. With them on, the bowed blades' old
@@ -416,6 +443,9 @@ var flowers := true
 var patches := 1.0
 ## The near ring draws the FINE tuft (--grass-fine=0: the isles' own).
 var fine := true
+const Banks = preload("res://scripts/endless/bank_details.gd")
+var bank_details: Banks
+var grass_study := false
 var _fine_meshes := {}
 var _fine_share := FINE_TUFTS
 var tall := TALL
@@ -507,6 +537,24 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	field = Field.new(seed)
 	# The world's flora first (its tufts' share, its flowers), the flags over it.
 	world = field.world
+	# Match the ground even when the player switches grass levels.
+	var terrain_materials := not "--no-terrain-materials" in LaunchArgs.user_args()
+	if world.id == "wilderness" and "--bank-study" in LaunchArgs.user_args():
+		bank_details = Banks.new()
+		_sets.ground["bank_study"] = true
+	grass_study = not "--no-grass-study" in LaunchArgs.user_args()
+	if grass_study:
+		_sets.grass["meadow_map"] = load("res://assets/textures/meadow_grass.png")
+	if not "--no-wind-study" in LaunchArgs.user_args():
+		for tier in [_sets.grass, _sets.far, _sets.ground]:
+			tier["grass_wind_study"] = true
+	_sets.grass["terrain_trial"] = terrain_materials
+	_sets.far["terrain_trial"] = terrain_materials
+	silver = float(world.flora_value("grass_silver",silver))
+	var washes: Dictionary = world.flora_value("turf_washes",{})
+	if not washes.is_empty():
+		for tier in [_sets.grass, _sets.far, _sets.ground]:
+			tier.merge(washes)
 	var stock := {"share":share,"tall":tall,"flowers":flowers}
 	share = float(world.flora_value("grass",share))
 	flowers = bool(world.flora_value("flowers",flowers))
@@ -515,6 +563,9 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	# far ring ends, the others scaled with it; 0: LOD as it is).
 	var reach := float(world.flora_value("grass_range",0.0))
 	if reach > 0.0: lod = LOD*(maxf(reach,20.0)/LOD.w)
+	# A world's own share of wildflower drifts (its flora `flower_drifts`;
+	# --flower-drifts= wins).
+	drifts = maxf(float(world.flora_value("flower_drifts",drifts)),0.0)
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--grass="): share = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a.begins_with("--grass-range="):
@@ -534,7 +585,15 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 		elif a.begins_with("--grass-patches="): patches = clampf(a.get_slice("=",1).to_float(),0.0,1.0)
 		elif a.begins_with("--flower-drifts="): drifts = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a == "--no-drifts": drifts = 0.0
+		elif a.begins_with("--flower-fields="): flower_fields = a.get_slice("=",1) != "0"
+		elif a.begins_with("--flower-field-keep="):
+			field_keep = clampf(a.get_slice("=",1).to_float(),0.0,1.0)
+			field_keep_flag = true
 		elif a.begins_with("--flower-head="): flower_head = maxf(a.get_slice("=",1).to_float(),0.0)
+		elif a.begins_with("--dandelions="): dandelions = maxf(a.get_slice("=",1).to_float(),0.0)
+		elif a == "--no-dandelions": dandelions = 0.0
+		elif a.begins_with("--dandelion-share="): Patch.weed_share = clampf(a.get_slice("=",1).to_float(),0.0,1.0)
+		elif a.begins_with("--dandelion-clocks="): Patch.weed_clock = clampf(a.get_slice("=",1).to_float(),0.0,1.0)
 		elif a == "--flower-fade=old":
 			bloom_on = false
 			flower_fade = STRAY_FADE
@@ -587,6 +646,18 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 	Patch.region_amount = regions
 	_set_areas()
 	Patch.bloom_amount = drifts if flowers else 0.0
+	var field_list: Array = world.flora_value("flower_fields",[])
+	Patch.set_fields(Patch.field_rows(field_list) if flower_fields and Patch.bloom_amount > 0.0 else PackedFloat32Array())
+	Patch.field_paint = Patch.field_values(field_list,"paint",1.0) if not Patch.fields.is_empty() else PackedFloat32Array()
+	Patch.field_keep = Patch.field_values(field_list,"keep",field_keep,field_keep_flag) if not Patch.fields.is_empty() else PackedFloat32Array()
+	if not Patch.fields.is_empty() and native_wanted() and int((ClassDB.instantiate(NATIVE_CLASS) as Object).version()) < 7:
+		push_warning("EndlessGrass: the native kernels predate the flower fields (ZenScapeGrass version < 7); the fields are painted but grow no flowers of their own. Rebuild the kernels (tools/build_native_kernels.py).")
+	# Dandelions: the native grower's alone (the GDScript one grows none).
+	flower_head_now = flower_head
+	Patch.weed_amount = dandelions if flowers else 0.0
+	if Patch.weed_amount > 0.0 and native_wanted() and int((ClassDB.instantiate(NATIVE_CLASS) as Object).version()) < 8:
+		push_warning("EndlessGrass: the native kernels predate the dandelions (ZenScapeGrass version < 8); none grow. Rebuild the kernels (tools/build_native_kernels.py).")
+		Patch.weed_amount = 0.0
 	# The isle's carpet settings, read here once (the workers copy them).
 	var s := KitFlora.Site.new()
 	Carpet.carpeted(s)
@@ -689,6 +760,7 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 		ground.set_shader_parameter("area_edge",Patch.area_edge)
 		ground.set_shader_parameter("bloom_amount",Patch.bloom_amount)
 		ground.set_shader_parameter("bloom_fade",wash_fade())
+		_field_uniforms(ground)
 		_silver(ground,"wind_sheen",SILVER_WIND_SHEEN)
 		GrassSheen.apply(ground)
 		world.apply_ground(ground)
@@ -704,6 +776,37 @@ func setup(land_seed: int, ground_material: ShaderMaterial = null) -> void:
 			for one: Array in layer.regional:
 				one[1] = ClassDB.instantiate(NATIVE_CLASS)
 				(one[1] as Object).configure(native_config(one[0],layer.share,lod))
+
+## Read-only table shared by all terrain chunks. One header texel per
+## tile, then three texels per local span (ends, shape, species/paint).
+## Keep the rows adjacent for the shader, avoiding an extra indirect fetch.
+static func _field_uniforms(m: ShaderMaterial) -> void:
+	var f := Patch.fields
+	m.set_shader_parameter("flower_field_count",f.size()/Patch.FIELD_ROW)
+	m.set_shader_parameter("flower_field_box",Patch.field_box)
+	m.set_shader_parameter("flower_grid",Patch.field_grid)
+	if f.is_empty():
+		m.set_shader_parameter("flower_table",null)
+		return
+	var tiles := Patch.field_starts.size()-1
+	var texels := tiles+3*Patch.field_ids.size()
+	var width := maxi(64,ceili(sqrt(float(texels))))
+	var height := ceili(float(texels)/width)
+	var image := Image.create(width,height,false,Image.FORMAT_RGBAF)
+	for i in tiles:
+		var start := Patch.field_starts[i]
+		image.set_pixel(i%width,i/width,Color(tiles+3*start,Patch.field_starts[i+1]-start,0,0))
+	var cursor := tiles
+	for id in Patch.field_ids:
+		var s := id*Patch.FIELD_ROW
+		var paint := Patch.field_paint[id] if id < Patch.field_paint.size() else 1.0
+		image.set_pixel(cursor%width,cursor/width,Color(f[s],f[s+1],f[s+2],f[s+3]))
+		cursor += 1
+		image.set_pixel(cursor%width,cursor/width,Color(f[s+4],f[s+5],f[s+6],f[s+7]))
+		cursor += 1
+		image.set_pixel(cursor%width,cursor/width,Color(f[s+8],paint,0,0))
+		cursor += 1
+	m.set_shader_parameter("flower_table",ImageTexture.create_from_image(image))
 
 ## Where the drifts' painted heads take over from their drawn flowers (ring
 ## m; the ground's `bloom_fade`, the far tufts' `wash_in`): from where the
@@ -906,16 +1009,22 @@ static func _join(parts: Array) -> Array:
 const NATIVE_CLASS := &"ZenScapeGrass"
 ## The newest library this script knows (2: grow_cell takes a band cell's
 ## dither; 3: the alpine tufts, ALP_*; 4: the grass areas, area_amount;
-## 5: their retune; 6: flower_part, the bloom layer's drifts); any from 1
-## places the tufts.
-const NATIVE_VERSION := 6
+## 5: their retune; 6: flower_part, the bloom layer's drifts; 7: the placed
+## flower fields, bloom_fields and field_keep; 8: dandelions, weed_* and a
+## kind's lift; 9: spatially indexed flower spans, 10: the Far Side meadow).
+const NATIVE_VERSION := 10
 static func native_wanted() -> bool:
 	var args := LaunchArgs.user_args()
 	if "--grass-native=0" in args or "--gdscript-kernels" in args: return false
 	Field.native_available()
 	if not ClassDB.class_exists(NATIVE_CLASS): return false
 	var probe: Object = ClassDB.instantiate(NATIVE_CLASS)
-	return probe.has_method("version") and probe.has_method("assets") and int(probe.version()) >= 1 and int(probe.version()) <= NATIVE_VERSION
+	if not probe.has_method("version") or not probe.has_method("assets"): return false
+	var version := int(probe.version())
+	if version < 10 and Patch.upland_from_x > 0.0: return false
+	# Older growers silently discarded spans past their fixed array.
+	if version < 9 and Patch.fields.size() > 24*Patch.FIELD_ROW: return false
+	return version >= 1 and version <= NATIVE_VERSION
 
 ## The alpine tufts' settings for the native placement (Config `alp_*`): the
 ## top under the ground's snow line, the Peak's zone and the ground they keep
@@ -1009,6 +1118,7 @@ static func native_config(site_values: Dictionary, far_share: float, rings: Vect
 		if site_values.has(k): c[k] = site_values[k]
 	c.sub = site_values.get("sub",0.0)
 	c.alpine_lift = Patch.alpine_lift
+	c.upland_from_x = Patch.upland_from_x
 	c.flowers = bool(site_values.get("flowers",true)) and far_share < 1.0
 	c.flower_tries = (BLOOM_TRIES if c.flowers else 0.0001) if Patch.bloom_amount > 0.0 else KitFlora.FLOWER_TRIES
 	c.high = HIGH
@@ -1021,6 +1131,11 @@ static func native_config(site_values: Dictionary, far_share: float, rings: Vect
 	c.area_amount = Patch.area_amount
 	c.area_edge = Patch.area_edge
 	c.bloom_amount = Patch.bloom_amount
+	c.bloom_grid = Patch.field_grid
+	c.bloom_starts = Patch.field_starts
+	c.bloom_ids = Patch.field_ids
+	c.bloom_fields = Patch.fields
+	c.bloom_field_keep = Patch.field_keep
 	c.plain = Patch.plain()
 	c.tint_step = TINT_STEP
 	c.sink = SINK
@@ -1049,13 +1164,15 @@ static func native_config(site_values: Dictionary, far_share: float, rings: Vect
 	for fl: Array in meadow.flowers: if not str(fl[0]) in names: names.append(str(fl[0]))
 	for k: Array in Patch.KINDS: if not str(k[0]) in names: names.append(str(k[0]))
 	if not "wheat" in names: names.append("wheat")
+	for k: String in ["dandelion","dandelion_clock"]: if not k in names: names.append(k)
 	var assets := PackedStringArray()
 	var kinds := []
 	for kind: String in names:
 		var asset := MeadowTypes.asset(kind)
 		if not asset in assets: assets.append(asset)
 		var range_of: Array = meadow.sizes.get(kind,[0.85,1.1])
-		var row := {"asset":assets.find(asset),"packing":MeadowTypes.packing(kind),"sizes":Vector2(float(range_of[0]),float(range_of[1])),"standing_in":MeadowTypes.standing_in(kind)}
+		var row := {"asset":assets.find(asset),"packing":MeadowTypes.packing(kind),"sizes":Vector2(float(range_of[0]),float(range_of[1])),"standing_in":MeadowTypes.standing_in(kind),
+			"lift":float(DANDELION_LIFT.get(kind,1.0))}
 		if MeadowTypes.standing_in(kind):
 			var entry: Dictionary = MeadowTypes.FLOWER_KEYS[kind]
 			var stand_in: Array = MeadowTypes.FALLBACK_FORMS[entry.fallback]
@@ -1089,6 +1206,11 @@ static func native_config(site_values: Dictionary, far_share: float, rings: Vect
 	c.bloom_kinds = bk
 	c.bloom_variants = bv
 	c.wheat = names.find("wheat")
+	c.weed_amount = Patch.weed_amount
+	c.weed_share = Patch.weed_share
+	c.weed_clock_share = Patch.weed_clock
+	c.weed_dandelion = names.find("dandelion")
+	c.weed_clock = names.find("dandelion_clock")
 	return c
 
 ## Frame rate: the materials and tufts the cells draw made at setup (about
@@ -1109,6 +1231,7 @@ func _warm() -> void:
 				_far_mesh(key)
 				_lite_morph(key)
 				if far_lod2 > 0.0: _sparse_mesh(key)
+	if Patch.weed_amount > 0.0: clock_material()
 
 func _exit_tree() -> void:
 	_quit = true
@@ -1437,6 +1560,8 @@ func _stand_some(all: bool, began: int) -> void:
 		if layer.far and far_lod > 0.0: own = _lite_morph(str(part.key))
 		var cheap := bool(part.get("cheap",false))
 		if cheap: own = _far_flower(str(part.key))
+		# The seed clocks airy, in the near carpet (MeadowFlowerMesh airy_clock).
+		elif str(part.key) == CLOCK_KEY and not layer.bloom: own = MeadowFlowers.airy_clock_mesh()
 		var batch := KitFlora.batch_node(str(part.key),part.tile,int(part.count),part.buffer,lod.w,ring,own)
 		_standing[3] = int(_standing[3])+int(part.count)
 		# A tile is drawn out to its ring's reach led ahead, and over
@@ -1455,6 +1580,7 @@ func _stand_some(all: bool, began: int) -> void:
 			batch.visibility_range_end_margin = 0.0
 			batch.visibility_range_end = _flower_reach(layer,part)*(1.0+lead)+past
 			if layer.bloom: batch.material_override = _bloom_material(batch.material_override,int(part.get("rest",-1)),(-1 if cheap else 1) if flower_swap.x > 0.0 else 0)
+			elif str(part.key) == CLOCK_KEY and clock_material() != null: batch.material_override = clock_material()
 		else: batch.visibility_range_end = lod.y*(1.0+lead)+past
 		_calm(batch,layer.bloom)
 		# Culled: the batches under a holder a tile and ring (its roots' box,
@@ -1489,7 +1615,10 @@ func _stand_some(all: bool, began: int) -> void:
 				cc.state.append(1)
 				cc.holders.append(g[1])
 			node.set_meta("cull",cc)
+	if bank_details != null and layer == near_layer: bank_details.attach(node,r.banks)
 	node.set_meta("instances",int(_standing[3]))
+	var grown_clocks: PackedFloat32Array = r.get("clocks",PackedFloat32Array())
+	if not grown_clocks.is_empty(): node.set_meta("clocks",grown_clocks)
 	layer.cells[r.key] = node
 	if StreamLog.on: StreamLog.show(_log_as(layer),r.key,1 if layer.far else 0,_cell_d(r.key))
 	_standing = []
@@ -1717,6 +1846,47 @@ func _flower_reach(layer: Layer, part: Dictionary) -> float:
 	if not bool(part.get("rest",false)): return flower_end
 	return flower_end-(flower_end-flower_fade.y)/(1.0+FLOWER_SOFT)+2.0
 
+## The near carpet's seed clocks' material: the plants' (SkyIslets
+## _plant_material) with the clock's round on (reference_surface
+## `flower_cycle`), so where ClockSeeds blows one (its `clock_blow_*`) it
+## stands bare a while. Made once; null without the catalog's clock.
+var _clock_mat: ShaderMaterial = null
+var _clock_looked := false
+func clock_material() -> ShaderMaterial:
+	if _clock_looked: return _clock_mat
+	_clock_looked = true
+	var source: Variant = (SkyIslets.catalog().materials as Dictionary).get(CLOCK_KEY)
+	if not source is ShaderMaterial: return null
+	var m := (source as ShaderMaterial).duplicate() as ShaderMaterial
+	for flag in ["instance_birth_enabled","instance_fire_enabled","tree_tread","plant_growth","cozy_prop_growth"]:
+		m.set_shader_parameter(flag,false)
+	m.set_shader_parameter("flower_cycle",true)
+	var falls: float = preload("res://scripts/scene_look.gd").leaf_season(CLOCK_KEY).y
+	preload("res://scripts/shader_fold.gd").fold(m,[],["leaf_season.y"] if is_zero_approx(falls) else [])
+	_clock_mat = m
+	return m
+
+## The seed clocks standing in the near carpet within `reach` m of `at` (xz):
+## x, the head's height, z, size each (grown by the native grower; none
+## with the GDScript one).
+func clocks_near(at: Vector2, reach: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var r2 := reach*reach
+	var k0 := Vector2i(floori((at.x-reach)/CELL),floori((at.y-reach)/CELL))
+	var k1 := Vector2i(floori((at.x+reach)/CELL),floori((at.y+reach)/CELL))
+	for layer: Layer in layers:
+		if layer.far or layer.bloom: continue
+		for kz in range(k0.y,k1.y+1):
+			for kx in range(k0.x,k1.x+1):
+				var node: Node3D = layer.cells.get(Vector2i(kx,kz))
+				if node == null or not node.has_meta("clocks"): continue
+				var c: PackedFloat32Array = node.get_meta("clocks")
+				for i in range(0,c.size(),4):
+					var dx := c[i]-at.x
+					var dz := c[i+2]-at.y
+					if dx*dx+dz*dz <= r2: out.append_array([c[i],c[i+1],c[i+2],c[i+3]])
+	return out
+
 ## The drifts' flowers' own copy of a plant material (their fade is theirs,
 ## FLOWER_FADE; the near carpet's flowers of the kind keep STRAY_FADE), made
 ## once a `rest` (-1 all of them, 0 the kept share, 1 the rest: meta "rank")
@@ -1739,6 +1909,7 @@ func _calm(batch: MultiMeshInstance3D, bloom := false) -> void:
 	var m := batch.material_override as ShaderMaterial
 	if m == null or _calmed.has(m.get_instance_id()) or _fars.values().has(m): return
 	_calmed[m.get_instance_id()] = true
+	m.set_shader_parameter("far_side_turf",Patch.upland_from_x > 0.0)
 	_ring_mats[m.get_instance_id()] = m
 	m.set_shader_parameter("ring_lead",Vector4(lead_now.x,lead_now.y,rise,0.0 if rings_3d else 1.0))
 	m.set_shader_parameter("cloud_sun_shade",CLOUD_SUN)
@@ -1770,6 +1941,20 @@ func _calm(batch: MultiMeshInstance3D, bloom := false) -> void:
 		# out ahead, they would glint a pixel across).
 		m.set_shader_parameter("flower_lod",FLOWER_DETAIL)
 
+# UV.x 4..5 marks the stalk, 2..3 the oat. Both share the blades' height
+# coordinate so wind and contact bend them together at the join.
+func _oat(surface: SurfaceTool, root: Color, tip: Color) -> void:
+	var neck := Vector3(0.042,0.334,0.0)
+	for head in [false,true]:
+		var base := neck if head else Vector3.ZERO
+		var end := Vector3(0.098,0.44,0.0) if head else neck
+		var side := Vector3.RIGHT * (0.059 if head else 0.004)
+		for corner in [0,1,2,1,3,2]:
+			var right: int = corner % 2
+			var point := (base if corner < 2 else end) + side * (right * 2 - 1)
+			var along := point.y / 0.44
+			GrassTuft._vertex(surface,point,Vector2((2 if head else 4)+right,along),root.lerp(tip,along))
+
 ## The FINE tuft for catalog part `key`, its root and tip colours the
 ## part's own (so the material divides them out alike), made once.
 func _fine(key: String) -> Mesh:
@@ -1781,7 +1966,11 @@ func _fine(key: String) -> Mesh:
 	rng.seed = 11
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	GrassTuft._clump(surface,rng,root,tip,int(FINE.blades),Vector2.ZERO,1.0,FINE.rows,FINE.taper,float(FINE.width))
+	if grass_study:
+		GrassTuft._clump(surface,rng,root,tip,int(FINE.blades),Vector2.ZERO,1.0,[0.0,0.43,0.77],[1.0,0.76,0.39],float(FINE.width),1.25)
+		_oat(surface,root,tip)
+	else:
+		GrassTuft._clump(surface,rng,root,tip,int(FINE.blades),Vector2.ZERO,1.0,FINE.rows,FINE.taper,float(FINE.width))
 	var turn := rng.randf()*TAU
 	for satellite: Array in FINE.satellites:
 		turn += rng.randf_range(2.0,3.6)
@@ -1823,6 +2012,7 @@ func _far(key: String, ring: Dictionary) -> Material:
 	# Each comes up over the soft metres where a near tuft at its rank goes.
 	m.set_shader_parameter("grass_ring_in",Vector4(lod_v.x-soft,lod_v.y-soft,soft,0.0))
 	m.set_shader_parameter("grow_near",Vector2(FAR_NEAR.x,FAR_NEAR.y*tall))
+	m.set_shader_parameter("far_side_turf",Patch.upland_from_x > 0.0)
 	m.set_shader_parameter("grass_ring_grow",Vector4(lod_v.y,lod_v.z,grow.x,grow.y*tall))
 	# The drift's tufts come up as the flowers go (reference_surface
 	# `flower_far`: over wash_fade, as the last kept go).
@@ -1908,12 +2098,14 @@ func _grow(layer: Layer, key: Vector2i, land_seed: int, mix: Dictionary, rings: 
 	var began := Time.get_ticks_usec()
 	var parts := []
 	var groups: Array = mix.groups
+	# The cell's grid between its groups' grows, and the seed clocks grown
+	# (`clocks`, _grow_native).
+	var got := {}
 	if groups.size() == 1:
-		if groups[0][2]: parts = grow_cell(land_seed,key,groups[0][0],rings,layer.share,groups[0][1])
+		if groups[0][2]: parts = grow_cell(land_seed,key,groups[0][0],rings,layer.share,groups[0][1],got)
 	else:
 		# One grid (and one ground colour) for every group's grow; a native
 		# grow that takes the dither skips the other groups' tufts itself.
-		var got := {}
 		for g in groups.size():
 			if _quit: return
 			if not groups[g][2]: continue
@@ -1939,9 +2131,10 @@ func _grow(layer: Layer, key: Vector2i, land_seed: int, mix: Dictionary, rings: 
 			for part: Dictionary in parts: part.cheap = true
 			near.append_array(parts)
 			parts = near
+	var banks := Banks.scatter(got,key,land_seed,int(CELL),PAD) if bank_details != null and layer == near_layer else []
 	var took := (Time.get_ticks_usec()-began)/1000.0
 	_lock.lock()
-	_done.append({"layer":layer,"key":key,"parts":parts,"ms":took,"ended":Time.get_ticks_usec()})
+	_done.append({"layer":layer,"banks":banks,"key":key,"parts":parts,"ms":took,"ended":Time.get_ticks_usec(),"clocks":got.get("clocks",PackedFloat32Array())})
 	_lock.unlock()
 
 ## One cell's grass (and, for the near layer, flowers) as plain batches, one
@@ -1960,6 +2153,8 @@ static func grow_cell(land_seed: int, key: Vector2i, site_values: Dictionary, ri
 	var x0 := key.x*CELL
 	var z0 := key.y*CELL
 	var n := int(CELL)+1+PAD*2
+	if alp.y > 0.0 and Patch.upland_from_x > 0.0 and x0+n>=8230 and x0<=8870 and z0+n>=-543 and z0<=247:
+		top += 148.0
 	# The cell's 1 m grid in one call (LandField.grid; native when built):
 	# heights, meadows and how far outside a river's water each node is
 	# (land_field `last_river`): no tuft or flower on its bank.
@@ -1967,6 +2162,10 @@ static func grow_cell(land_seed: int, key: Vector2i, site_values: Dictionary, ri
 	# The agora's paving (agora_site.gd): no grass through its slabs.
 	if not got.has("agora"):
 		got.agora = true
+		if f.world.id == "stunt_park":
+			preload("res://scripts/endless/world/stunt_park/low_tide.gd").grass_off(got,x0,z0,n,PAD)
+			preload("res://scripts/endless/world/stunt_park/strand.gd").grass_off(got,x0,z0,n,PAD)
+			preload("res://scripts/endless/world/stunt_park/western_isles.gd").clear_track(got,x0,z0,n,PAD)
 		preload("res://scripts/endless/agora_site.gd").grass_off(got,land_seed,x0,z0,n,PAD)
 		# The street's way (street_site.gd), the same.
 		preload("res://scripts/endless/street_site.gd").grass_off(got,land_seed,x0,z0,n,PAD)
@@ -1984,6 +2183,8 @@ static func grow_cell(land_seed: int, key: Vector2i, site_values: Dictionary, ri
 		preload("res://scripts/endless/bridge_site.gd").grass_off(got,land_seed,x0,z0,n,PAD)
 		# The road of tombs' paving and steps (tombs_site.gd), the same.
 		preload("res://scripts/endless/tombs_site.gd").grass_off(got,land_seed,x0,z0,n,PAD)
+		# A world's placed temple-kit street and round temple (temple_ruin_lay.gd), the same.
+		preload("res://scripts/endless/kinds/temple_ruin_lay.gd").grass_off(got,land_seed,x0,z0,n,PAD)
 	var hs: PackedFloat32Array = got.heights
 	var ms: PackedFloat32Array = got.meadows
 	var rs: PackedFloat32Array = got.river
@@ -2025,7 +2226,7 @@ static func grow_cell(land_seed: int, key: Vector2i, site_values: Dictionary, ri
 		var c := (j+roundi(fz))*n+i+roundi(fx)
 		# By a river: none on its bank's stones (EndlessPatch.river_bank, as
 		# the ground paints them), a tuft or two leaning out over their edge.
-		if rs[c] < 12.0 and rs[c] < Patch.river_bank(p.x,p.y)*0.85: return NAN
+		if Patch.on_river_bank(p.x,p.y,rs[c]): return NAN
 		var up := 2.0/Vector3(hs[c-1]-hs[c+1],2.0,hs[c-n]-hs[c+n]).length()
 		var high := 1.0
 		if alp.y <= 0.0: high = 1.0-smoothstep(HIGH.x,HIGH.y,over)
@@ -2033,7 +2234,7 @@ static func grow_cell(land_seed: int, key: Vector2i, site_values: Dictionary, ri
 			var bx := clampf((p.x-x0)/CELL,0.0,1.0)
 			var bz := clampf((p.y-z0)/CELL,0.0,1.0)
 			var broad := lerpf(lerpf(b00,b10,bx),lerpf(b01,b11,bx),bz)
-			high = 1.0-smoothstep(alp.x,alp.y,Patch.alpine_of(over,broad))
+			high = 1.0-smoothstep(alp.x,alp.y,Patch.alpine_of(over,broad,p.x,p.y))
 			if high <= 0.0: return NAN
 		# Near the rock (not with --grass-cover=old): its edge as the ground
 		# paints it, ragged (EndlessPatch.rock_ragged, kept per node), so the
@@ -2215,12 +2416,20 @@ static func _grow_native(native: Object, f: RefCounted, land_seed: int, key: Vec
 	var assets: PackedStringArray = native.assets()
 	var records := []
 	var ground := KitFlora.Ground.new()
+	# The seed clocks grown, for their seeds (ClockSeeds): x, the head's
+	# height, z, the record's size, each.
+	var clock_asset := assets.find("dandelion_clock")
+	var clocks: PackedFloat32Array = got.get("clocks",PackedFloat32Array())
 	for i in range(0,recs.size(),20):
+		if int(recs[i]) == clock_asset:
+			var tall_by: float = Vector3(recs[i+14],recs[i+15],recs[i+16]).length() if recs[i+10] > 0.5 else recs[i+4]
+			clocks.append_array([recs[i+1],recs[i+5]+CLOCK_NECK*tall_by+CLOCK_HEAD*recs[i+4]*flower_head_now,recs[i+2],recs[i+4]])
 		var item := {"id":records.size()+1,"asset":assets[int(recs[i])],"x":recs[i+1],"z":recs[i+2],"angle":recs[i+3],"scale":recs[i+4]}
 		if recs[i+6] > 0.5: item.tint = NativeObjectPose.encode_tint(Color(recs[i+7],recs[i+8],recs[i+9]))
 		if recs[i+10] > 0.5: item.pose = NativeObjectPose.make(Basis(Vector3(recs[i+11],recs[i+12],recs[i+13]),Vector3(recs[i+14],recs[i+15],recs[i+16]),Vector3(recs[i+17],recs[i+18],recs[i+19])),0.0)
 		ground.heights[item.id] = recs[i+5]
 		records.append(item)
+	if not clocks.is_empty(): got.clocks = clocks
 	var draw := KitFlora.Draw.new(records,ground,0.0)
 	draw.plain = true
 	draw.step(-1)

@@ -1,0 +1,3 @@
+# The Far Side · second pass
+
+Iterate defaults. One integrated composition in Stunt Park. At the parked rim align with S in Concept Art/01 Landscapes. Open up the northern view with several distinct, overlapping low ridges around a longer winding inlet and much lower distant snow peaks. Preserve the playable strip, neighbouring source, and other worlds. First shape the solid land, compare native with fallback and smoke check. Then tune the light, snow, cloud depth, cairn and flower meadow against that view, compare matched Full captures on foot and airborne and check landing and departure. Local proof in scratch/divide. No push.

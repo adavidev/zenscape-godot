@@ -64,6 +64,11 @@ var _clouds_task := -1
 var _clouds_age := 99.0
 var _cloud_test := 0.0
 
+## The game set the plane down parked (ghost lines moving it beside a ghost):
+## not a landing, so no `landed` (the landing card) for it.
+func moved_parked() -> void:
+	_stopped = true
+
 func step(delta: float, game: Node, events: Dictionary) -> void:
 	landed = false
 	lifted = events.has("lifted")

@@ -99,6 +99,10 @@ func sync(rect := Rect2i()) -> void:
 	var p: Vector2 = map.origin + Vector2(lo) * cs - Vector2.ONE * cs
 	grass.regrow(Rect2(p, Vector2(hi - lo + Vector2i(3, 3)) * cs))
 
+## sync() for the cells of `rect` only.
+func sync_rect(rect: Rect2i) -> void:
+	if rect.has_area(): sync(rect)
+
 ## A few cells made bare at once (a trench dug), without sync's whole-island
 ## pass: their plants cleared, the stamp told, the grass over them regrown.
 func clear_cells(cells: Array[Vector2i]) -> void:

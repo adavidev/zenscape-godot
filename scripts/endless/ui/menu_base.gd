@@ -21,7 +21,7 @@ const Pad = preload("res://scripts/pad.gd")
 const StickSteps = preload("res://scripts/endless/ui/stick_steps.gd")
 
 ## The game's name, as the title and the credits show it. The one place.
-const GAME_NAME := "ZENSCAPE"
+const GAME_NAME := "STUNT PARK"
 ## The credits' "a game by" line.
 const GAME_BY := "[YOUR NAME]"
 ## The settings page (lane settings). Until it is there, a toast.

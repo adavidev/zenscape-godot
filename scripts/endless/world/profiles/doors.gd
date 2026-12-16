@@ -1,6 +1,6 @@
 extends "res://scripts/endless/world/profiles/regions.gd"
 ## Doors: one region at a time, each endless and whole, joined by a door
-## flown through (--world=doors, the default; docs/design/endless-flight/
+## flown through (--world=doors; docs/design/endless-flight/
 ## doors-handoff.md).
 ##
 ## The land is the regions world's engine over a map of two half-worlds

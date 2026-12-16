@@ -108,6 +108,10 @@ static func way_out(plane: RefCounted, out: Vector3, ground: Callable) -> Array:
 ## The nose and the path both along `out`, with a shove `bump` dying away;
 ## the plane's own step then flies on that way.
 static func _fly_along(plane: RefCounted, out: Vector3, bump: Vector3) -> void:
+	# A balloon ends a loop (`--loops`): the plane flies the cloth's way out
+	# (an Immelmann's roll-out, already upright, rolls on).
+	var mode: Variant = plane.get("loop_mode")
+	if mode != null and int(mode) in [1,2]: plane._end_loop()
 	var flat := Vector2(out.x,out.z)
 	if flat.length() > 0.05: plane.heading = atan2(-out.x,-out.z)-float(plane.slip)
 	var p := asin(clampf(out.y,-1.0,1.0))
@@ -177,6 +181,10 @@ static func begin(plane: RefCounted, t: Dictionary) -> Catch:
 	c.v = path*c.before
 	c.heading = float(plane.heading)+float(plane.slip)
 	c.pitch = float(plane.pitch)
+	# Past the vertical in a loop (`--loops`): the same nose written upright.
+	if cos(c.pitch) < 0.0:
+		c.heading += PI
+		c.pitch = wrapf(PI-c.pitch,-PI,PI)
 	c.into = into
 	c.vn = into*c.before
 	c.push = push

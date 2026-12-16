@@ -32,6 +32,8 @@ static var cards := not "--ivy-cards=0" in LaunchArgs.user_args()
 const CARD := 2.1
 const CARD_ODDS := 0.42
 const CARD_ATLAS = preload("res://assets/textures/ivy_cards.png")
+## The second atlas (cells 4..7: vines, a leaf mat), the baked isle kit's.
+const STRAND_ATLAS = preload("res://assets/textures/ivy_strands.png")
 
 ## One growth face's attrs (PackedFloat32Array): its anchor's height, the
 ## strand's length (0: does not sway), the face its strand lies on (x, z;
@@ -82,6 +84,7 @@ static func material() -> ShaderMaterial:
 		_material = ShaderMaterial.new()
 		_material.shader = SHADER
 		_material.set_shader_parameter("ivy_cards",CARD_ATLAS)
+		_material.set_shader_parameter("ivy_strands",STRAND_ATLAS)
 	return _material
 
 static func attrs(anchor_y: float, span: float, out: Vector3, free: float, flutter: float, phase: float, upright := false, along := -1.0) -> PackedFloat32Array:

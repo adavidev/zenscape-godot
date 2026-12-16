@@ -53,10 +53,10 @@ const SPEC := {
 	"buttercup":{"height":0.36,"sway":Vector4(0.0,0.34,0.05,0.02),"frequency":Vector4(2.9,4.5,0.7,0.3),"motion":Vector4(0.8,0.5,0.25,0.003),"glow":0.6,"roughness":0.34,"variants":[]},
 	"dandelion":{"height":0.26,"sway":Vector4(0.0,0.24,0.04,0.015),"frequency":Vector4(2.9,4.5,0.6,0.3),"motion":Vector4(0.7,0.5,0.22,0.002),"glow":0.55,"roughness":1.0,"variants":[]},
 	"dandelion_clock":{"height":0.40,"sway":Vector4(0.0,0.36,0.05,0.02),"frequency":Vector4(2.7,4.2,0.7,0.3),"motion":Vector4(0.8,0.6,0.18,0.0),"glow":0.95,"roughness":1.0,"variants":[]},
-	"cosmos":{"height":0.92,"sway":Vector4(0.0,0.9,0.07,0.03),"frequency":Vector4(2.2,3.7,0.8,0.35),"motion":Vector4(1.0,0.9,0.35,0.006),"glow":0.85,"roughness":1.0,"variants":["e8609f","c22f78","fcefe2","f2a2c4"]},
+	"cosmos":{"height":0.92,"sway":Vector4(0.0,0.9,0.07,0.03),"frequency":Vector4(2.2,3.7,0.8,0.35),"motion":Vector4(1.0,0.9,0.35,0.006),"glow":0.48,"roughness":1.0,"variants":["e8609f","c22f78","fcefe2","f2a2c4"]},
 	"sunflower":{"height":1.85,"sway":Vector4(0.0,1.8,0.03,0.012),"frequency":Vector4(1.3,2.2,0.5,0.2),"motion":Vector4(0.3,2.2,0.16,0.004),"glow":0.6,"roughness":1.0,"variants":[]},
 	"poppy":{"height":0.62,"sway":Vector4(0.0,0.6,0.06,0.025),"frequency":Vector4(2.4,3.9,0.8,0.3),"motion":Vector4(0.9,0.8,0.32,0.006),"glow":0.95,"roughness":1.0,"variants":["d92a1c","e8452a","f07a32"]},
-	"lupine":{"height":0.82,"sway":Vector4(0.0,0.8,0.04,0.015),"frequency":Vector4(2.0,3.4,0.6,0.25),"motion":Vector4(0.6,0.9,0.12,0.002),"glow":0.55,"roughness":1.0,"variants":["7b4cc6","9c48b8","e07aae","f1e8f0"]},
+	"lupine":{"height":0.82,"sway":Vector4(0.0,0.8,0.04,0.015),"frequency":Vector4(2.0,3.4,0.6,0.25),"motion":Vector4(0.6,0.9,0.12,0.002),"glow":0.36,"roughness":1.0,"variants":["7b4cc6","9c48b8","e07aae","f1e8f0"]},
 	# Wheat (docs/scenic/wheat.md) takes the whole of the grass's rolling wave,
 	# so a field leans and rights itself as one mass, its ears lagging a metre.
 	# Knee-high to a fence: under its posts' tops (scripts/fences.gd).
@@ -66,6 +66,12 @@ const SPEC := {
 ## about their centres, so a face is six to eight pixels across at the
 ## diorama camera. Buds scale with their plant. Sunflowers are big enough.
 const HEAD_SCALE := {"oxeye_daisy":1.35,"buttercup":1.45,"dandelion":1.5,"dandelion_clock":1.2,"cosmos":1.3,"poppy":1.3,"lupine":1.2,"wheat":1.3}
+## Keep the placement and save tints in SPEC stable. These shades replace
+## their corresponding variants only when the petals are drawn.
+const PETAL_SHADES := {
+	"cosmos":["d998a2","ad6478","fcefe2","e3b4aa"],
+	"lupine":["8071b4","9276ab","b789a5","e5dce0"],
+}
 ## Each kind's petal colour as authored in the mesh (sRGB): the material
 ## swaps it for a variant, keeping the mesh's own shading over it.
 const PETAL_REF := {"cosmos":"e8609f","poppy":"d92a1c","lupine":"6a5ccc"}
@@ -216,7 +222,7 @@ static func material(kind: String) -> ShaderMaterial:
 	if kind in CYCLE_KINDS:
 		m.set_shader_parameter("flower_cycle", true)
 		m.set_shader_parameter("flower_cycle_times", preload("res://scripts/dandelion_seeds.gd").cycle_times())
-	var variants: Array = spec.variants
+	var variants: Array = PETAL_SHADES.get(kind, spec.variants)
 	if not variants.is_empty():
 		var colors := PackedVector3Array()
 		for hex: String in variants:
@@ -260,6 +266,17 @@ static func build_far(kind: String) -> ArrayMesh:
 		"lupine": plant.far_lupine()
 		_: return build(kind)
 	return plant.commit()
+
+static var _airy_clock: ArrayMesh = null
+## The seed clock as the endless land draws it (scripts/endless/
+## endless_grass.gd, Plant `airy_clock`), built once, no material (the
+## batch's own).
+static func airy_clock_mesh() -> ArrayMesh:
+	if _airy_clock == null:
+		var plant := Plant.new("dandelion_clock", float(SPEC["dandelion_clock"].height))
+		plant.airy_clock()
+		_airy_clock = plant.commit()
+	return _airy_clock
 
 static func build(kind: String) -> ArrayMesh:
 	var plant := Plant.new(kind, float(SPEC[kind].height))
@@ -564,6 +581,8 @@ class Plant:
 			ranks[j] = swap
 		for s in range(points.size()):
 			var p: Vector3 = points[s]
+			# Lit as the matching seed up top, so the underside is as white.
+			var lit := Vector3(p.x, absf(p.y), p.z)
 			rank = ranks[s]
 			var r := radius * rng.randf_range(0.9, 1.1)
 			var c: Vector3 = h.centre + p * r
@@ -699,11 +718,67 @@ class Plant:
 		kite_petals = false
 		role = 0.0
 
+	## The seed clock as the endless land draws it: the same stalk, bracts and
+	## rosette, a small pale core, and each of its 42 seeds a fine spoke out
+	## from the core flaring into a thin fan of a parachute, so the ball is airy
+	## and the grass shows through it. The seeds keep their ranks (ROLE_SEED),
+	## so a blown clock (reference_surface `clock_blown`) thins as the round's
+	## does. No gold head: nothing blooms again there.
+	func airy_clock() -> void:
+		var neck := Vector3(0.015, 0.34, 0.0)
+		stem(Vector3.ZERO, neck, 0.0038, Vector3(0.015, 0.0, 0.0), 4, 4)
+		var radius := 0.052
+		var h := head(neck, Vector3(0.1, 1.0, 0.0), radius, 0.046, 1.0)
+		h.dome = h.centre
+		role = ROLE_CORE
+		puff(h, radius * 0.3, MeadowFlowerColor.of("d6d0b4"), PUFF, Vector2(0.95, 1.03), false)
+		role = ROLE_SEED
+		var points: Array = _icosphere(true)[0]
+		var ranks: Array = []
+		for i in range(points.size()): ranks.append((float(i) + 0.5) / points.size())
+		var shuffle := RandomNumberGenerator.new()
+		shuffle.seed = 5521
+		for i in range(ranks.size() - 1, 0, -1):
+			var j := shuffle.randi_range(0, i)
+			var swap: float = ranks[i]
+			ranks[i] = ranks[j]
+			ranks[j] = swap
+		var spoke := MeadowFlowerColor.of("d8d5c8")
+		var white := MeadowFlowerColor.of("fbfaf4")
+		for s in range(points.size()):
+			var p: Vector3 = points[s]
+			# Lit as the matching seed up top, so the underside is as white.
+			var lit := Vector3(p.x, absf(p.y), p.z)
+			rank = ranks[s]
+			var r := radius * rng.randf_range(0.88, 1.08)
+			var t1 := p.cross(Vector3.UP if absf(p.y) < 0.9 else Vector3.RIGHT).normalized()
+			var t2 := p.cross(t1).normalized()
+			var root: Vector3 = h.centre + p * radius * 0.26
+			var tip: Vector3 = h.centre + p * r * 0.66
+			var w := radius * 0.04
+			var spoke_v: Array = [headed(h, root - t1 * w, spoke, PUFF), headed(h, root + t1 * w, spoke, PUFF), headed(h, tip, spoke, PUFF)]
+			for v: Array in spoke_v: v[1] = lit
+			tri(spoke_v[0], spoke_v[1], spoke_v[2])
+			# The parachute: a thin fan flaring out from the spoke's tip.
+			var turn := rng.randf() * TAU
+			var t := t1 * cos(turn) + t2 * sin(turn)
+			var spread := radius * 0.085
+			var fan: Array = [headed(h, h.centre + p * r * 0.5, white, PUFF),
+				headed(h, h.centre + p * r - t * spread, white * rng.randf_range(0.95, 1.02), PUFF),
+				headed(h, h.centre + p * r + t * spread, white * rng.randf_range(0.95, 1.02), PUFF)]
+			for v: Array in fan: v[1] = lit
+			tri(fan[0], fan[1], fan[2])
+		role = ROLE_BRACT
+		bracts(h, 8, 0.018, 0.005, 1.4)
+		role = 0.0
+		rank = -1.0
+		rosette(4, Vector2(0.1, 0.13), 0.022, LANCE, 0.7, 0.1)
+
 	## Eight broad notched petals round a small gold disc, on a tall wiry
 	## branching stem with thread-fine leaves; a closed bud beside.
 	func cosmos() -> void:
 		var pink := MeadowFlowerColor.of("e8609f")
-		var blush := MeadowFlowerColor.of("d9518f")
+		var blush := MeadowFlowerColor.of("a63868")
 		var tops := [[Vector3(0.03, 0.9, 0.0), Vector3(0.3, 1.0, 0.1), 0.062], [Vector3(-0.11, 0.78, 0.06), Vector3(-0.4, 1.0, 0.2), 0.055]]
 		stem(Vector3.ZERO, tops[0][0], 0.004, Vector3(0.025, 0.0, -0.01), 5)
 		stem(Vector3(0.008, 0.45, 0.0), tops[1][0], 0.003, Vector3(-0.03, 0.0, 0.02), 4)
@@ -714,7 +789,7 @@ class Plant:
 			var top: Array = tops[i]
 			var h := head(top[0], top[1], top[2], 0.004)
 			petals(h, 8, top[2] * 0.2, top[2], top[2] * 0.62, blush, pink, 0.12, 0.0, 0.14, 0.04, rng.randf() * TAU, 0.04)
-			disc(h, top[2] * 0.22, top[2] * 0.18, 8, MeadowFlowerColor.of("f2b51e"), MeadowFlowerColor.of("e39a12"), 0.4)
+			disc(h, top[2] * 0.22, top[2] * 0.18, 8, MeadowFlowerColor.of("bc7025"), MeadowFlowerColor.of("ebb54b"), 0.4)
 		detail = true
 		var bud := head(Vector3(0.09, 0.74, -0.06), Vector3(0.2, 1.0, -0.1), 0.014, 0.008)
 		bud.dome = bud.centre
@@ -774,7 +849,7 @@ class Plant:
 	## the tip, over palmate leaves of narrow leaflets.
 	func lupine() -> void:
 		var violet := MeadowFlowerColor.of("6a5ccc")
-		var pale := MeadowFlowerColor.of("d4bfe6")
+		var pale := MeadowFlowerColor.of("ac9fe2")
 		var base := Vector3(0.0, 0.42, 0.0)
 		stem(Vector3.ZERO, base, 0.006, Vector3(0.01, 0.0, 0.0), 4, 4)
 		var h := head(base, Vector3.UP, 0.04, 0.0)
@@ -990,7 +1065,7 @@ class Plant:
 
 	func far_cosmos() -> void:
 		var pink := MeadowFlowerColor.of("e8609f")
-		var blush := MeadowFlowerColor.of("d9518f")
+		var blush := MeadowFlowerColor.of("a63868")
 		var tops := [[Vector3(0.03, 0.9, 0.0), Vector3(0.3, 1.0, 0.1), 0.062], [Vector3(-0.11, 0.78, 0.06), Vector3(-0.4, 1.0, 0.2), 0.055]]
 		far_stem(Vector3.ZERO, tops[0][0], 0.004, Vector3(0.025, 0.0, -0.01), 2)
 		far_stem(Vector3(0.008, 0.45, 0.0), tops[1][0], 0.003, Vector3(-0.03, 0.0, 0.02), 2)
@@ -998,7 +1073,7 @@ class Plant:
 			var top: Array = tops[i]
 			var h := head(top[0], top[1], top[2], 0.004)
 			far_petals(h, 8, top[2] * 0.2, top[2], top[2] * 0.62, blush, pink, 0.12, 0.0, 0.04, float(i) * 0.7, 1)
-			far_disc(h, top[2] * 0.22, top[2] * 0.18, 4, MeadowFlowerColor.of("f2b51e"), MeadowFlowerColor.of("e39a12"))
+			far_disc(h, top[2] * 0.22, top[2] * 0.18, 4, MeadowFlowerColor.of("bc7025"), MeadowFlowerColor.of("ebb54b"))
 
 	func far_poppy() -> void:
 		var red := MeadowFlowerColor.of("d92a1c")
@@ -1012,7 +1087,7 @@ class Plant:
 
 	func far_lupine() -> void:
 		var violet := MeadowFlowerColor.of("6a5ccc")
-		var pale := MeadowFlowerColor.of("d4bfe6")
+		var pale := MeadowFlowerColor.of("ac9fe2")
 		var base := Vector3(0.0, 0.42, 0.0)
 		far_stem(Vector3.ZERO, base, 0.006, Vector3(0.01, 0.0, 0.0), 2, 3)
 		var h := head(base, Vector3.UP, 0.04, 0.0)
