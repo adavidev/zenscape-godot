@@ -93,6 +93,20 @@ func _route_top(a: Vector3, b: Vector3) -> float:
 			top = maxf(top, _ground(p.x + o.x, p.z + o.z))
 	return top
 
+## Dry, open ground men can stand on (not the shallows walkers wade).
+func dry(p: Vector3) -> bool:
+	return float(w.map.ground_y(p.x, p.z)) > float(w.map.sea_y) + 0.8 and w.walkable(p)
+
+## The nearest dry ground to `p` she can set down on, or null.
+func dry_near(p: Vector3, h: float) -> Variant:
+	if dry(p) and (dry(foot({"pos": p, "heading": h})) or dry(foot({"pos": p, "heading": h}, -1.0))): return p
+	for r: float in [12.0, 24.0, 40.0, 60.0, 90.0, 130.0]:
+		for k in 16:
+			var a := TAU * k / 16.0
+			var q := p + Vector3(sin(a), 0, cos(a)) * r
+			if dry(q) and (dry(foot({"pos": q, "heading": h})) or dry(foot({"pos": q, "heading": h}, -1.0))): return q
+	return null
+
 func foot(c: Dictionary, side := 1.0) -> Vector3:
 	var p := xf(c) * Vector3(side * (Kit.LADDER_X + 0.9), 0, 0)
 	p.y = float(w.map.ground_y(p.x, p.z))
@@ -249,8 +263,12 @@ func at_screen(screen: Vector2) -> Dictionary:
 ## Fly to `to`; on arriving `then` is "deploy" (set the troops down), "hold"
 ## (hover, troops kept), "pick" (come down to take men aboard) or "moor".
 func order_fly(c: Dictionary, to: Vector3, then := "deploy") -> String:
-	var over_land: bool = float(w.map.ground_y(to.x, to.z)) > float(w.map.sea_y) + 0.5 and w.walkable(to)
-	if then == "deploy" and not over_land: then = "hold"
+	# Setting down over the sea or the shallows: the nearest dry ground instead.
+	if then == "deploy" or then == "pick":
+		var h := atan2(-(to.x - c.pos.x), -(to.z - c.pos.z))
+		var land: Variant = dry_near(to, h)
+		if land == null: then = "hold"
+		else: to = land
 	if then == "moor": to = moor_pos()
 	c.dest = Vector3(to.x, 0, to.z)
 	c.then = then
@@ -276,7 +294,7 @@ func _said_for(c: Dictionary) -> String:
 ## U: set them down where she is (if there is land under her).
 func order_deploy(c: Dictionary) -> String:
 	if (c.aboard as Array).is_empty(): return "Nobody aboard the troopship"
-	if not w.walkable(foot(c)) and not w.walkable(foot(c, -1.0)): return "No ground under her ladders here"
+	if not dry(foot(c)) and not dry(foot(c, -1.0)): return "No dry ground under her ladders here"
 	c.then = "deploy"
 	c.state = "hover"
 	c.low = true
@@ -354,7 +372,7 @@ func _foot_for(c: Dictionary, u: Dictionary) -> Vector3:
 func _form_slots(c: Dictionary, n: int) -> Array:
 	var out := []
 	var b := _basis(float(c.heading))
-	var side := 1.0 if w.walkable(foot(c)) else -1.0
+	var side := 1.0 if dry(foot(c)) else -1.0
 	var base := xf(c) * Vector3(side * (Kit.LADDER_X + 14.0), 0, 0)
 	var right := b * Vector3(side, 0, 0)
 	var fwd := b * Vector3(0, 0, -1)
@@ -435,7 +453,7 @@ func _start_deploy(c: Dictionary) -> void:
 	c.then = ""
 	var ids: Array = (c.aboard as Array).duplicate()
 	var slots := _form_slots(c, ids.size())
-	var side := 1.0 if w.walkable(foot(c)) else -1.0
+	var side := 1.0 if dry(foot(c)) else -1.0
 	var k := 0
 	for id: int in ids:
 		c.ladder.append({"id": id, "t": -float(k) * STAGGER, "up": false, "side": side, "to": slots[k]})
@@ -578,6 +596,7 @@ func other_island() -> Variant:
 			if w._astar.is_point_solid(n): continue
 			if not reach.is_empty() and reach[j * gw + i] >= 0: continue
 			var p: Vector3 = w.world_of(n)
+			if not dry(p): continue
 			cands.append([p.distance_to(w.home), n])
 	cands.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	var tried := 0
@@ -590,14 +609,14 @@ func other_island() -> Variant:
 		var p: Vector3 = w.world_of(n)
 		var h := atan2(-(p.x - w.home.x), -(p.z - w.home.z))
 		if land_y(p, h) - float(w.map.ground_y(p.x, p.z)) > 16.0: continue
-		if not w.walkable(foot({"pos": p, "heading": h})) and not w.walkable(foot({"pos": p, "heading": h}, -1.0)): continue
+		if not dry(foot({"pos": p, "heading": h})) and not dry(foot({"pos": p, "heading": h}, -1.0)): continue
 		return p
 	# One island: a hop across it.
 	var best: Variant = null
 	for k in 48:
 		var a := TAU * k / 48.0
 		var p: Vector3 = w.home + Vector3(sin(a), 0, cos(a)) * 420.0
-		if w.walkable(p) and land_y(p, a) - float(w.map.ground_y(p.x, p.z)) < 16.0:
+		if dry(p) and land_y(p, a) - float(w.map.ground_y(p.x, p.z)) < 16.0:
 			best = p
 			break
 	return best
@@ -647,7 +666,13 @@ func _demo_step(delta: float) -> void:
 			_demo_t = 400.0
 		"out":
 			if not (c.aboard as Array).is_empty() or not (c.ladder as Array).is_empty():
-				if _demo_t < 0.0: _demo_state = "wait"
+				# Arrived but could not set down (or took too long): home with them.
+				if _demo_t < 0.0 or (c.state == "hover" and not bool(c.low)):
+					_demo_say("No ground to set down there; the troopship turns for home")
+					_demo_spot = null
+					order_fly(c, moor_pos(), "deploy")
+					_demo_state = "home"
+					_demo_t = 400.0
 				return
 			_demo_say("The men are set down on the far island")
 			_demo_state = "ashore"
@@ -664,7 +689,7 @@ func _demo_step(delta: float) -> void:
 			_demo_t = 400.0
 		"home":
 			if not (c.aboard as Array).is_empty() or not (c.ladder as Array).is_empty():
-				if _demo_t < 0.0: _demo_state = "wait"
+				if _demo_t < 0.0 or (c.state == "hover" and not bool(c.low)): _demo_state = "wait"
 				return
 			_demo_say("The troopship is home and the men ashore")
 			order_fly(c, moor_pos(), "moor")
