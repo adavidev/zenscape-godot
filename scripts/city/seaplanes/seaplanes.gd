@@ -424,7 +424,10 @@ func _fly(s: Dictionary, days: float, landed: Array) -> void:
 		var d := p.distance_to(to)
 		var u := clampf(1.0 - d / span, 0.0, 1.0)
 		v = maxf(sqrt(maxf(lerpf(v0 * v0, v1 * v1, u), 0.0)), 0.3)
-		s.on_water = String(L.mode) != "air"
+		var wet := String(L.mode) != "air"
+		if wet != bool(s.get("on_water", wet)) and String(L.mode) != "slip":
+			print("seaplane %d %s at (%.0f, %.0f) %.1f m/s, day %.2f" % [int(s.id), "alights" if wet else "off the water", p.x, p.z, v, float(sim.day)])
+		s.on_water = wet
 		# A few metres at a time, so the speed follows the leg's.
 		var go := minf(v * MS * left, 12.0)
 		var flat := Vector2(to.x - p.x, to.z - p.z)
