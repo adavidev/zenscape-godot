@@ -403,6 +403,14 @@ func _build_walkers(args: PackedStringArray) -> void:
 	# --battle: two AI armies fight it out (F2 starts or stops one), and the
 	# camera follows the fighting (F3 lets go or follows again).
 	if "--battle" in args: walkers.start_battle()
+	# The army's troop-carrier airship at her mast by the town (--no-troopship);
+	# --carrier-demo runs her through an island hop on her own, the camera after her.
+	if not "--no-troopship" in args:
+		var ship: Dictionary = walkers.carriers.spawn_at_mast()
+		print("island city: a troopship at her mast, %s" % str(ship.pos))
+		if "--carrier-demo" in args:
+			walkers.carriers.demo = true
+			walkers.carriers.follow = true
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -862,8 +870,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if _flying() or _at_helm() or _at_ship(): return
 	# With no tool in hand, the mouse commands the walkers.
 	if walkers != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F3:
-		_battle_cam = not _battle_cam
-		_say("Battle camera follows the fighting" if _battle_cam else "Battle camera let go")
+		if walkers.battle or not walkers.carriers.follow:
+			_battle_cam = not _battle_cam
+			_say("Battle camera follows the fighting" if _battle_cam else "Battle camera let go")
+		if not walkers.battle and walkers.carriers.demo:
+			walkers.carriers.follow = not walkers.carriers.follow
+			_say("Camera follows the troopship" if walkers.carriers.follow else "Camera let go of the troopship")
 		return
 	if walkers != null and tool == "" and not demolishing and walkers.handle(e): return
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -975,6 +987,11 @@ func _process(delta: float) -> void:
 		var to: Vector3 = walkers.hot
 		cam.pivot = cam.pivot.lerp(Vector3(to.x, cam.pivot.y, to.z), k)
 		cam._boom_to = lerpf(cam._boom_to, 230.0, k * 0.5)
+	elif walkers != null and walkers.carriers.follow and not walkers.carriers.list.is_empty() and cam.current:
+		var k := clampf(delta * 0.6, 0.0, 1.0)
+		var to: Vector3 = walkers.carriers.list[0].pos
+		cam.pivot = cam.pivot.lerp(Vector3(to.x, cam.pivot.y, to.z), k)
+		cam._boom_to = lerpf(cam._boom_to, 160.0, k * 0.5)
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	if seaplane_view != null: seaplane_view.eye = eye
@@ -1561,7 +1578,7 @@ func _update_hud() -> void:
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
-		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, F2 AI battle, F3 battle camera" % walkers.summary()
+		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, F2 AI battle, F3 battle camera" % walkers.summary()
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()
