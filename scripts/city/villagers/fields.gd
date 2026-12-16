@@ -235,9 +235,12 @@ func complete(t: Dictionary, day: float) -> void:
 	version += 1
 
 func tilled_count() -> int:
+	# Over the fields' own cells (a whole-grid pass was ~30 ms on a world map,
+	# four times a second for the HUD).
 	var n := 0
-	for i in ground.size():
-		if ground[i] == TILLED: n += 1
+	for f: Dictionary in fields.values():
+		for i: int in f.cells:
+			if ground[i] == TILLED: n += 1
 	return n
 
 func fence_count() -> int:

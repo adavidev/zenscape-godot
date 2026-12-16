@@ -137,7 +137,7 @@ func fell(c: Vector2i) -> Dictionary:
 	if kind == "none": return {}
 	kinds[map.index(c)] = 0
 	felled[map.index(c)] = day
-	_dirty[_block_of(c)] = true
+	_hide_or_redraw(c, map.index(c))
 	return YIELD.get(kind, {})
 
 ## Knocks over what stands on `c` (a walker shouldering through, a shell's
@@ -238,7 +238,24 @@ func clear_rect(rect: Rect2i) -> void:
 			felled.erase(i)
 			if kinds[i] == 0: continue
 			kinds[i] = 0
-			_dirty[_block_of(c)] = true
+			_hide_or_redraw(c, i)
+
+## A cell's plants gone: hidden in place in its block's MultiMeshes when the
+## block keeps its slots, else the block is redrawn once, keeping them after
+## (a block redraw is ~25 ms in the cloud; a town building on one block took
+## one per building and street).
+func _hide_or_redraw(c: Vector2i, i: int) -> void:
+	var key := _block_of(c)
+	var rec: Dictionary = _slots.get(key, {})
+	if rec.has("cells") and (rec.cells as Dictionary).has(i):
+		var gone := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -1000, 0))
+		for slot: Array in rec.cells[i]:
+			for mm: MultiMesh in rec.mms.get(slot[0], []):
+				if int(slot[1]) < mm.instance_count: mm.set_instance_transform(int(slot[1]), gone)
+		(rec.cells as Dictionary).erase(i)
+		return
+	if not rec.has("cells"): _slots[key] = {}
+	_dirty[key] = true
 
 func count_all() -> int:
 	var n := 0

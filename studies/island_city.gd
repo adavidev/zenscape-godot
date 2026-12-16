@@ -152,6 +152,8 @@ var walkers: Node3D
 ## nations' own towns: {sim, streets, view, street_view, centre}.
 var nations: Node3D
 var rivals: Array = []
+var _rival_i := 0
+const RIVAL_EVERY := 4
 ## In a battle, the camera drifts to where the fighting is (F3 toggles).
 var _battle_cam := true
 var _flash := ""
@@ -1116,7 +1118,15 @@ func _process(delta: float) -> void:
 		for a: String in LaunchArgs.user_args():
 			if a.begins_with("--day-seconds="): DAY_SECONDS = maxf(a.get_slice("=", 1).to_float(), 1.0)
 	sim.step(delta * speed / DAY_SECONDS)
-	for r: Dictionary in rivals: (r.sim as RefCounted).step(delta * speed / DAY_SECONDS)
+	# The rival towns (counted people) step one a frame, every RIVAL_EVERY
+	# frames, with the days they're owed: all three every frame was ~1 ms.
+	for r: Dictionary in rivals: r.pend = float(r.get("pend", 0.0)) + delta * speed / DAY_SECONDS
+	if not rivals.is_empty():
+		_rival_i += 1
+		if _rival_i % RIVAL_EVERY == 0:
+			var r: Dictionary = rivals[(_rival_i / RIVAL_EVERY) % rivals.size()]
+			(r.sim as RefCounted).step(float(r.pend))
+			r.pend = 0.0
 	_light_step()
 	_tour_step(delta)
 	_cam_at_step()
