@@ -35,6 +35,7 @@ const TroopView = preload("res://scripts/walkers/troop_view.gd")
 const Commander = preload("res://scripts/walkers/commander.gd")
 const Scars = preload("res://scripts/walkers/scars.gd")
 const Puffs = preload("res://scripts/walkers/puffs.gd")
+const Carriers = preload("res://scripts/walkers/carriers.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -98,6 +99,8 @@ var trenches: Node3D
 var scars: Node3D
 var puffs: MultiMeshInstance3D
 var troops: Node3D
+## The troop-carrier airships (carriers.gd).
+var carriers: Node3D
 var _squad := 1
 var _clock := 0.0
 var _think_t := 0.0
@@ -199,6 +202,10 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	puffs = Puffs.new()
 	puffs.name = "Puffs"
 	add_child(puffs)
+	carriers = Carriers.new()
+	carriers.name = "Carriers"
+	add_child(carriers)
+	carriers.setup(self)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -432,8 +439,9 @@ func select(list: Array, add: bool) -> void:
 		for u: Dictionary in selected:
 			if u.ring != null: (u.ring as MeshInstance3D).visible = false
 		selected.clear()
+	if not list.is_empty() and carriers != null: carriers.select({})
 	for u: Dictionary in list:
-		if u.dead or int(u.side) != 0 or selected.has(u): continue
+		if u.dead or int(u.side) != 0 or selected.has(u) or int(u.get("aboard", 0)) != 0: continue
 		selected.append(u)
 		if u.ring != null: (u.ring as MeshInstance3D).visible = true
 
@@ -523,7 +531,7 @@ func _send(u: Dictionary, to: Vector3, mode: String) -> void:
 	u.path = path
 	u.stuck = 0.0
 	# Already there (or no way): a move ends; a post or a dig starts where he stands.
-	if u.path.is_empty() and mode != "post" and mode != "dig": u.mode = "idle"
+	if u.path.is_empty() and mode != "post" and mode != "dig" and mode != "board": u.mode = "idle"
 
 ## Riflemen to posts along `line` (right click on a trench).
 func order_man(line: Dictionary) -> int:
@@ -587,6 +595,32 @@ func handle(e: InputEvent) -> bool:
 		if e.physical_keycode == KEY_I:
 			said.emit(raise_squad())
 			return true
+		# The troopship (carriers.gd): M selects her (again: home to her mast),
+		# U sets her men down, Y all aboard.
+		if e.physical_keycode == KEY_M and not carriers.list.is_empty():
+			if carriers.selected.is_empty():
+				select([], false)
+				carriers.select(carriers.list[0])
+				if cam.get("pivot") != null: cam.set("pivot", Vector3(carriers.selected.pos.x, cam.get("pivot").y, carriers.selected.pos.z))
+				said.emit("Troopship selected: right click to fly and set the men down (Ctrl: hold), U set down, Y all aboard, M home")
+			else: said.emit(carriers.order_fly(carriers.selected, carriers.moor_pos(), "moor"))
+			return true
+		if e.physical_keycode == KEY_U and not carriers.selected.is_empty():
+			said.emit(carriers.order_deploy(carriers.selected))
+			return true
+		if e.physical_keycode == KEY_Y and not carriers.list.is_empty():
+			if not selected.is_empty():
+				var mid := Vector3.ZERO
+				for u: Dictionary in selected: mid += u.pos
+				mid /= selected.size()
+				var best: Dictionary = carriers.list[0]
+				for c: Dictionary in carriers.list:
+					if (c.pos as Vector3).distance_to(mid) < (best.pos as Vector3).distance_to(mid): best = c
+				said.emit(carriers.order_board(selected.duplicate(), best))
+				select([], false)
+			elif not carriers.selected.is_empty():
+				said.emit(carriers.order_all_aboard(carriers.selected))
+			return true
 		if e.physical_keycode == KEY_O:
 			trench_tool = not trench_tool
 			_plan_from = null
@@ -644,6 +678,13 @@ func handle(e: InputEvent) -> bool:
 				select(alive(0).filter(func(o: Dictionary) -> bool: return int(o.squad) == int(hit.squad)), add)
 			else: select([hit], add)
 			return true
+		var ship: Dictionary = carriers.at_screen(e.position)
+		if not ship.is_empty():
+			select([], false)
+			carriers.select(ship)
+			return true
+		if not carriers.selected.is_empty():
+			carriers.select({})
 		if not add and not selected.is_empty():
 			select([], false)
 		return false
@@ -651,7 +692,19 @@ func handle(e: InputEvent) -> bool:
 		_drag_to = e.position
 		return _drag_from.distance_to(_drag_to) > 8.0
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
-		if selected.is_empty() or (cam.get("orbited") == true): return false
+		if cam.get("orbited") == true: return false
+		if selected.is_empty() and not carriers.selected.is_empty():
+			var to: Variant = cam.call("ground_hit", e.position)
+			if to == null: return false
+			said.emit(carriers.order_fly(carriers.selected, to, "hold" if e.ctrl_pressed else "deploy"))
+			_mark(to, "move")
+			return true
+		if selected.is_empty(): return false
+		var ship: Dictionary = carriers.at_screen(e.position)
+		if not ship.is_empty() and selected.any(func(u: Dictionary) -> bool: return u.kind != "walker"):
+			said.emit(carriers.order_board(selected.duplicate(), ship))
+			select([], false)
+			return true
 		var foe := unit_at(e.position, 1)
 		if not foe.is_empty():
 			order_attack(foe)
@@ -696,6 +749,8 @@ func _process(delta: float) -> void:
 			if u.kind == "walker": _wreck_step(u, delta)
 			if u.model != null: u.model.step(delta, Vector3.ZERO, _ground)
 			continue
+		# Aboard a troopship or on her ladders: she has them.
+		if int(u.get("aboard", 0)) != 0: continue
 		_think(u, delta)
 		if u.kind != "walker":
 			if slow and u.free: _soldier_job(u)
@@ -711,6 +766,7 @@ func _process(delta: float) -> void:
 		model.step(delta, u.vel, _ground)
 		if (u.ring as MeshInstance3D).visible:
 			(u.ring as MeshInstance3D).global_transform = Transform3D(Basis(), u.pos + Vector3.UP * 0.5)
+	carriers.step(delta)
 	_shell_step(delta)
 	_fx_step(delta)
 	for i in range(_marks.size() - 1, -1, -1):
@@ -764,7 +820,7 @@ func _nearest_foe(u: Dictionary, reach: float) -> Dictionary:
 	var best := {}
 	var bd := reach
 	for o: Dictionary in units:
-		if o.dead or int(o.side) == int(u.side): continue
+		if o.dead or int(o.side) == int(u.side) or int(o.get("aboard", 0)) != 0: continue
 		var d := (o.pos as Vector3).distance_to(u.pos)
 		if d < bd:
 			bd = d
@@ -784,8 +840,8 @@ func _move(u: Dictionary, delta: float) -> void:
 			path.remove_at(0)
 			u.path = path
 			if path.is_empty():
-				if u.mode != "attack" and u.mode != "post" and u.mode != "dig": u.mode = "idle"
-				if u.kind == "sapper" and u.mode == "idle": u.free = true
+				if u.mode != "attack" and u.mode != "post" and u.mode != "dig" and u.mode != "board": u.mode = "idle"
+				if u.kind == "sapper" and u.mode == "idle" and reachable(u.pos): u.free = true
 		else:
 			want = to.normalized()
 	# Turn to face the way, then walk; slow on a slope or when not yet facing.
@@ -832,7 +888,7 @@ func _move(u: Dictionary, delta: float) -> void:
 		if u.stuck > 3.0:
 			u.stuck = 0.0
 			u.path = _path(next, u.goal)
-			if (u.path as PackedVector3Array).is_empty() and u.mode != "attack": u.mode = "idle"
+			if (u.path as PackedVector3Array).is_empty() and u.mode != "attack" and u.mode != "board": u.mode = "idle"
 	else:
 		u.stuck = 0.0
 	u.pos = next
@@ -1048,7 +1104,7 @@ func _blast(at: Vector3, power := 1.0) -> void:
 func _bucket_units() -> void:
 	_buckets.clear()
 	for u: Dictionary in units:
-		if u.dead: continue
+		if u.dead or int(u.get("aboard", 0)) != 0: continue
 		var k := Vector2i(floori(u.pos.x / BUCKET), floori(u.pos.z / BUCKET))
 		var b: Array = _buckets.get(k, [])
 		if b.is_empty(): _buckets[k] = b
@@ -1191,6 +1247,8 @@ func summary() -> String:
 	var foes := alive(1).size()
 	var m: Vector2 = trenches.metres()
 	var s := "Walkers %d   Riflemen %d   Sappers %d   Trenches %d / %d m dug" % [mine, alive(0, "rifle").size(), alive(0, "sapper").size(), roundi(m.x), roundi(m.y)]
+	var ship: String = carriers.summary()
+	if ship != "": s += "   " + ship
 	if trench_tool: s += "   [TRENCH PLANNER: drag a line]"
 	if not selected.is_empty(): s += " (%d selected)" % selected.size()
 	if foes > 0: s += "   RAIDERS: %d walkers, %d men" % [alive(1, "walker").size(), alive(1, "rifle").size()]
@@ -1205,6 +1263,7 @@ class _Overlay extends Control:
 		if r != null:
 			draw_rect(r, Color(0.5, 1.0, 0.5, 0.12), true)
 			draw_rect(r, Color(0.6, 1.0, 0.6, 0.9), false, 1.5)
+		walkers.carriers.draw_overlay(self)
 		var pl: Variant = walkers.plan_line()
 		if pl != null:
 			draw_line(pl[0], pl[1], Color(0.95, 0.8, 0.45, 0.95), 3.0)
