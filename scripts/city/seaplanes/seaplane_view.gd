@@ -10,8 +10,17 @@ extends Node3D
 ## and heading; the sea is read within the planes' shared budget
 ## (sea_reads.gd). Far off, or in the air, her pose is eased from her motion:
 ## banked into her turns, nose up on the climb, down on the glide.
+##
+## Her trim follows her speed and climb (the sim's `v`, `vy`): on the water a
+## seaplane ploughs bows-up as she gathers way, comes over the hump onto the
+## step and runs flatter, and is rotated a little as her floats unstick; in
+## the air her nose is her flight path plus the angle her wings need at that
+## speed, so she holds it up in the flare as she slows and sits down tail-low.
+## When she leaves the water or meets it her pose is blended over BLEND_S, and
+## near the eye she lays a wake and throws spray (plane_spray.gd).
 
 const PlaneModel = preload("res://scripts/planes/plane_model.gd")
+const Spray = preload("res://scripts/planes/plane_spray.gd")
 const FloatBody = preload("res://scripts/planes/float_body.gd")
 const SeaReads = preload("res://scripts/planes/sea_reads.gd")
 const Kit = preload("res://scripts/planes/plane_kit.gd")
@@ -21,12 +30,18 @@ const FLOAT_NEAR := 700.0
 const EASE := 3.0
 const SHED_FAR := 3000.0
 const BUOY_FAR := 450.0
+const BLEND_S := 0.7
+const SPRAY_NEAR := 900.0
+## Flying speed off the water (the sim's), for her trim on the water.
+const V_LIFT := 22.0
 
 var fleet: RefCounted
 var water := Callable()
 var eye: Node3D
 var _planes: Dictionary = {}     # id -> {model, body, last_h, last_p, bank, pitch, near}
 var _slips: Dictionary = {}      # dock id -> Node3D
+## The sea's material (EndlessSea's), for the wakes' foam to ride its swell.
+var sea_material: ShaderMaterial
 
 func setup(seaplanes: RefCounted, sea: Callable = Callable()) -> void:
 	fleet = seaplanes
@@ -77,6 +92,7 @@ func _process(delta: float) -> void:
 	for id: int in _planes.keys():
 		if not seen.has(id):
 			(_planes[id].model as Node3D).queue_free()
+			if _planes[id].spray != null: (_planes[id].spray as Node).queue_free()
 			_planes.erase(id)
 	_draw_slips()
 
@@ -85,7 +101,29 @@ func _make(s: Dictionary) -> Dictionary:
 	m.name = "Seaplane%d" % int(s.id)
 	m.build(String(s.plane), int(s.id) + 1)
 	add_child(m)
-	return {"model": m, "body": null, "last_h": INF, "last_p": Vector3.ZERO, "bank": 0.0, "pitch": 0.0, "near": false}
+	return {"model": m, "body": null, "last_h": INF, "last_p": Vector3.ZERO, "bank": 0.0, "pitch": 0.0, "near": false,
+		"rise": 0.0, "spray": null, "wet": true, "from": Transform3D(), "blend": 0.0}
+
+## Her trim on the water at `v` m/s (rad, bows up): level at rest, ploughing
+## bows-high around 40% of flying speed, flatter up on the step, rotated a
+## little as she comes unstuck. And how far her floats ride up out of it (m).
+static func water_trim(v: float) -> float:
+	var f := clampf(v / V_LIFT, 0.0, 1.2)
+	var plough := 0.095 * exp(-pow((f - 0.42) / 0.2, 2.0))
+	var step := 0.03 * smoothstep(0.3, 0.65, f)
+	var rotate := 0.05 * smoothstep(0.85, 1.0, f)
+	return 0.008 + plough + step + rotate
+
+static func water_rise(v: float) -> float:
+	var f := clampf(v / V_LIFT, 0.0, 1.2)
+	return 0.28 * smoothstep(0.45, 0.95, f)
+
+## Her pitch in the air: the flight path plus the wings' angle at her speed.
+static func air_pitch(v: float, vy: float) -> float:
+	var vv := maxf(v, 8.0)
+	var path := atan2(vy, vv)
+	var aoa := clampf(0.05 * pow(28.0 / vv, 2.0), 0.0, 0.17)
+	return clampf(path + aoa, -0.3, 0.35)
 
 func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 	var m: Node3D = v.model
@@ -93,24 +131,33 @@ func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 	var h := float(s.heading)
 	var dt := maxf(delta, 0.001)
 	var turn := 0.0 if float(v.last_h) == INF else wrapf(h - float(v.last_h), -PI, PI) / dt
-	var vel := (p - (v.last_p as Vector3)) / dt if float(v.last_h) != INF else Vector3.ZERO
 	v.last_h = h
 	v.last_p = p
 	var mode: String = Fleet.mode_of(s)
 	var state := String(s.state)
 	var k := clampf(delta * EASE, 0.0, 1.0)
+	var spd := float(s.get("v", 0.0))
+	var vy := float(s.get("vy", 0.0))
 	# Wings folded on the stocks and down the slip; spread once afloat.
 	m.set_fold(move_toward(m.fold, 0.0 if state == "hull" or mode == "slip" else 1.0, delta * 0.4))
-	m.turn_prop(1.0 if mode == "air" else (0.45 if mode == "water" else 0.0), delta)
+	var wet := mode != "air"
+	var prop := 1.0 if mode == "air" else (0.0 if mode == "slip" or mode == "" else clampf(0.3 + spd / V_LIFT, 0.3, 1.0))
+	m.turn_prop(prop, delta)
+	# Off the water or onto it: blend from where she was drawn.
+	if wet != bool(v.wet):
+		v.from = m.transform
+		v.blend = BLEND_S
+	v.wet = wet
+	var xf: Transform3D
 	if mode == "air":
-		var spd := Vector2(vel.x, vel.z).length()
-		v.bank = lerpf(float(v.bank), clampf(-turn * 0.25, -0.55, 0.55), k)
-		v.pitch = lerpf(float(v.pitch), clampf(atan2(vel.y, maxf(spd, 1.0)) * 1.5 + 0.05, -0.25, 0.3), k)
-		m.transform = Transform3D(Basis(Vector3.UP, h) * Basis(Vector3.RIGHT, float(v.pitch)) * Basis(Vector3.BACK, -float(v.bank)), p)
-		return
-	v.bank = lerpf(float(v.bank), 0.0, k)
-	v.pitch = lerpf(float(v.pitch), 0.0, k)
-	if state == "hull" or mode == "slip":
+		# A balanced turn: banked to tan(bank) = v * turn rate / g.
+		v.bank = lerpf(float(v.bank), clampf(-atan(spd * turn / 9.81), -0.6, 0.6), clampf(delta * 2.0, 0.0, 1.0))
+		v.pitch = lerpf(float(v.pitch), air_pitch(spd, vy), clampf(delta * 2.0, 0.0, 1.0))
+		v.rise = 0.0
+		xf = Transform3D(Basis(Vector3.UP, h) * Basis(Vector3.RIGHT, float(v.pitch)) * Basis(Vector3.BACK, -float(v.bank)), p)
+	elif state == "hull" or mode == "slip":
+		v.bank = 0.0
+		v.pitch = 0.0
 		# On the slip's cradle: her keel on the timbers, nose down the slope.
 		var slope := 0.0
 		var m2: Dictionary = fleet.mooring(int(s.dock))
@@ -118,13 +165,38 @@ func _pose(v: Dictionary, s: Dictionary, delta: float) -> void:
 			var top: Vector3 = m2.top
 			var foot: Vector3 = m2.foot
 			slope = atan2(top.y - foot.y, Vector2(top.x - foot.x, top.z - foot.z).length())
-		m.transform = Transform3D(Basis(Vector3.UP, h) * Basis(Vector3.RIGHT, -slope), p + Vector3.UP * 0.45)
-		return
-	var b: RefCounted = v.body
-	if v.near and b != null:
-		m.transform = b.transform()
+		xf = Transform3D(Basis(Vector3.UP, h) * Basis(Vector3.RIGHT, -slope), p + Vector3.UP * 0.45)
 	else:
-		m.transform = Transform3D(Basis(Vector3.UP, h), Vector3(p.x, fleet.map.sea_y, p.z))
+		v.bank = lerpf(float(v.bank), 0.0, k)
+		# Her trim follows her speed, eased (she takes a moment to come up).
+		v.pitch = lerpf(float(v.pitch), water_trim(spd), clampf(delta * 2.5, 0.0, 1.0))
+		v.rise = lerpf(float(v.rise), water_rise(spd), clampf(delta * 2.0, 0.0, 1.0))
+		var trim := Transform3D(Basis(Vector3.RIGHT, float(v.pitch)), Vector3.UP * float(v.rise))
+		var b: RefCounted = v.body
+		if v.near and b != null:
+			xf = b.transform() * trim
+		else:
+			xf = Transform3D(Basis(Vector3.UP, h), Vector3(p.x, fleet.map.sea_y, p.z)) * trim
+	if float(v.blend) > 0.0:
+		v.blend = maxf(float(v.blend) - delta, 0.0)
+		var u := smoothstep(0.0, 1.0, 1.0 - float(v.blend) / BLEND_S)
+		var a: Transform3D = v.from
+		xf = Transform3D(Basis(a.basis.get_rotation_quaternion().slerp(xf.basis.get_rotation_quaternion(), u)), a.origin.lerp(xf.origin, u))
+	m.transform = xf
+	_spray(v, s, xf, spd if (wet and mode != "slip" and mode != "") else 0.0, wet, delta)
+
+## Wake and spray near the eye (made the first time she comes near).
+func _spray(v: Dictionary, s: Dictionary, xf: Transform3D, spd: float, wet: bool, delta: float) -> void:
+	var near := xf.origin.distance_to(_eye_at()) < SPRAY_NEAR
+	var sp: Node3D = v.spray
+	if sp == null:
+		if not near: return
+		sp = Spray.new()
+		sp.name = (v.model as Node).name + "Spray"
+		add_child(sp)
+		sp.setup(String(s.plane), water, float(fleet.map.sea_y), sea_material)
+		v.spray = sp
+	sp.track(delta, xf, spd if near else 0.0, wet)
 
 ## A shed, slip and buoys at every slipway.
 func _draw_slips() -> void:
