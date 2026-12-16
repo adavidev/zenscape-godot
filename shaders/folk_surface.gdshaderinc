@@ -117,6 +117,7 @@ uniform vec3 window_colour : source_color = vec3(1.0, 0.66, 0.32);
 // Worked out a vertex (a pane is flat), so a fragment only adds it.
 varying vec3 v_glow_rgb;
 varying float v_glow_dim;
+#endif
 #ifdef ZS_BAKED_MAPS
 // The isle kit's baked stone (art/blender/isle_kit/isle_kit_bake.py): the
 // code stone's vertex colour (rgb its tones and occlusion, a its shelter)
