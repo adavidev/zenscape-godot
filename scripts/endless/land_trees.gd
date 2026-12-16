@@ -148,6 +148,7 @@ const FADE := Vector3(12.0,15.0,30.0)
 ## mid-dither at once, a ring of grain.
 const LOD_SPREAD := 30.0
 const LOD_SOFT_FADE := 2.0
+const DETAIL_FADE := 12.0
 static var _spread := 0.0
 var _fade := FADE
 const LOD_SLACK := 25.0
@@ -164,6 +165,20 @@ const CANOPY := Vector2(1250.0,250.0)
 ## The painted canopy's colour over the sprites' mean with the far trees' look (about the sprites' mean after its value, understorey and shade side).
 const CANOPY_DARK := 0.78
 
+## --tree-reach=old: the trees' hand-overs as before the reach round (the
+## far crown tier drawn with the sprays' airy "far" boughs).
+static var reach_old := false
+## The far crown core's tone at DETAIL: the full crown's (1.0; it was 0.6,
+## which left the far crown darker than the full one at the swap).
+const REACH_CORE_NEAR := 1.0
+## The far crown core's tone at DETAIL (it eases to reach_value by FAR_CUT);
+## --reach-core-near=G.
+var reach_core_near := REACH_CORE_NEAR
+var reach_value := 0.35
+var reach_far := 0.8
+var reach_core := Vector2(0.92,0.97)
+var _core_crowns: Array = []
+var _core_material_v: Array = []
 var seed := 1
 var share := 1.0
 var meadows := 1.0
@@ -284,6 +299,12 @@ func setup(land_seed: int) -> void:
 		var box := (parts[1] as Mesh).get_aabb()
 		_dims.append(Vector3(maxf(box.size.x,box.size.z)*0.5,box.end.y,maxf(box.position.y,0.0)))
 	_tint = SkyIslets.get("_canopy_tint")
+	reach_old = "--tree-reach=old" in LaunchArgs.user_args()
+	for a in LaunchArgs.user_args():
+		if a.begins_with("--reach-value="): reach_value = float(a.get_slice("=",1))
+		elif a.begins_with("--reach-far="): reach_far = float(a.get_slice("=",1))
+		elif a.begins_with("--reach-core-near="): reach_core_near = float(a.get_slice("=",1))
+		elif a.begins_with("--reach-core="): reach_core = Vector2(float(a.get_slice("=",1).get_slice(",",0)),float(a.get_slice("=",1).get_slice(",",1)))
 	if HeroTrees.spruce_has_far():
 		_detail = DETAIL
 		for a in LaunchArgs.user_args():
@@ -300,6 +321,26 @@ func setup(land_seed: int) -> void:
 	if SpruceSprites.soft_wanted():
 		_spread = LOD_SPREAD
 		_fade = Vector3(LOD_SOFT_FADE,LOD_SOFT_FADE,FADE.z)
+		# The full crown's many small sprays and the far crown's few big flat
+		# boughs differ most at DETAIL, close enough that a 4 m swap (a tenth of
+		# a second flat out) read as a pop: each tree dissolves from one to the
+		# other over DETAIL_FADE m either side instead (about half a second at
+		# 50 m/s). --tree-reach=old the 2 m swap.
+		if not reach_old: _fade.x = DETAIL_FADE
+		# --lod-fade=M: the full-to-far crown dither M m either side of DETAIL;
+		# --lod-fade=M,N also the far crown to sprite one at FAR_CUT.
+		for a in LaunchArgs.user_args():
+			if a.begins_with("--lod-fade="):
+				var v := a.get_slice("=",1)
+				_fade.x = maxf(float(v.get_slice(",",0)),0.1)
+				if v.contains(","): _fade.y = maxf(float(v.get_slice(",",1)),0.1)
+	# --tree-calm=0: the crowns' per-tree hash as before, on the interpolated
+	# foot, so it grains pixel by pixel (shaders/reference_surface `tree_calm`).
+	if "--tree-calm=0" in LaunchArgs.user_args():
+		for p: Array in _parts:
+			for s in (p[1] as Mesh).get_surface_count():
+				var m := (p[1] as Mesh).surface_get_material(s) as ShaderMaterial
+				if m != null: m.set_shader_parameter("tree_calm",false)
 	if _detail >= 0.0:
 		for v in HeroTrees.SPRUCE.size():
 			var base: Material = (_parts[v][1] as Mesh).surface_get_material(0)
@@ -315,6 +356,26 @@ func setup(land_seed: int) -> void:
 			_far_material_v.append(far_m)
 			_family_material_v.append(family_m)
 			_far_crowns.append(HeroTrees.spruce_far_mesh(v,base))
+			if not reach_old and far_m is ShaderMaterial:
+				# Past DETAIL the far crown's thin boughs let the light through
+				# and read pale and airy beside the solid, shaded sprites at
+				# FAR_CUT. Its core, the mid crown drawn a little small and in
+				# shade inside the boughs, is the mass between them; the boughs
+				# and the core darken across the band (spruce_value.y over
+				# spruce_value_ramp), the full crown's tone at DETAIL and about
+				# the sprites' at FAR_CUT.
+				var got: Variant = (far_m as ShaderMaterial).get_shader_parameter("spruce_value")
+				var sv: Vector2 = got if got is Vector2 else Vector2.ONE
+				var ramp := Vector2(_detail,_far_cut)
+				(far_m as ShaderMaterial).set_shader_parameter("spruce_value",Vector2(sv.x,sv.y*reach_far))
+				(far_m as ShaderMaterial).set_shader_parameter("spruce_value_ramp",ramp)
+				var core_m := far_m.duplicate() as ShaderMaterial
+				_lift(core_m,"midlift",reach_core_near)
+				var cv: Vector2 = core_m.get_shader_parameter("spruce_value")
+				core_m.set_shader_parameter("spruce_value",Vector2(cv.x,cv.y*reach_value/reach_core_near))
+				core_m.set_shader_parameter("spruce_value_ramp",ramp)
+				_core_material_v.append(core_m)
+				_core_crowns.append(_shrunk(HeroTrees.spruce_mid_mesh(v,base),reach_core))
 			_family_crowns.append(HeroTrees.spruce_mid_mesh(v,base))
 	_shadow_crown = FarTrees.proxy("tree:spruce-endless-canopies",_parts[0][1])
 	_crown = _shadow_crown
@@ -381,7 +442,7 @@ func setup(land_seed: int) -> void:
 ## the library is built and current (--trees-native=0 or --gdscript-kernels:
 ## GDScript).
 const NATIVE_CLASS := &"ZenScapeTrees"
-const NATIVE_VERSION := 1
+const NATIVE_VERSION := 4
 static func native_wanted() -> bool:
 	var args := LaunchArgs.user_args()
 	if "--trees-native=0" in args or "--gdscript-kernels" in args or "--land-native=0" in args: return false
@@ -394,15 +455,34 @@ func _native_config(r := -1) -> Dictionary:
 	var weights: PackedFloat32Array = Plan.variant_weights() if r < 0 else regional[r].weights
 	return {"seed":seed,"share":share if r < 0 else float(regional[r].share),"meadows":meadows if r < 0 else float(regional[r].meadows),"gap":WorldScale.opening(Plan.TOY_GAP),"lane_open":WorldScale.opening(Plan.TOY_LANE),
 		"dims":PackedVector3Array(_dims),"weights":weights,"tint":_tint,"crown_fit":PackedVector3Array(_crown_fit),"detail":_detail >= 0.0,"rings":_rings,
+		"upland_from_x":world.flora_value("upland_from_x",0.0) if r < 0 else 0.0,
 		"tree_line":world.flora_value("tree_line",Plan.TREE_LINE) if r < 0 else Plan.TREE_LINE,
-		"scatter":scatter if r < 0 else float(regional[r].scatter),"scatter_lone":scatter_lone if r < 0 else float(regional[r].lone)}
+		"scatter":scatter if r < 0 else float(regional[r].scatter),"scatter_lone":scatter_lone if r < 0 else float(regional[r].lone),
+		"gap_dense":Plan.GAP_DENSE*_woods_gap(),"dense_per":Plan.DENSITY.x*Plan.dense_ratio_of(_dims,_woods_gap())}
+
+## The dense woods' gap over GAP_DENSE: --woods-gap, else the world's flora
+## `woods_gap`, else Plan.WOODS_GAP.
+func _woods_gap() -> float:
+	return Plan.woods_gap(float(world.flora_value("woods_gap",Plan.WOODS_GAP)))
 
 ## A distance crown's value over the near crown's (HeroTrees SPRUCE_PAINT `knob`):
 ## the near crown's gaps and core read as a darker mass at range.
-static func _lift(m: Material, knob: String) -> void:
+## A copy of `mesh` drawn in by s.x round its trunk and s.y up its height.
+static func _shrunk(mesh: Mesh, s: Vector2) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for j in verts.size(): verts[j] = Vector3(verts[j].x*s.x,verts[j].y*s.y,verts[j].z*s.x)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		out.surface_set_material(i,mesh.surface_get_material(i))
+	return out
+
+static func _lift(m: Material, knob: String, gain := 1.0) -> void:
 	var knobs := HeroTrees.spruce_paint_knobs()
 	if not m is ShaderMaterial or knobs.is_empty(): return
-	(m as ShaderMaterial).set_shader_parameter("spruce_value",Vector2(knobs.value*knobs[knob],knobs.bfar))
+	(m as ShaderMaterial).set_shader_parameter("spruce_value",Vector2(knobs.value*knobs[knob]*gain,knobs.bfar))
 
 ## The rings' material (RING_SHADER) from the near crowns' painted one.
 func _ring_shader(crown: ShaderMaterial, band: Vector2, fade: Vector2) -> ShaderMaterial:
@@ -435,6 +515,7 @@ static func _band(m: Material, band: Vector2, fade: Vector2) -> void:
 func _floor_shader(band: Vector4) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = FLOOR_SHADER
+	m.set_shader_parameter("far_side",world.land.get("far_side",0.0) > 0.0)
 	m.render_priority = FLOOR_PRIORITY
 	m.set_shader_parameter("band",band)
 	# --wood-floor: the floor a little darker and cooler (DistanceRead).
@@ -468,13 +549,16 @@ func _far_shader(band: Vector4) -> ShaderMaterial:
 func _plan_for(r := -1) -> RefCounted:
 	if r < 0 or regional.is_empty():
 		var p: RefCounted = Plan.new(seed,share,_dims,_arch_flags)
+		p.set_woods_gap(_woods_gap())
 		p.meadows = meadows
 		p.scatter = scatter
 		p.lone = scatter_lone
+		p.upland_from_x = world.flora_value("upland_from_x",0.0)
 		p.tree_line = world.flora_value("tree_line",Plan.TREE_LINE)
 		return p
 	var g: Dictionary = regional[r]
 	var q: RefCounted = Plan.new(seed,float(g.share),_dims,_arch_flags)
+	q.set_woods_gap(_woods_gap())
 	q.meadows = float(g.meadows)
 	q.scatter = float(g.scatter)
 	q.lone = float(g.lone)
@@ -527,6 +611,100 @@ func prime(at: Vector3) -> void:
 	stats.prime_ms = (Time.get_ticks_usec()-began)/1000.0
 	_planned_at = Vector3.INF
 
+## `prime` under the loading screen (scripts/endless/boot_steps.gd): the same
+## jobs on the workers, but a frame drawn while they run and the commits cut
+## into slices of about `slice_ms`, so the window never stands frozen. Only
+## with the native building; else the plain `prime`.
+func prime_drawn(at: Vector3, slice_ms := 60.0) -> void:
+	if not enabled: return
+	if native == null:
+		prime(at)
+		return
+	_eye = at
+	var began := Time.get_ticks_usec()
+	var probe: RefCounted = Field.new(seed) if not regional.is_empty() else null
+	var jobs: Array = []
+	for key: Vector2i in _wanted_blocks(at,MID.z):
+		if _blocks.has(key): continue
+		jobs.append(["b",key])
+	for key: Vector2i in _wanted_far(at,far_ring.z):
+		if _far.has(key): continue
+		if probe != null and _rect_distance(key.x*Plan.FAR_CELL,key.y*Plan.FAR_CELL,Plan.FAR_CELL,at) > PRIME_BAND_FAR and _in_band(probe,"f",key): continue
+		jobs.append(["f",key])
+	var ids: Array = []
+	var most := maxi(OS.get_processor_count()/2,2)
+	while not jobs.is_empty() or not ids.is_empty():
+		ids = ids.filter(func(id: int) -> bool:
+			if WorkerThreadPool.is_task_completed(id):
+				WorkerThreadPool.wait_for_task_completion(id)
+				return false
+			return true)
+		while ids.size() < most and not jobs.is_empty():
+			var j: Array = jobs.pop_front()
+			ids.append(WorkerThreadPool.add_task(_task.bind(j[0],j[1]),true))
+		await _commit_some(slice_ms)
+	while await _commit_some(slice_ms): pass
+	stats.prime_ms = (Time.get_ticks_usec()-began)/1000.0
+	_planned_at = Vector3.INF
+
+## Commits what the workers finished for up to `ms`, then draws a frame; true
+## while some were left.
+func _commit_some(ms: float) -> bool:
+	var t0 := Time.get_ticks_usec()
+	_lock.lock()
+	var done := _done.duplicate()
+	_done.clear()
+	_lock.unlock()
+	var i := 0
+	while i < done.size() and (Time.get_ticks_usec()-t0)/1000.0 < ms:
+		_commit(done[i])
+		i += 1
+	var left := done.slice(i)
+	if not left.is_empty():
+		_lock.lock()
+		_done = left+_done
+		_lock.unlock()
+	await RenderingServer.frame_post_draw
+	return not left.is_empty()
+
+## Only the blocks within `reach` of `at` (enough for `inside` there, not
+## the rings `prime` stands; a chosen ghost line's strip, scripts/endless/
+## ghost_runin.gd), built on the workers without waiting: `near_begin` asks
+## them (the task ids), `near_end` stands them once every task is done
+## (false until then; `wait` waits).
+var _near_done: Array = []
+
+func near_begin(at: Vector3, reach: float) -> Array:
+	var ids: Array = []
+	if not enabled: return ids
+	for key: Vector2i in _wanted_blocks(at,reach):
+		if _blocks.has(key): continue
+		ids.append(WorkerThreadPool.add_task(_near_task.bind(key)))
+	return ids
+
+func near_end(ids: Array, at: Vector3, wait := false) -> bool:
+	for id: int in ids:
+		if not wait and not WorkerThreadPool.is_task_completed(id): return false
+	for id: int in ids: WorkerThreadPool.wait_for_task_completion(id)
+	_lock.lock()
+	var done := _near_done.duplicate()
+	_near_done.clear()
+	_lock.unlock()
+	# Stood as if the eye were there (a block far from the eye is otherwise let go).
+	var eye := _eye
+	_eye = at
+	for next: Dictionary in done: _commit(next)
+	_eye = eye
+	return true
+
+func _near_task(key: Vector2i) -> void:
+	if _quit: return
+	var result: Dictionary = _build("b",key,Field.new(seed),_plan_for())
+	result["ended"] = Time.get_ticks_usec()
+	_lock.lock()
+	_near_done.append(result)
+	_lock.unlock()
+
 ## Whether block ("b") or far cell ("f") `key` meets a region border's band
 ## (built by _build_mixed), in a world of regions.
 func _in_band(field: RefCounted, kind: String, key: Vector2i) -> bool:
@@ -578,8 +756,8 @@ func step(at: Vector3, plane_at: Vector3) -> void:
 ## trees past it draw the next crown in any case).
 func _detail_tiles(at: Vector3) -> void:
 	# Out to each crown's fade and the shader's slack.
-	_stand_tiles(at,0,_detail+FADE.x+LOD_SLACK,DETAIL_TILE,_parts.map(func(p: Array) -> Mesh: return p[1]),_detail_material)
-	_stand_tiles(at,1,_far_cut+FADE.y+LOD_SLACK,FAR_TILE,_far_crowns,_far_material_v)
+	_stand_tiles(at,0,_detail+maxf(FADE.x,_fade.x)+LOD_SLACK,DETAIL_TILE,_parts.map(func(p: Array) -> Mesh: return p[1]),_detail_material)
+	_stand_tiles(at,1,_far_cut+maxf(FADE.y,_fade.y)+LOD_SLACK,FAR_TILE,_far_crowns,_far_material_v)
 
 func _stand_tiles(at: Vector3, kind: int, reach: float, size: float, meshes: Array, materials: Array) -> void:
 	var per := int(BLOCK/size)
@@ -622,6 +800,11 @@ func _stand_tiles(at: Vector3, kind: int, reach: float, size: float, meshes: Arr
 					batch.name = "Spruce%dCrown" % v
 					batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					holder.add_child(batch)
+					if kind == 1 and v < _core_crowns.size():
+						var core := _batch(_core_crowns[v],bufs[v][0],n,_core_material_v[v])
+						core.name = "Spruce%dCore" % v
+						core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						holder.add_child(core)
 				(b.node as Node).add_child(holder)
 				_tiles[t] = holder
 
@@ -1153,7 +1336,10 @@ func _commit(done: Dictionary) -> void:
 				var near := _batch(_parts[v][part],slot[part],int(slot[2]),(_crown_band if part == 1 else _trunk_band)[v])
 				near.name = "Spruce%d%s" % [v,"Crown" if part == 1 else "Trunk"]
 				near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				near.visibility_range_end = _far_cut+FADE.y+LOD_SLACK
+				# Godot measures the range from the batch's middle: a block's near trees
+				# are up to its half diagonal closer, so without it their trunks came
+				# in under the crowns at 60 to 110 m. The band in the shader cuts each.
+				near.visibility_range_end = _far_cut+maxf(FADE.y,_fade.y)+LOD_SLACK+(0.0 if reach_old else BLOCK*0.71+_spread)
 				holder.add_child(near)
 				continue
 			# With far crowns, the block draws the family's crown past FAR_CUT;

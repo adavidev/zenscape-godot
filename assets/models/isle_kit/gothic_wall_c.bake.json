@@ -1,0 +1,21 @@
+{
+ "id": "gothic_wall_c",
+ "near_tris": 750,
+ "far_tris": 320,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 5338,
+  "stone": 849
+ },
+ "code_coarse": {
+  "ivy": 5338,
+  "stone": 849
+ },
+ "ivy_cards": {
+  "far": 160,
+  "near": 1400
+ },
+ "seed": 37,
+ "weathered": 0.6,
+ "piece": "wall"
+}

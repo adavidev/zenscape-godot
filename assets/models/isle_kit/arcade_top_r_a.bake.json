@@ -1,0 +1,21 @@
+{
+ "id": "arcade_top_r_a",
+ "near_tris": 3797,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 27855,
+  "stone": 1945
+ },
+ "code_coarse": {
+  "ivy": 27855,
+  "stone": 1945
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "arcade_top_r"
+}

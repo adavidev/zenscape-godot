@@ -24,6 +24,7 @@ extends Node3D
 ## built.
 
 const Field = preload("res://scripts/endless/land_field.gd")
+const Drums = preload("res://scripts/endless/rocks/drums.gd")
 const Plan = preload("res://scripts/endless/rocks/rock_plan.gd")
 const Build = preload("res://scripts/endless/rocks/rock_build.gd")
 const LandHalls = preload("res://scripts/endless/land_halls.gd")
@@ -51,6 +52,7 @@ var on := false
 ## they are the only cells wanted (no other kind on).
 var peak_cells := {}
 var _peak_only := false
+var _coast_rocks := false
 ## The Peak's hero towers (scripts/endless/rocks/peak_towers.gd), or null:
 ## their solid answers through these same calls.
 var extra: Node3D
@@ -81,6 +83,8 @@ var _pad := Build.wingtip()
 func setup(land_seed: int, ground: Material = null, peak: RefCounted = null) -> void:
 	seed = land_seed
 	densities = Plan.flags()
+	# The coastal kit shares the boulder switch, but needs no massif.
+	_coast_rocks = "--split-coast" in LaunchArgs.user_args() and densities.get("boulders",0.0) > 0.0
 	var peaked := false
 	for k: String in Plan.ON_PEAK:
 		if peak == null: densities[k] = 0.0
@@ -88,8 +92,8 @@ func setup(land_seed: int, ground: Material = null, peak: RefCounted = null) -> 
 	if peaked:
 		for k: String in Plan.ON_PEAK:
 			if float(densities.get(k,0.0)) > 0.0: peak_cells.merge((Plan.KINDS[k] as Script).call("cells",peak))
-	on = Plan.any(densities)
-	_peak_only = peaked
+	on = _coast_rocks or Plan.any(densities)
+	_peak_only = peaked and not _coast_rocks
 	for k: String in Plan.KINDS:
 		if not k in Plan.ON_PEAK and float(densities.get(k,0.0)) > 0.0: _peak_only = false
 	material = ground
@@ -251,7 +255,50 @@ func _task(key: Vector2i) -> void:
 func _build_cell(key: Vector2i, field: RefCounted) -> Dictionary:
 	var began := Time.get_ticks_usec()
 	var built: Array = []
-	for spec: Dictionary in Plan.plan(field,key.x,key.y,densities):
+	var specs := Plan.plan(field,key.x,key.y,densities)
+	var isles: RefCounted = field.isles()
+	if isles != null and _coast_rocks:
+		var drums: Vector2 = isles.centre("coast/drums")
+		if drums != Vector2.INF and Plan.cell_of(drums.x,drums.y) == key:
+			var groups := Drums.banks(isles,drums)
+			if field.world.id == "stunt_park" and "--drums-bake" in LaunchArgs.user_args():
+				for group: Dictionary in groups:
+					group["drums_bake"] = true
+			specs.append_array(groups)
+		if field.world.id == "stunt_park" and Plan.cell_of(2600.0,6960.0) == key:
+			specs.append_array(preload("res://scripts/endless/rocks/keep_rocks.gd").banks())
+		if field.world.id == "stunt_park":
+			if "--old-north-rocks" not in LaunchArgs.user_args():
+				const North = preload("res://scripts/endless/rocks/north_crags.gd")
+				for site: Vector2 in North.SITES:
+					if Plan.cell_of(site.x,site.y) == key:
+						specs.append(North.bank(site))
+			const Ribs = preload("res://scripts/endless/rocks/west_ribs.gd")
+			for site: Vector2 in Ribs.SITES:
+				if Plan.cell_of(site.x,site.y) == key:
+					specs.append(Ribs.bank(site))
+		var meadow: Vector2 = isles.centre("coast/meadow")
+		if meadow != Vector2.INF and Plan.cell_of(meadow.x,meadow.y) == key:
+			const MeadowKit = preload("res://scripts/endless/rocks/coast_kit.gd")
+			var crags: bool = field.world.id == "stunt_park" and not "--old-meadow-rocks" in LaunchArgs.user_args()
+			var reef := MeadowKit.meadow(isles,meadow,crags)
+			reef["mesher"] = MeadowKit
+			specs.append(reef)
+		var sound: Vector2 = isles.centre("coast/sound")
+		if sound != Vector2.INF and Plan.cell_of(sound.x,sound.y) == key:
+			var banks := [_sound_boulders(field,isles,sound)]
+			if "--cliff-geometry" in LaunchArgs.user_args():
+				const Cliffs = preload("res://scripts/endless/rocks/jointed_cliff.gd")
+				banks.append(Cliffs.sound(isles,sound))
+			if "--coast-kit" in LaunchArgs.user_args() and "--split-coast" in LaunchArgs.user_args():
+				const Kit = preload("res://scripts/endless/rocks/coast_kit.gd")
+				banks.append(Kit.shore(isles,sound,"--coast-shelves" in LaunchArgs.user_args()))
+				var pieces := Kit.pieces()
+				for bank: Dictionary in banks:
+					bank["mesher"] = Kit
+					bank["pieces"] = pieces
+			specs.append_array(banks)
+	for spec: Dictionary in specs:
 		var b := Build.build(spec)
 		var shapes: Array = []
 		for f: PackedVector3Array in b.faces:
@@ -261,6 +308,25 @@ func _build_cell(key: Vector2i, field: RefCounted) -> Dictionary:
 		b["shapes"] = shapes
 		built.append(b)
 	return {"key":key,"groups":built,"ms":(Time.get_ticks_usec()-began)/1000.0}
+
+# A broken line of outcrops leading from the meadow up to the arcade.
+func _sound_boulders(field: RefCounted, isles: RefCounted, origin: Vector2) -> Dictionary:
+	const Blocks = preload("res://scripts/endless/rocks/peak_boulders.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 513
+	var pos := Vector3(origin.x,42.0,origin.y)
+	var pillars := []
+	for sp: Vector4 in [
+		Vector4(-23,20,1.8,1.5),Vector4(-25,21,1.3,0.85),
+		Vector4(-25,34,2.1,1.3),Vector4(-24,36,1.7,1.1),Vector4(-31,39,1.2,1.0),
+		Vector4(-29,55,3.2,2.6),Vector4(-32,55,2.5,1.7),Vector4(-28,59,1.9,1.4),
+		Vector4(-38,90,4.5,3.0),Vector4(-42,93,3.5,2.3),Vector4(-36,98,2.8,1.8),
+		Vector4(-46,165,6.0,3.5),Vector4(-49,171,4.5,2.6),
+		Vector4(53,291,5.2,3.6),Vector4(59,295,3.5,2.2),Vector4(64,295,2.2,1.4)]:
+		var q: Vector2 = isles.world("coast/sound",sp.x,-sp.y)
+		pillars.append(Blocks._block(field,pos,q,sp.z,sp.w,rng))
+	return {"name":"coast/sound_rocks","kind":"boulders","pos":pos,"reach":320.0,
+		"pillars":pillars,"bare":true,"foot":[]}
 
 func _commit_one(done: Dictionary) -> void:
 	var key: Vector2i = done.key
@@ -282,7 +348,20 @@ func _commit_one(done: Dictionary) -> void:
 		var node := Node3D.new()
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,b.arrays,[],b.lods if lod else {},RockShape.format(b.arrays))
-		mesh.surface_set_material(0,ice if spec.has("ice") and ice != null else (bare if bool(spec.get("bare",false)) else material))
+		var surface := ice if spec.has("ice") and ice != null else (bare if bool(spec.get("bare",false)) else material)
+		if (spec.get("mesher") == Drums or spec.get("drums_turf",false)) and material is ShaderMaterial:
+			surface = Drums.turf(material)
+		if spec.get("drums_bake",false) and surface is ShaderMaterial:
+			# The bare foot material is shared by unrelated banks.
+			var stone := surface.duplicate() as ShaderMaterial
+			stone.set_shader_parameter("drums_bake",true)
+			stone.set_shader_parameter("crag_tex",load("res://assets/textures/drums_stone.png"))
+			surface = stone
+		if spec.get("crag_vertex_ao",false) and surface is ShaderMaterial:
+			var shaded := surface.duplicate() as ShaderMaterial
+			shaded.set_shader_parameter("crag_vertex_ao",true)
+			surface = shaded
+		mesh.surface_set_material(0,surface)
 		var mi := MeshInstance3D.new()
 		mi.name = "Mesh"
 		mi.mesh = mesh
@@ -376,6 +455,9 @@ static func _in_ring(s: Dictionary, k: int, q: Vector2, pad: float) -> float:
 static func _dome(s: Dictionary, q: Vector2, g: float) -> float:
 	var last := int(s.rings)-1
 	var dome := maxf(0.0,float(s.top)-(float(s.y0)+last*float(s.dy)))
+	if s.has("pitch"):
+		var pitch: Vector3 = s.pitch
+		return clampf(q.x*pitch.x+q.y*pitch.z+pitch.y,0.0,dome)
 	var c: PackedVector2Array = s.c
 	return dome*clampf(g/maxf(0.01,g+q.distance_to(c[last])),0.0,1.0)
 

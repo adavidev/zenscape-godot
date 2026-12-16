@@ -48,6 +48,8 @@ var light_at := Vector3.INF
 var ships: Array[Node3D] = []
 var ship: Node3D
 var _game: Node
+var _breakers: Node3D
+var _sock: Node3D
 ## The sites' solids: [{inv, oy, g, reach}].
 var _solids: Array = []
 var _beam: Node3D
@@ -55,16 +57,40 @@ var _flash: MeshInstance3D
 var _flash_mat: StandardMaterial3D
 var _t := 0.0
 
+func _meadow_fall(isles: RefCounted) -> void:
+	const Waterfall = preload("res://scripts/endless/world/wilderness/waterfall.gd")
+	var lip: Vector2 = isles.world("coast/meadow",-Isles.FALL_U,Isles.FALL_S-285.0)
+	if lip == Vector2.INF: return
+	var out := Basis(Vector3.UP,isles.yaw("coast/meadow"))*Vector3.RIGHT
+	var foot := Vector3(lip.x,SEA_Y,lip.y)
+	var root := Node3D.new()
+	root.name = "MeadowFall"
+	add_child(root)
+	Waterfall.dress(root,{"lip":foot+Vector3.UP*Isles.FALL_HEIGHT,"out":out,
+		"pool":foot,"drop":Isles.FALL_HEIGHT,"half":4.6},
+		{"handle":"coast/meadow_fall","params":{"spread":2.0,"thread_gaps":0.32,
+			"fall":{"base_mist_height":9.0,"base_mist_reach":9.0,"wall_lean":4.0}}})
+
 func setup(game: Node) -> void:
 	_game = game
 	var isles: RefCounted = game.field.isles()
 	if isles == null: return
+	_meadow_fall(isles)
+	var mouth: Vector2 = isles.centre("coast/drums")
+	if mouth != Vector2.INF and game.look != null and game.look.water != null:
+		_breakers = preload("res://scripts/endless/drums_impact.gd").new()
+		_breakers.name = "DrumsImpact"
+		add_child(_breakers)
+		_breakers.setup(Vector3(mouth.x,SEA_Y,mouth.y))
+		_breakers.rotation.y = isles.yaw("coast/drums")
 	# The colours, with a fill so the shaded side reads as paint from the coast
 	# (the sun stands behind the sea; a stock material goes black there).
 	var sh := Shader.new()
 	sh.code = "shader_type spatial;\nvoid fragment(){ALBEDO=COLOR.rgb;ROUGHNESS=0.9;EMISSION=COLOR.rgb*0.28;}"
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
+	if game.world.id == "stunt_park":
+		_strand(game.field,mat)
 	if not LayoutOverrides.deleted("coast/lighthouse") and is_finite(isles.world("coast/light",0.0).x):
 		var at: Vector2 = isles.world("coast/light",Isles.LIGHT_AT.x,Isles.LIGHT_AT.y)
 		var coded := Transform3D(Basis(Vector3.UP,float(isles.yaw("coast/light"))),Vector3(at.x,SEA_Y+Isles.LIGHT_TOP,at.y))
@@ -96,6 +122,15 @@ func _sail(game: Node, at: Vector2, label: String, leg: float, turn: float) -> N
 
 ## One turn of the beam, the lamp's flash as it comes round on the eye.
 func step(delta: float, game: Node) -> void:
+	if _breakers != null:
+		var mouth := _breakers.global_position
+		_breakers.visible = game.camera.global_position.distance_squared_to(mouth) < 1800.0*1800.0
+		if _breakers.visible:
+			_breakers.step(delta,game.look.water.height_at(mouth.x,mouth.z))
+	if _sock != null:
+		_t += delta
+		var wind: Vector2 = game.look.wind_direction
+		_sock.rotation = Vector3(-0.21+0.06*sin(_t*2.3),atan2(-wind.x,-wind.y)+0.14*sin(_t*0.91),0)
 	if _beam == null: return
 	_t += delta
 	var a := _t*TAU/TURN
@@ -167,6 +202,87 @@ func inside(p: Vector3, pad := 0.4) -> bool:
 		if Vector2(p.x-float(s.x),p.z-float(s.z)).length_squared() > float(s.reach2): continue
 		if BoxSolid.inside(s.g,(s.inv as Transform3D)*p,pad): return true
 	return false
+
+# Whitewash and slate on the sheltered side of the Strand.
+func _strand(field: RefCounted, mat: Material) -> void:
+	const Strand = preload("res://scripts/endless/world/stunt_park/strand.gd")
+	_sheepfold(field,mat)
+	const Croft = preload("res://scripts/endless/world/stunt_park/croft.gd")
+	const FACING := [62,102,72]
+	for i in FACING.size():
+		var site: Vector3 = Strand.CROFTS[i]
+		var t := Transform3D(Basis(Vector3.UP,deg_to_rad(FACING[i])),Vector3(site.x,field.height(site.x,site.z)-0.16,site.z))
+		var house := MeshInstance3D.new()
+		house.mesh = Croft.build(i,mat)
+		var shell := Node3D.new()
+		shell.transform = t
+		add_child(shell)
+		shell.add_child(house)
+		_add_solid(t,[[-2.7,-0.4,-4.3,2.7,4.1,4.3],[-1.55,4.1,-4.3,1.55,5.53,4.3],
+			[-0.46,5.53,3.53,0.46,6.57,4.29],[-0.46,5.53,-4.29,0.46,6.57,-3.53]],shell)
+	var mast := Node3D.new()
+	var at: Vector3 = Strand.CROFTS[3]
+	mast.position = Vector3(at.x,field.height(at.x,at.z),at.z)
+	add_child(mast)
+	_add_solid(mast.transform,[[-0.11,0,-0.11,0.11,8.0,0.11]],mast)
+	_pole(mast,8.5,0.08,0.14,Color("706754")).position.y = 3.75
+	_sock = Node3D.new()
+	mast.add_child(_sock)
+	_sock.position.y = 7.8
+	for i in 5:
+		var band := _pole(_sock,0.84,0.62-0.068*(i+1),0.62-0.068*i,Color("ec521d") if i%2 == 0 else Color("fff3d3"))
+		band.rotation.x = -PI*0.5
+		band.position.z = -0.84*(i+0.5)
+
+# A low, open sheepfold. One surface for all three courses, and
+# low collision boxes following the grade, with a gate to the south.
+func _sheepfold(field: RefCounted, mat: Material) -> void:
+	const Stones = preload("res://scripts/cabin.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 221
+	var wall := MeshInstance3D.new()
+	wall.position = Vector3(3437,SEA_Y,4200)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var boxes := []
+	for i in 63:
+		var angle := TAU*i/63.0
+		if absf(angle-PI*0.5) < 0.18: continue
+		var d := Vector2.from_angle(angle)
+		var p := d*Vector2(9.8,8.5)
+		var h := float(field.height(wall.position.x+p.x,wall.position.z+p.y))-SEA_Y
+		var rows := 2 if i > 39 and i < 46 else 3
+		for j in rows:
+			var q := p+d*rng.randf_range(-0.10,0.10)+d.orthogonal()*(0.34*(j%2))
+			var turn := Basis(Vector3.UP,-angle+rng.randf_range(-0.18,0.18))
+			var size := Vector3(0.54-0.06*j,0.37,0.65)
+			var y := h+0.09+j*0.45+rng.randf_range(-0.07,0.07)
+			Stones._stone(surface,q,size,turn,y,Stones.FOOTING_TONES[rng.randi_range(0,2)])
+		boxes.append([p.x-0.49,h-0.25,p.y-0.49,p.x+0.49,h+rows*0.45,p.y+0.49])
+	surface.generate_normals()
+	wall.mesh = surface.commit()
+	wall.material_override = mat
+	add_child(wall)
+	_add_solid(wall.transform,boxes,wall)
+
+static func _pole(parent: Node3D, length: float, top: float, bottom: float, paint: Color) -> MeshInstance3D:
+	var cylinder := CylinderMesh.new()
+	cylinder.height = length
+	cylinder.top_radius = top
+	cylinder.bottom_radius = bottom
+	cylinder.radial_segments = 10
+	cylinder.rings = 1
+	var piece := MeshInstance3D.new()
+	piece.mesh = cylinder
+	var material := StandardMaterial3D.new()
+	material.albedo_color = paint
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.emission_enabled = true
+	material.emission = paint
+	material.emission_energy_multiplier = 0.23
+	piece.material_override = material
+	parent.add_child(piece)
+	return piece
 
 ## The model `path` at `t`, every surface baked to vertex colours with `grime`.
 func _place(nm: String, path: String, t: Transform3D, mat: Material, grime: Callable) -> Node3D:

@@ -109,6 +109,10 @@ var stats := {"asked":0,"built":0,"committed":0,"freed":0,"slowest_commit_ms":0.
 ## The chunks' material: round one's vertex colours, or the look's ground
 ## (scripts/endless/endless_look.gd) passed to `setup`.
 var material: Material
+## The chunks no river reaches on this instead (the look's `ground_dry`: the
+## ground without the river's water, whose mere presence in the shader cost
+## every land pixel), when given to `setup`.
+var material_dry: Material
 
 ## ROOT_REACH, or more under --view (view()).
 var root_reach := ROOT_REACH
@@ -130,10 +134,11 @@ var _indices := PackedInt32Array()
 var _bodies := {}          # key -> StaticBody3D
 var _quit := false
 
-func setup(land_seed: int, ground: Material = null) -> void:
+func setup(land_seed: int, ground: Material = null, ground_dry: Material = null) -> void:
 	seed = land_seed
 	field = Field.new(seed)
 	material = ground
+	material_dry = ground_dry if ground != null else null
 	root_reach = maxi(ROOT_REACH,ceili(ROOT_REACH*view()))
 	river_live = river_live_wanted() and ground != null
 	for a: String in preload("res://scripts/launch_args.gd").user_args():
@@ -381,6 +386,7 @@ func _build(key: Vector3i, land_seed: int) -> void:
 	# else the same loops in GDScript).
 	var made: Dictionary = f.build_chunk(x0,z0,step,CELLS,step*SKIRT+SKIRT_MIN,RIVER_FLOW_MAX)
 	if river_live: made.frame = _river_frame(f,made,x0,z0,step)
+	if material_dry != null: made.dry = dry_of(made.river)
 	if RockShape.wanted:
 		# The rock's shape (RockShape, CUSTOM3), where the chunk has rock.
 		var shape := RockShape.grid(f,made,x0,z0,step,CELLS)
@@ -719,6 +725,38 @@ static func _grid_indices() -> PackedInt32Array:
 
 # --- On the main thread ---------------------------------------------------------------
 
+## Whether no pixel of a chunk can be river water, from its CUSTOM1 (per
+## vertex: signed distance from the river's line, the water's half width):
+## endless_ground's `wet` is 0 where the interpolated half width is under
+## 0.05, or where the distance is past it by more than the edge's rag (0.45)
+## and anti-aliasing (at most 24) can reach. Interpolated across a
+## triangle, the width is never over the vertices' most, and the distance's
+## size never under their least unless its sign changes (a river between them).
+static func dry_of(river: PackedFloat32Array) -> bool:
+	var wmax := 0.0
+	var xmin := INF
+	var pos := false
+	var neg := false
+	for i in range(0,river.size(),3):
+		var x := river[i]
+		wmax = maxf(wmax,absf(river[i+1]))
+		xmin = minf(xmin,absf(x))
+		if x > 0.0: pos = true
+		else: neg = true
+		if wmax >= 0.05 and ((pos and neg) or xmin <= wmax+DRY_REACH): return false
+	return wmax < 0.05 or (not (pos and neg) and xmin > wmax+DRY_REACH)
+## How far past the water's edge (m) a chunk counts as wet (dry_of).
+const DRY_REACH := 26.0
+
+## The split onto the dry material on or off (A/B, drivers): every standing
+## chunk moved over.
+var _dry_split := true
+func set_dry_split(on: bool) -> void:
+	_dry_split = on
+	for c: Dictionary in _chunks.values():
+		var mi: MeshInstance3D = c.node
+		if mi != null and mi.mesh != null: mi.mesh.surface_set_material(0,material_dry if on and c.get("dry",false) and material_dry != null else material)
+
 ## Finished chunks into meshes within the budget; true if any stood.
 func _commit() -> bool:
 	_done_lock.lock()
@@ -757,7 +795,8 @@ func _commit() -> bool:
 			format |= Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},format)
-		mesh.surface_set_material(0,material)
+		var dry: bool = r.get("dry",false)
+		mesh.surface_set_material(0,material_dry if dry and _dry_split else material)
 		var node := MeshInstance3D.new()
 		node.name = "Land_%d_%d_%d" % [key.x,key.y,key.z]
 		node.mesh = mesh
@@ -766,7 +805,7 @@ func _commit() -> bool:
 		var s := size_of(key.x)
 		node.position = Vector3(key.y*s,0.0,key.z*s)
 		add_child(node)
-		_chunks[key] = {"node":node,"heights":r.heights if key.x == 0 else PackedFloat32Array(),"faces":r.get("faces",PackedVector3Array()),"tops":tops}
+		_chunks[key] = {"node":node,"heights":r.heights if key.x == 0 else PackedFloat32Array(),"faces":r.get("faces",PackedVector3Array()),"tops":tops,"dry":dry}
 		stats.committed += 1
 		stats.slowest_commit_ms = maxf(stats.slowest_commit_ms,(Time.get_ticks_usec()-t0)/1000.0)
 		made += 1

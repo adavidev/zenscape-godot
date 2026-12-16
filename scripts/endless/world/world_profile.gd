@@ -7,7 +7,7 @@ extends RefCounted
 ##
 ## A profile is a script in scripts/endless/world/profiles/<id>.gd that
 ## extends this one and sets its tables in `_init`. Endless flight plays
-## `doors` (wilderness, and amberlands through a door of cloud, PLAYS) unless
+## `stunt_park` (the Western Isles) unless
 ## `--world=<id>` names another; `--world=regions` is the patchwork of both,
 ## `--world=wilderness` is wilderness alone. Every existing flag still
 ## works and wins over the profile: the profile only sets the defaults the
@@ -50,9 +50,8 @@ const LaunchArgs = preload("res://scripts/launch_args.gd")
 const PROFILES := "res://scripts/endless/world/profiles/"
 ## The base tables' world, and the fallback for an unknown id.
 const DEFAULT := "wilderness"
-## The world endless flight plays with no --world=: one region at a time,
-## joined by doors (profiles/doors.gd).
-const PLAYS := "doors"
+## Default world when no --world is supplied.
+const PLAYS := "stunt_park"
 
 var id := DEFAULT
 var title := "Wilderness"
@@ -67,6 +66,14 @@ var spawn := {"at":Vector2.ZERO,"alt":45.0,"heading":0.0}
 ## each: {piece: preload(script), at: Vector2 xz, heading: degrees clockwise
 ## from -z, scale, tall} (scripts/endless/land_pieces.gd). None: nothing paid.
 var pieces: Array = []
+## How the hot air balloons come (scripts/endless/endless_balloons.gd; the
+## `balloons` layer turns them on): empty for the engine's own sightings.
+## Keys: vale (LandField `vale` rows: groups put over those valley floors
+## only), appear (Vector2 m ahead), gap and first (s, Vector2 for first),
+## room (a new group comes while no more than this many of the groups' are
+## up), fields (bool), odd (the seed-1 odd groups, bool), low_first (the
+## share of groups led by a low balloon, else a middle one; 1).
+var balloons := {}
 ## One profile everywhere (the engine skips the per-spot asks).
 var uniform := true
 
@@ -163,7 +170,7 @@ static func wanted_id() -> String:
 ## Whether this world's regions are whole lands joined by doors, each keeping
 ## its own edge (a regions patchwork has none).
 func is_doors() -> bool:
-	return id == PLAYS
+	return id == "doors"
 
 static func make(profile_id: String) -> RefCounted:
 	var path := profile_id if profile_id.begins_with("res://") else PROFILES+profile_id+".gd"

@@ -212,6 +212,7 @@ var starter := -1.0
 ## How much of the hum's sway on the springs shows (rolling, it goes).
 var sway := 1.0
 var _life: RefCounted
+var suspension: RefCounted
 var _exhaust: Node3D
 var _drawn := Transform3D.IDENTITY
 var _sway_now := 1.0
@@ -469,6 +470,7 @@ func _build_toy(paint: Dictionary) -> void:
 ##
 ## Starts it flying from where it is now, the vapour gone.
 func reset(glide: RefCounted) -> void:
+	suspension = null
 	parked = false
 	_mark_bright = 0.0
 	_vapour_clock = 0.0
@@ -503,8 +505,8 @@ func update(delta: float, glide: RefCounted, _dive: float, ground: Callable, lan
 	var roll := _roll(glide)
 	transform = pose(at,float(glide.heading),float(glide.pitch),roll)
 	# The control surfaces follow how fast it rolls and pitches.
-	var roll_rate := (roll-_last_roll)/delta if delta > 0.0 else 0.0
-	var pitch_rate := (float(glide.pitch)-_last_pitch)/delta if delta > 0.0 else 0.0
+	var roll_rate := _step_of(roll-_last_roll)/delta if delta > 0.0 else 0.0
+	var pitch_rate := _step_of(float(glide.pitch)-_last_pitch)/delta if delta > 0.0 else 0.0
 	var running: Variant = glide.get("engine")
 	if delta > 0.0:
 		var rolled := clampf(roll_rate*AILERON,-DEFLECT,DEFLECT)
@@ -514,7 +516,7 @@ func update(delta: float, glide: RefCounted, _dive: float, ground: Callable, lan
 			var hand := -1.0 if s == 0 else 1.0
 			_aileron_at[s] = lerpf(_aileron_at[s],rolled*hand,k)
 		_elevator_at = lerpf(_elevator_at,pitched,k)
-		var turned := wrapf(float(glide.heading)-_last_heading,-PI,PI)/delta
+		var turned := _step_of(wrapf(float(glide.heading)-_last_heading,-PI,PI))/delta
 		_rudder_at = lerpf(_rudder_at,clampf(-turned*RUDDER,-RUDDER_MOST,RUDDER_MOST),k)
 	_last_roll = roll
 	_last_pitch = float(glide.pitch)
@@ -557,6 +559,12 @@ func _spin_prop(delta: float, pace: float, running: float) -> void:
 	_blur_material.set_shader_parameter("blade_went",went)
 	_blur.visible = running > 0.01 or smear > 0.0
 
+## After the outer strut compresses, pivot on that tyre and let
+## the other wheel lift. Keep both struts free on straight landings.
+func _axle_height() -> float:
+	var offset := AXLE_X*absf(sin(suspension.roll))
+	return maxf(suspension.heave,offset-0.035) if offset > 0.035 else suspension.heave
+
 ## The engine's life (`hum`) stepped, and the body's share of it laid over the
 ## pose, in the pose's frame, about the wheels, so the ground scale's growing
 ## about them keeps it. `_seat_parts` does the rest once the wheels have turned.
@@ -574,9 +582,13 @@ func _idle(delta: float, pace: float, height: float) -> void:
 		_exhaust.step(delta,_drawn,_life.heat,_life.air(),_life.puffs)
 		if not on and _life.spent(): _let_go_idle()
 	elif _exhaust != null: _exhaust.step(delta,_drawn,0.0,0.0,[] as Array[float])
-	if _life != null:
-		var turn := Basis.from_euler(Vector3(_life.pitch*_sway_now,_life.yaw*_sway_now,_life.roll*_sway_now))
-		var rise := Vector3.UP*(_life.heave as float)*_sway_now
+	var motion := suspension if suspension != null else _life
+	if motion != null:
+		var share := 1.0 if suspension != null else _sway_now
+		var yaw := 0.0 if suspension != null else float(_life.yaw)
+		var turn := Basis.from_euler(Vector3(motion.pitch,yaw,motion.roll)*share)
+		var rise := Vector3.UP*float(motion.heave)*share
+		if suspension != null: rise.y = _axle_height()
 		transform = transform*Transform3D(Basis.IDENTITY,PIVOT+rise)*Transform3D(turn,Vector3.ZERO)*Transform3D(Basis.IDENTITY,-PIVOT)
 	var flutter := Vector3(_life.elevator,_life.rudder,0.0) if _life != null else Vector3.ZERO
 	var tips := Vector2(_life.ailerons) if _life != null else Vector2.ZERO
@@ -588,18 +600,23 @@ func _idle(delta: float, pace: float, height: float) -> void:
 ## and the wheels held to the ground against the body's rock, the legs swung
 ## to follow and the tyres taking their share.
 func _seat_parts() -> void:
-	if _life == null: return
-	var nose: Vector2 = _life.nose
+	var motion := suspension if suspension != null else _life
+	if motion == null or _wheels.is_empty(): return
+	var nose: Vector2 = motion.nose
 	var shift_by := Vector3(nose.x,nose.y,0.0)
 	_cowl.position = _home[_cowl]+shift_by
 	_cowl.rotation = Vector3(nose.y,-nose.x,0.0)*COWL_TURN
 	_prop.position = _home[_prop]+shift_by
 	_blur.position = Vector3(nose.x,nose.y,-0.69)
-	_airframe.set_instance_shader_parameter("flex",_life.tips)
-	_wires.set_instance_shader_parameter("flex",_life.tips)
+	_airframe.set_instance_shader_parameter("flex",motion.tips)
+	_wires.set_instance_shader_parameter("flex",motion.tips)
 	for s in range(2):
 		var hand := -1.0 if s == 0 else 1.0
-		var drop := ((_life.heave as float)+hand*AXLE_X*(_life.roll as float))*_sway_now
+		var drop := (float(motion.heave)+hand*AXLE_X*float(motion.roll))
+		if suspension == null: drop *= _sway_now
+		else:
+			var offset := AXLE_X*sin(float(motion.roll))
+			drop = clampf(_axle_height()+hand*offset,-0.072,0.038)
 		var squash := maxf(-drop,0.0)*TYRE_SHARE/TYRE_RADIUS
 		var stay := -drop*(1.0-TYRE_SHARE)
 		var wheel := _wheels[s]
@@ -643,6 +660,12 @@ func park(placed: Transform3D) -> void:
 	_vapour.visible = false
 
 ## The whole roll it is drawn at: the bank and, on a plane, the barrel roll.
+## One frame's change of an angle for the control surfaces: a jump of over
+## a quarter turn is the same attitude written another way (a loop's pitch
+## wrapping at TAU, an Immelmann's swap, `--loops`), not a move: 0.
+static func _step_of(d: float) -> float:
+	return 0.0 if absf(d) > PI*0.5 else d
+
 func _roll(glide: RefCounted) -> float:
 	var spin: Variant = glide.get("spin")
 	return float(glide.bank)+(float(spin) if spin != null else 0.0)

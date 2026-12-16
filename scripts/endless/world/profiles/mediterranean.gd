@@ -35,11 +35,16 @@ func _init() -> void:
 	# paths, quays, sand, cliffs and whatever the city builds).
 	flora["grass"] = 0.8
 	flora["grass_tall"] = 1.4
-	# The tufts near the eye only (the far ring ends 110 m out, thinning away
+	# The tufts near the eye only (the far ring ends 140 m out, thinning away
 	# over its last stretch; the painted carpet's straw past it), for the
 	# frame rate on a laptop.
-	flora["grass_range"] = 110.0
+	# 140 m (was 110), so David's textured blades and wild oats reach the
+	# city camera's usual view; --grass-range=110 for the old frame rate.
+	flora["grass_range"] = 140.0
 	flora["flowers"] = true
+	# More of the meadow's wildflower drifts and patches (EndlessGrass
+	# `drifts`, 1 elsewhere): spring flowers through the straw.
+	flora["flower_drifts"] = 1.6
 	# A bright Aegean afternoon.
 	paint["mood"] = "ocean_light"
 	paint["hour"] = 15.5

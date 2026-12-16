@@ -38,6 +38,8 @@ const TONES := {
 	"slate": Color(1.85, 2.0, 2.4),
 	"limestone": Color(2.85, 2.85, 2.95),
 	"sandstone": Color(2.95, 1.95, 1.5),
+	# Weathered sarsen: a dark grey, a touch warm, under the limestone of Nahanni's walls.
+	"sarsen": Color(1.15, 1.13, 1.1),
 }
 static func tone_name(at: Variant = null) -> String:
 	var name := str(_profile_at(at).layer("ruin_tone","amber"))

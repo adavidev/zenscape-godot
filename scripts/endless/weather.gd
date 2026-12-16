@@ -149,6 +149,7 @@ var _kind_severity := 0.0
 var _rain_here := 0.0
 var _wet := 0.0
 var _eye := Vector2.ZERO
+var _local_light := false
 var _next := INF
 var _rng := RandomNumberGenerator.new()
 ## The spells laid so far: [start, kind, build, hold, clear] each.
@@ -166,6 +167,10 @@ static func from_args(flight_seed: int) -> Weather:
 				"shower": w.held = SHOWER
 				"storm": w.held = STORM
 				_: w.held = -1
+		elif a == "--weather-local-light": w._local_light = true
+		elif a.begins_with("--weather-offset="):
+			var offset := a.get_slice("=",1).split(",")
+			if offset.size() == 2: w.drift = Vector2(float(offset[0]),float(offset[1]))
 		elif a.begins_with("--weather-pace="): w.pace = maxf(a.get_slice("=",1).to_float(),0.0)
 		elif a.begins_with("--weather-seed="): s = a.get_slice("=",1).to_int()
 		elif a == "--weather-debug": w.debug = true
@@ -312,17 +317,25 @@ func _publish() -> void:
 	RenderingServer.global_shader_parameter_set("zs_weather_sky",Vector4(cover(),wind(),clear_sky(),rain_level()))
 	RenderingServer.global_shader_parameter_set("zs_rain_field",Vector4(drift.x,drift.y,rain_level(),rain_floor()))
 
+# In broken weather the distant shower still builds a cloud bank,
+# but light at the aircraft follows the cell overhead.
+func _shade_share() -> float:
+	if not _local_light or kind != SHOWER: return 1.0
+	return lerpf(0.06,1.0,cell_at(_eye))
+
 ## The light's grade on the look's Celestial (each frame, before it advances).
 func grade(celestial: RefCounted) -> void:
-	celestial.cloud = CLOUD_GRADE*cover()
-	celestial.weather_grey = cover()
-	celestial.weather_dim = DOME_LIFT*lerpf(1.0,DOME_STORM,severity())
-	celestial.weather_fill = lerpf(1.0,FILL_OVERCAST,cover())
-	celestial.storm = minf(STORM_GRADE*severity(),STORM_CAP)
+	var weight := _shade_share()
+	var grey := cover()*weight
+	celestial.cloud = CLOUD_GRADE*grey
+	celestial.weather_grey = grey
+	celestial.weather_dim = DOME_LIFT*lerpf(1.0,DOME_STORM,severity()*weight)
+	celestial.weather_fill = lerpf(1.0,FILL_OVERCAST,grey)
+	celestial.storm = minf(STORM_GRADE*severity()*weight,STORM_CAP)
 
 ## The sun's share left (each frame, times its energy after the look set it).
 func sun_shade() -> float:
-	return lerpf(1.0,SUN_LEFT,severity())*lerpf(1.0,CELL_SUN,_rain_here)
+	return lerpf(1.0,SUN_LEFT,severity()*_shade_share())*lerpf(1.0,CELL_SUN,_rain_here)
 
 func note() -> String:
 	var nxt := next_change()

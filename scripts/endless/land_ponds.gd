@@ -18,7 +18,9 @@ extends RefCounted
 ## `last_river_y` its level.
 ##
 ## A pond is a PackedFloat32Array: [centre x, centre z, radius, level,
-## depth, lobe 2, phase 2, lobe 3, phase 3, lobe 5, phase 5, widest].
+## depth, lobe 2, phase 2, lobe 3, phase 3, lobe 5, phase 5, widest]
+## with an optional wider bank for placed pools on rolling ground.
+## A placed lake may append island offset x, z and radius after the bank.
 
 ## The sea's level (LandField.SEA_Y; not preloaded, LandField preloads this).
 const SEA_Y := -40.0
@@ -75,6 +77,37 @@ static func wanted(default := 1.0) -> float:
 static func _hash01(seed: int, i: int, j: int, salt: int) -> float:
 	return float(hash([seed,i,j,salt,7717]) & 0xffffff)/16777216.0
 
+## The side valley's pools replace just their own cells, never the shared
+## procedural cache. Check the rim again on other seeds before cutting it.
+static func side_meadow(impl: Object, local: Dictionary) -> void:
+	for row: Array in [
+			[-1470,2630,54,0.14,0.4,0.11,2.3,0.05,1.3],
+			[-2090,2170,32,0.24,1.6,0.10,1.1,0.04,2.3],
+			[-2150,2610,37,0.18,0.9,0.09,3.7,0.06,5.1]]:
+		var x := float(row[0])
+		var z := float(row[1])
+		var widest := float(row[2])*(1.0+float(row[3])+float(row[5])+float(row[7]))
+		var p := PackedFloat32Array([x,z,row[2],0.0,2.3,row[3],row[4],row[5],row[6],row[7],row[8],widest,34.0])
+		var low := float(impl.sample(x,z).x)
+		var high := low
+		if float(impl.last_river) < widest+REACH: continue
+		var clear := true
+		for k in 24:
+			var a := TAU*k/24.0
+			var radius := edge_at(p,a)
+			var h := float(impl.sample(x+cos(a)*radius,z+sin(a)*radius).x)
+			low = minf(low,h)
+			high = maxf(high,h)
+			if high-low > 9.0 or float(impl.last_river) < REACH:
+				clear = false
+				break
+		if not clear or not _strip_kept(impl,x,z,widest): continue
+		p[3] = lerpf(low,high,0.35)-BRIM
+		local[Vector2i(floori(x/CELL),floori(z/CELL))] = p
+
+static func bank_width(p: PackedFloat32Array) -> float:
+	return p[12] if p.size() > 12 else LIP.y
+
 ## The pond of the CELL square holding (x, z), or an empty array. `impl` is
 ## the field doing the work (its last sample is overwritten when the square
 ## is first looked at); `local` is the asking LandField's own cache.
@@ -116,6 +149,11 @@ static func at(p: PackedFloat32Array, x: float, z: float) -> Vector3:
 	var r := sqrt(dx*dx+dz*dz)
 	if r > far: return Vector3(INF,0.0,0.0)
 	var edge := edge_at(p,atan2(dz,dx))
+	if p.size() == 16:
+		var island := Vector2(dx-p[13],dz-p[14])
+		var angle := island.angle()
+		var inner := p[15]*(1.0+0.15*sin(2.0*angle)+0.08*cos(5.0*angle))-island.length()
+		if inner > r-edge: return Vector3(inner,edge+inner,edge)
 	return Vector3(r-edge,r,edge)
 
 ## The pond's radius toward angle `a`.
@@ -125,6 +163,10 @@ static func edge_at(p: PackedFloat32Array, a: float) -> float:
 ## The land's height `base` with pond `p` cut in, at `e` (`at`).
 static func carve(p: PackedFloat32Array, base: float, e: Vector3) -> float:
 	var level := p[3]
+	if p.size() > 12:
+		# Carry a level shoreline into the slope on both sides of the pool.
+		if e.x >= 0.0: return lerpf(level+0.08*e.x,base,smoothstep(0.0,p[12],e.x))
+		return level-p[4]*(1.0-smoothstep(BOWL,1.0,e.y/maxf(e.z,0.01)))
 	if e.x < 0.0:
 		var s := e.y/maxf(e.z,0.01)
 		return minf(base,level-p[4]*(1.0-smoothstep(BOWL,1.0,s)))
@@ -261,7 +303,7 @@ static func apply_chunk(field: Object, impl: Object, made: Dictionary, ps: Array
 					carved[v*4+2] = 127
 					carved[v*4+3] = 127
 					touched[v] = 1
-				if e.x < LIP.y:
+				if e.x < bank_width(p):
 					var y := carve(p,heights[v],e)
 					if absf(y-heights[v]) > 0.0005:
 						heights[v] = y
@@ -326,7 +368,7 @@ static func apply_chunk(field: Object, impl: Object, made: Dictionary, ps: Array
 ## The pond pass over LandField.grid's arrays.
 static func apply_grid(got: Dictionary, ps: Array, x0: float, z0: float, step: float, nx: int, nz: int, pad: int) -> void:
 	var hs: PackedFloat32Array = got.heights
-	var rs: PackedFloat32Array = got.river
+	var rs: PackedFloat32Array = got.get("river",PackedFloat32Array())
 	for p: PackedFloat32Array in ps:
 		var far := p[11]+REACH
 		var i0 := clampi(floori((p[0]-far-x0)/step)+pad,0,nx-1)
@@ -338,7 +380,7 @@ static func apply_grid(got: Dictionary, ps: Array, x0: float, z0: float, step: f
 				var e := at(p,x0+(i-pad)*step,z0+(j-pad)*step)
 				if e.x >= REACH: continue
 				var k := j*nx+i
-				if e.x < rs[k]: rs[k] = e.x
-				if e.x < LIP.y: hs[k] = carve(p,hs[k],e)
+				if not rs.is_empty() and e.x < rs[k]: rs[k] = e.x
+				if e.x < bank_width(p): hs[k] = carve(p,hs[k],e)
 	got.heights = hs
-	got.river = rs
+	if not rs.is_empty(): got.river = rs

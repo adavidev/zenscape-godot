@@ -57,7 +57,32 @@ static func noise(px: float, pz: float) -> float:
 ## 3.5), so the grass stops where the stones start.
 static func river_bank(x: float, z: float) -> float:
 	var n := noise(x/55.0+11.0,z/55.0+11.0)*0.45+noise(x/19.0+5.0,z/19.0+5.0)*0.55
-	return 3.5*lerpf(0.0,1.8,smoothstep(0.42,0.62,n))
+	var width := 3.5*lerpf(0.0,1.8,smoothstep(0.42,0.62,n))
+	# Long Narrows gravel, mirrored by grass_cell.h and endless_ground.
+	if upland_from_x > 0.0 and x > 7200.0 and x < 7460.0 and z > 4540.0 and z < 4694.0-0.25*(x-7300.0):
+		var bar := smoothstep(7200.0,7225.0,x)*(1.0-smoothstep(7435.0,7460.0,x))
+		width = lerpf(width,8.0+3.0*n,bar)
+	# Gravel fans along the lower reaches. Broad patches run with the
+	# valley, while bank noise splits their margins into narrow fingers.
+	if in_braids(x,z):
+		var k := smoothstep(5220.0,5460.0,x)*(1.0-smoothstep(6430.0,6680.0,x))
+		k *= smoothstep(5970.0,6210.0,z)*(1.0-smoothstep(7050.0,7290.0,z))
+		var fan := noise(x/163.0,(z+0.44*x)/78.0)
+		width = lerpf(width,18.0+48.0*smoothstep(0.29,0.73,fan*0.69+n*0.31)+16.0*(n-0.5),k)
+	return width
+
+static func in_braids(x: float, z: float) -> bool:
+	return upland_from_x > 0.0 and x > 5220.0 and x < 6680.0 and z > 5970.0 and z < 7290.0
+
+static func on_river_bank(x: float, z: float, outside: float) -> bool:
+	if in_braids(x,z):
+		# Raised shingle between the channels, including the landing line.
+		var tip := maxf(absf(x-5920.0)-130.0,0.0)
+		var across := absf(z-6630.0+0.68*(x-5900.0))+0.68*tip
+		if across < 28.0+12.0*noise(x/42.0,z/31.0): return true
+		if outside >= 74.0: return false
+	elif outside >= 12.0: return false
+	return outside < river_bank(x,z)*0.85
 
 ## ep_fade and ep_patch near the eye (no fade).
 static func fade(x: float, z: float, scale: float) -> float:
@@ -95,7 +120,7 @@ static func grass(x: float, z: float, meadow: float, over: float, up: float, hue
 	var dry_far := smoothstep(0.05,0.32,broad+wide*0.6+0.1)
 	var dry := clampf(DRY_NEAR*0.6+dry_far*0.55,0.0,1.0)*(1.0-meadow*0.6)
 	g = g.lerp(DRY,dry*0.4)
-	var alpine := smoothstep(42.0,78.0,over-alpine_lift+broad*30.0)
+	var alpine := alpine_of(over,broad,x,z)
 	g = g.lerp(TUNDRA*(1.0+mid*0.6),alpine*0.8)
 	var thin := smoothstep(THIN_UP,ROCK_UP,up)
 	g = g.lerp(OLIVE,thin*0.7)
@@ -143,16 +168,26 @@ static func rock_ragged(p: Vector3, lattice := {}) -> float:
 ## How far the paint has turned to tundra at a world point (0..1; the
 ## shader's `alpine`), `over` m over the sea.
 static func alpine(x: float, z: float, over: float) -> float:
-	return alpine_of(over,broad(x,z))
+	return alpine_of(over,broad(x,z),x,z)
 
 ## The same from the broad patch there (`broad`).
-static func alpine_of(over: float, broad_patch: float) -> float:
-	return smoothstep(42.0,78.0,over-alpine_lift+broad_patch*30.0)
+static func alpine_of(over: float, broad_patch: float, x := INF, z := INF) -> float:
+	# Match the coastal bands in endless_ground and the native grass grower.
+	var lift := 180.0 if upland_from_x > 0.0 and x < upland_from_x else alpine_lift
+	lift += 148.0*saddle(x,z)
+	return smoothstep(42.0,78.0,over-lift+broad_patch*30.0)
+
+static func saddle(x: float, z: float) -> float:
+	if upland_from_x <= 0.0 or absf(x-8550.0)>=320.0 or absf(z+148.0)>=395.0: return 0.0
+	var dx := (x-8550.0)/320.0
+	var dz := (z+148.0)/395.0
+	return 1.0-smoothstep(0.32,1.0,dx*dx+dz*dz)
 
 ## A world whose land stands higher: the turf turns to tundra this many m
 ## higher (the world's paint `alpine_lift`, set by EndlessLook.setup before
 ## any patch is asked; the ground shader's and the native grass's too).
 static var alpine_lift := 0.0
+static var upland_from_x := 0.0
 
 ## Under this over the sea (m) alpine is 0 whatever the broad patch.
 const ALPINE_FROM := 42.0-15.0
@@ -291,9 +326,9 @@ const KINDS := [
 	["buttercup",0.0,Vector3(0.815,0.509,0.018)],
 	["oxeye_daisy",0.0,Vector3(0.900,0.880,0.780)],
 	["poppy",0.0,Vector3(0.687,0.064,0.025)],
-	["lupine",0.1,Vector3(0.255,0.140,0.527)],
-	["cosmos",0.1,Vector3(0.730,0.188,0.392)],
-	["cosmos",0.4,Vector3(0.480,0.060,0.250)],
+	["lupine",0.1,Vector3(0.254,0.238,0.413)],
+	["cosmos",0.1,Vector3(0.610,0.314,0.279)],
+	["cosmos",0.4,Vector3(0.386,0.145,0.198)],
 	["dandelion",0.0,Vector3(0.800,0.480,0.012)],
 ]
 const KIND_SLOTS := [0,0,0,1,1,6,6,2,2,3,3,3,4,5,0,4]
@@ -312,8 +347,8 @@ static func _layer(q: Vector2, cell: float, chance: float, rad: Vector2, salt: i
 			if w > best.x: best = Vector2(w,float(KIND_SLOTS[(h >> 28) & 15]))
 	return best
 
-## The flower drifts at a world point: x their weight (0..1), y the kind
-## (KINDS' index).
+## The flower drifts at a world point: x their weight (0..1; up to a field's
+## heart inside a placed field), y the kind (KINDS' index).
 static func bloom(x: float, z: float) -> Vector2:
 	var best := Vector2.ZERO
 	var amount := bloom_amount
@@ -322,5 +357,164 @@ static func bloom(x: float, z: float) -> Vector2:
 	q += (Vector2(noise(q.x/41.0+4.2,q.y/41.0-2.6),noise(q.x/41.0-3.3,q.y/41.0+7.9))-Vector2(0.5,0.5))*30.0
 	best = _layer(q,46.0,0.44*amount,Vector2(0.28,0.5),7151,best)
 	best = _layer(q,15.0,0.16*amount,Vector2(0.2,0.38),9241,best)
-	best.x *= lerpf(0.45,1.0,_ss(0.3,0.68,noise(q.x/6.5+2.9,q.y/6.5-8.1)))
+	var clump := _ss(0.3,0.68,noise(q.x/6.5+2.9,q.y/6.5-8.1))
+	best.x *= lerpf(0.45,1.0,clump)
+	if not fields.is_empty(): best = _field(q-offset,clump,best)
+	return best
+
+# --- Dandelions ----------------------------------------------------------------
+# A share of the meadow's own flowers (the strays and a drift's companions,
+# never a drift's own kind or a placed field's) come up as dandelions, and a
+# share of those as seed clocks: grass_cell.h Patch::weed and weed_kind keep
+# the same rule (the native grower applies it; endless_grass.gd sets these).
+# Not painted on the ground: the strays never were.
+
+## How many (0: none, --dandelions=0), the share of the meadow's flowers at
+## most (in a weedy patch; WEED_LEAST of it elsewhere), and the share of those
+## that are seed clocks. Set once before any worker runs.
+static var weed_amount := 1.0
+static var weed_share := 0.3
+static var weed_clock := 0.4
+const WEED_PATCH := 38.0
+const WEED_LEAST := 0.25
+
+## The share of the meadow's flowers that are dandelions at a world point.
+static func weed(x: float, z: float) -> float:
+	if weed_amount <= 0.0: return 0.0
+	var n := noise((x+offset.x)/WEED_PATCH-6.7,(z+offset.y)/WEED_PATCH+3.1)
+	return weed_share*weed_amount*lerpf(WEED_LEAST,1.0,_ss(0.35,0.65,n))
+
+## What a meadow flower at a world point comes up as: 0 its own kind, 1 a
+## dandelion, 2 a seed clock (a hash of the point under its share).
+static func weed_kind(x: float, z: float) -> int:
+	var w := weed(x,z)
+	if w <= 0.0: return 0
+	var u := float(hash(Vector2i(roundi(x*67.0),roundi(z*67.0)))%10007)/10007.0
+	if u >= w: return 0
+	return 2 if u < w*weed_clock else 1
+
+# --- Placed flower fields ------------------------------------------------------
+# A world's `flower_fields` (world profile flora; endless_grass.gd sets them,
+# --flower-fields=0 none): wide fields of one kind laid along a spine, read in
+# `bloom` over the drifts (the shader's ep_bloom with EP_FLOWER_FIELDS and
+# grass_cell.h Patch::field keep the same rule).
+
+## The kinds a field row may name, by KINDS' index.
+const FIELD_KINDS := {"buttercup":0,"daisy":1,"poppy":2,"lupine":3,"pink":4,"magenta":5,"dandelion":6}
+## Floats a field piece: a, b (x, z of its spine's two ends), their half-widths,
+## the feather (m), the heart's weight, the kind (KINDS' index).
+const FIELD_ROW := 9
+## A field's weight at its edge's inner side, as a share of its heart's.
+const FIELD_EDGE := 0.65
+## How much the drifts' clumps thin a field (their share where thinnest).
+const FIELD_CLUMP := 0.7
+## The fields' pieces (FIELD_ROW floats each) and the box round them all
+## (x0, z0, x1, z1). Set once before any worker runs.
+static var fields := PackedFloat32Array()
+static var field_box := Vector4.ZERO
+## Each piece's paint strength (the row's `paint`, 1 by default): the ground's
+## colour for it only, not the flowers (endless_grass.gd `_field_uniforms`);
+## and the most of its flower tries kept (the row's `keep`; grass_cell.h
+## Patch::field_cap). Neither is part of `bloom`.
+static var field_paint := PackedFloat32Array()
+static var field_keep := PackedFloat32Array()
+
+## A world's field rows ({"spine": [Vector3(x, z, half-width) ...], "kind":
+## FIELD_KINDS' name, "heart", "feather"}) as pieces, one a spine's span.
+static func field_rows(list: Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for f: Dictionary in list:
+		var spine: Array = f.spine
+		var kind := float(FIELD_KINDS.get(String(f.get("kind","magenta")),5))
+		for i in spine.size()-1:
+			var a: Vector3 = spine[i]
+			var b: Vector3 = spine[i+1]
+			out.append_array([a.x,a.y,b.x,b.y,a.z,b.z,maxf(float(f.get("feather",40.0)),1.0),float(f.get("heart",1.0)),kind])
+	return out
+
+## Each piece's value of `key` (as `field_rows` lays the pieces out): the row's,
+## else `fallback`; `fallback` for every row with `over`.
+static func field_values(list: Array, key: String, fallback: float, over := false) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for f: Dictionary in list:
+		var v := fallback if over else float(f.get(key,fallback))
+		for i in (f.spine as Array).size()-1: out.append(v)
+	return out
+
+## Sets the fields (`field_rows`' pieces; empty: none) and their box.
+static func set_fields(rows: PackedFloat32Array) -> void:
+	fields = rows
+	var box := Vector4(INF,INF,-INF,-INF)
+	for s in range(0,fields.size(),FIELD_ROW):
+		var reach := maxf(fields[s+4],fields[s+5])
+		box = Vector4(minf(box.x,minf(fields[s],fields[s+2])-reach),minf(box.y,minf(fields[s+1],fields[s+3])-reach),
+			maxf(box.z,maxf(fields[s],fields[s+2])+reach),maxf(box.w,maxf(fields[s+1],fields[s+3])+reach))
+	field_box = box if not fields.is_empty() else Vector4.ZERO
+
+	_build_field_grid()
+
+## The point queried by all three samplers has already been warped. A span
+## only needs to cover its tapered envelope, including both boundary tiles.
+## Grid = first tile X/Z, inverse tile width and column count. Each list
+## addresses the original rows so ties, keep and paint stay in author order.
+static var field_grid := Vector4.ZERO
+static var field_starts := PackedInt32Array()
+static var field_ids := PackedInt32Array()
+
+static func _build_field_grid() -> void:
+	field_starts = PackedInt32Array()
+	field_ids = PackedInt32Array()
+	field_grid = Vector4.ZERO
+	if fields.is_empty(): return
+	var inv := 1.0/128.0
+	var low := Vector2(field_box.x,field_box.y)
+	var high := Vector2(field_box.z,field_box.w)
+	# Bound the empty grid for very widely separated regions. Powers of
+	# two also keep the tile boundaries exact in the ground shader.
+	while maxf(high.x-low.x,high.y-low.y)*inv > 255.0:
+		inv *= 0.5
+	var first := Vector2i((low*inv).floor())
+	var size := Vector2i((high*inv).floor())-first+Vector2i.ONE
+	field_grid = Vector4(first.x,first.y,inv,size.x)
+	var bins: Array[PackedInt32Array] = []
+	bins.resize(size.x*size.y)
+	for s in range(0,fields.size(),FIELD_ROW):
+		var a := Vector2(fields[s],fields[s+1])
+		var b := Vector2(fields[s+2],fields[s+3])
+		var reach := Vector2.ONE*maxf(fields[s+4],fields[s+5])
+		var start := Vector2i(((a.min(b)-reach)*inv).floor())-first
+		var end := Vector2i(((a.max(b)+reach)*inv).floor())-first
+		for z in range(start.y,end.y+1):
+			for x in range(start.x,end.x+1):
+				bins[z*size.x+x].append(s/FIELD_ROW)
+	for bin: PackedInt32Array in bins:
+		field_starts.append(field_ids.size())
+		field_ids.append_array(bin)
+	field_starts.append(field_ids.size())
+
+static func field_tile(p: Vector2) -> int:
+	var x := floori(p.x*field_grid.z)-int(field_grid.x)
+	var z := floori(p.y*field_grid.z)-int(field_grid.y)
+	return z*int(field_grid.w)+x
+
+## The fields over `best` at the warped point p (q less the offset): each
+## piece a tapered band round its span, full inside its half-width less the
+## feather, its weight the heart's at the spine down to FIELD_EDGE of it at
+## the edge, thinned a little by the drifts' clumps; the strongest of the
+## drifts and the pieces kept.
+static func _field(p: Vector2, clump: float, best: Vector2) -> Vector2:
+	if p.x < field_box.x or p.y < field_box.y or p.x > field_box.z or p.y > field_box.w: return best
+	var tile := field_tile(p)
+	var thin := lerpf(FIELD_CLUMP,1.0,clump)
+	for j in range(field_starts[tile],field_starts[tile+1]):
+		var s := field_ids[j]*FIELD_ROW
+		var a := Vector2(fields[s],fields[s+1])
+		var ab := Vector2(fields[s+2],fields[s+3])-a
+		var t := clampf((p-a).dot(ab)/maxf(ab.dot(ab),1e-6),0.0,1.0)
+		var d := p.distance_to(a+ab*t)
+		var r := lerpf(fields[s+4],fields[s+5],t)
+		var f := 1.0-_ss(r-fields[s+6],r,d)
+		if f <= 0.0: continue
+		var w := fields[s+7]*f*lerpf(1.0,FIELD_EDGE,_ss(0.0,r,d))*thin
+		if w > best.x: best = Vector2(w,fields[s+8])
 	return best

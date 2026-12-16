@@ -1,0 +1,21 @@
+{
+ "id": "arcade_mid_broken_r_a",
+ "near_tris": 3798,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 39151,
+  "stone": 1457
+ },
+ "code_coarse": {
+  "ivy": 39151,
+  "stone": 1457
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "arcade_mid_broken_r"
+}

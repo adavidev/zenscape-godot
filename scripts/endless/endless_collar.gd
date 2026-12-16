@@ -22,10 +22,19 @@ const INNER_SHARE := 0.45
 ## endless_clouds.gd _fill): the centre xz, outer and inner radius, then
 ## the base y, the top y (world), the turn and on.
 const AT := 80
+# Optional rolling inversion inside the same cylinder. Spare[9] holds
+# the number of crowns, spare[10..15] their centres and curvatures,
+# spare[16..17] their world heights. Keep in sync with collar_inside.
+const BANK := 104
+const MAX_ROLLS := 6
+var crowns := PackedVector4Array()
+var tops := PackedFloat32Array()
 
 var on := false
 var centre := Vector2.ZERO
 var radius := 0.0
+## Optional minimum base of passing clouds over a high pass, in world metres.
+var lift := 0.0
 var inner := 0.0
 ## World heights.
 var lo := 0.0
@@ -50,14 +59,29 @@ func read_flags() -> void:
 
 ## A ring at `at` (xz; a Vector3's x and z), outer radius `outer` m, its base
 ## and top `base` and `top` m over the sea (SEA_Y), the hole `hole` m
-## across the inside (default INNER_SHARE of the radius; 0 a whole disc).
-func set_ring(at: Variant, outer: float, base: float, top: float, hole := -1.0) -> void:
+## across the inside (default INNER_SHARE of the radius, 0 a whole disc).
+## Optional rolls shape the top inside this bound. Each is an offset in XZ,
+## a pair of positive radii and a crest in metres above sea.
+func set_ring(at: Variant, outer: float, base: float, top: float, hole := -1.0, lift_to := 0.0, rolls: Array = []) -> void:
 	if not allowed or forced: return
 	centre = Vector2(at.x, at.z) if at is Vector3 else Vector2(at)
 	radius = maxf(outer, 10.0)
+	lift = lift_to
 	inner = clampf(radius * INNER_SHARE if hole < 0.0 else hole * 0.5, 0.0, radius - 5.0)
 	lo = Field.SEA_Y + base
 	hi = Field.SEA_Y + maxf(top, base + 10.0)
+	crowns.clear()
+	tops.clear()
+	assert(rolls.size() <= MAX_ROLLS)
+	for i in mini(rolls.size(),MAX_ROLLS):
+		var roll: Array = rolls[i]
+		var offset: Vector2 = roll[0]
+		var axes: Vector2 = roll[1]
+		assert(axes.x > 0.0 and axes.y > 0.0)
+		var crest := clampf(Field.SEA_Y + float(roll[2]),lo,hi)
+		var curve := Vector2.ONE*(crest-lo)/(axes*axes)
+		crowns.append(Vector4(offset.x,offset.y,curve.x,curve.y))
+		tops.append(crest)
 	on = true
 
 func clear() -> void:
@@ -66,9 +90,14 @@ func clear() -> void:
 
 ## The march's floats (spare[3], spare[4]) at the clock `time`.
 func put(p: PackedFloat32Array, time: float) -> void:
+	p[BANK] = 0.0
 	if not on:
 		for i in 8: p[AT + i] = 0.0
 		return
+	p[BANK] = crowns.size()
+	for i in crowns.size():
+		for axis in 4: p[BANK+4+i*4+axis] = crowns[i][axis]
+		p[BANK+28+i] = tops[i]
 	p[AT] = centre.x
 	p[AT + 1] = centre.y
 	p[AT + 2] = radius
@@ -76,10 +105,19 @@ func put(p: PackedFloat32Array, time: float) -> void:
 	p[AT + 4] = lo
 	p[AT + 5] = hi
 	p[AT + 6] = fposmod(time * TURN, TAU)
-	p[AT + 7] = 1.0
+	p[AT + 7] = maxf(1.0,lift) # 0 off, 1 ordinary, >1 raised cloud floor
 
 ## How far `p` is into the collar's smooth body (m; negative outside).
 func depth(p: Vector3) -> float:
 	if not on: return -1e9
-	var r := Vector2(p.x, p.z).distance_to(centre)
-	return minf(minf(radius - r, r - inner), minf(p.y - lo, hi - p.y))
+	var rel := Vector2(p.x,p.z)-centre
+	var r := rel.length()
+	var top := hi
+	if not crowns.is_empty():
+		top = -INF
+		for i in crowns.size():
+			var c := crowns[i]
+			var offset := rel-Vector2(c.x,c.y)
+			top = maxf(top,tops[i]-(offset*offset).dot(Vector2(c.z,c.w)))
+	var wall := minf(radius-r,r-inner) if inner > 0.0 else radius-r
+	return minf(wall,minf(p.y-lo,top-p.y))

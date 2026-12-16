@@ -1,0 +1,21 @@
+{
+ "id": "span_bridge_brokent_a",
+ "near_tris": 4189,
+ "far_tris": 900,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 4362,
+  "stone": 4472
+ },
+ "code_coarse": {
+  "ivy": 4362,
+  "stone": 4472
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 1998
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "bridge_brokent"
+}

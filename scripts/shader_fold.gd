@@ -26,6 +26,7 @@ extends RefCounted
 const FLAG := "--shader-fold="
 ## Dead code a material can't reach: [what makes it dead, the text, its stand-in].
 const DEAD := [
+	["grass_study","if (oat.x < 0.32) discard;",""],
 	["sea_cut","} else if (sea_cut > -1.0e8) {","} else if (false) {"],
 	["sea_cut","if (above < 0.0) discard;",""],
 	["tree_tread","if (tree_tread && zs_revealed(leaf_local, plant_root, tree_tread_height, FRAGCOORD.xy)) discard;",""],
@@ -85,6 +86,7 @@ static func _fold(m: ShaderMaterial, live: Array, steady: Array) -> void:
 	var season: Variant = _param(m,"leaf_season",Vector4(1.0,0.0,0.0,0.0))
 	var fire: Variant = _param(m,"object_fire",Vector2.ZERO)
 	var dead := {
+		"grass_study":bools.get("grass_study",true) == false,
 		"sea_cut":float(_param(m,"sea_cut",-1.0e9)) <= -1.0e8 and not "sea_cut" in live,
 		"tree_tread":bools.get("tree_tread",true) == false,
 		"leaf_fall":"leaf_season.y" in steady and season is Vector4 and is_zero_approx((season as Vector4).y),

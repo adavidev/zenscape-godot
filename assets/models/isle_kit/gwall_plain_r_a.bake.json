@@ -1,0 +1,21 @@
+{
+ "id": "gwall_plain_r_a",
+ "near_tris": 3995,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 46192,
+  "stone": 3549
+ },
+ "code_coarse": {
+  "ivy": 46192,
+  "stone": 3549
+ },
+ "ivy_cards": {
+  "far": 400,
+  "near": 1998
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "plain_r"
+}

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://sokhmgs86r6a"
+path="res://.godot/imported/valley_mist_march.glsl-89e89882cf3e435952c1b268f9ed75bd.res"
+
+[deps]
+
+source_file="res://shaders/valley_mist_march.glsl"
+dest_files=["res://.godot/imported/valley_mist_march.glsl-89e89882cf3e435952c1b268f9ed75bd.res"]
+
+[params]
+

@@ -198,4 +198,6 @@ class Line:
 		if kind == "pull-out": return "SKIPS" if surface == "water" else "PULL-OUTS"
 		if kind == "barrel roll": return "ROLLS"
 		if kind == "balloon bounce": return "BOUNCES"
+		if kind == "loop": return "LOOPS"
+		if kind == "immelmann": return "IMMELMANNS"
 		return kind.to_upper()

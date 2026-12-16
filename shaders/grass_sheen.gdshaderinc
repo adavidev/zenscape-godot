@@ -29,6 +29,7 @@ uniform vec2 grass_sheen_long = vec2(170.0, 0.5);
 // x 0 draws today's sheen and bends nothing.
 uniform vec3 grass_swell = vec3(0.0, 0.0, 1.0);
 uniform vec3 grass_swell_r[4];
+uniform bool grass_wind_study = false;
 // The trains' shares at full swell (the long swell's last).
 const vec4 ZS_SWELL_SHARE = vec4(0.0, 0.12, 0.5, 0.8);
 // The field's gain, today's and at full swell: the lower keeps the crests soft.
@@ -79,15 +80,18 @@ float zs_sheen_band(vec2 position, float travel) {
 // `h` the wind field read there (zs_wind_here; zs_sheen_field reads it).
 float zs_sheen_field_here(vec2 p, float fp, float swell, vec2 h) {
 	float travel = zs_sheen_distance;
+	// Short trains overtake the broad swell. Keep the same phase at every LOD.
+	float ripple = grass_wind_study ? swell : 0.0;
 	vec4 crest = vec4(
-		zs_sheen_crest(p, grass_sheen_waves.x, ZS_BREEZE_WAVE_SPEED, zs_grass_offset, travel),
-		zs_sheen_crest(p, grass_sheen_waves.y, ZS_BREEZE_WAVE_SPEED, zs_grass_offset + 3.0, travel),
+		zs_sheen_crest(p, grass_sheen_waves.x, ZS_BREEZE_WAVE_SPEED * (grass_wind_study ? 1.85 : 1.0), zs_grass_offset, travel),
+		zs_sheen_crest(p, grass_sheen_waves.y, ZS_BREEZE_WAVE_SPEED * (grass_wind_study ? 1.48 : 1.0), zs_grass_offset + 3.0, travel),
 		zs_sheen_crest(p * 0.97 + 50.0, grass_sheen_waves.z, ZS_BREEZE_WAVE_SPEED * 1.3, zs_grass_offset + 7.0, travel),
 		zs_sheen_crest(p * 0.93 - 31.0, grass_sheen_long.x, ZS_BREEZE_WAVE_SPEED * 1.15, zs_grass_offset + 19.0, travel));
 	vec4 lens = vec4(grass_sheen_waves, grass_sheen_long.x);
 	vec4 keep = vec4(1.0) - smoothstep(lens * 0.08, lens * 0.3, vec4(fp));
 	crest = mix(vec4(0.42), crest, keep);
 	vec4 share = mix(vec4(grass_sheen_share, grass_sheen_long.y), ZS_SWELL_SHARE, swell);
+	share = mix(share, vec4(0.25, 0.34, 0.43, 0.62), ripple);
 	float w = dot(crest - vec4(0.42), share) / dot(share, vec4(1.0));
 	// The gust bands swell and calm it with the breeze; a gust front lays the
 	// blades hard downwind.
@@ -105,6 +109,19 @@ float zs_sheen_field(vec2 p, float fp, float swell) {
 // as one (zs_silver_drive's range and about its mean on a calm trough).
 float zs_swell_silver(float s) {
 	return smoothstep(-0.15, 1.0, s) * 0.85;
+}
+
+// Signed bend drives both blade motion and light. Cooler troughs give way
+// to warm transmission when the eye looks into a sunlit crest.
+vec3 zs_wind_study_tone(float bend, vec3 sight) {
+	float sun_up = smoothstep(0.02, 0.28, zs_sun_direction.y);
+	float facing = dot(sight, zs_sun_direction) / max(length(sight), 0.001);
+	float glint = smoothstep(0.42, 0.96, facing);
+	float trough = smoothstep(0.0, 0.88, -bend);
+	float crest = smoothstep(0.12, 0.98, bend);
+	vec3 shade = vec3(0.36, 0.25, 0.15) * trough;
+	vec3 light = vec3(0.13, 0.12, 0.08) + vec3(0.66, 0.43, 0.10) * glint;
+	return vec3(1.0) + sun_up * (light * crest - shade);
 }
 
 // The tone (a multiplier on the grass's colour) for lean `s` at `p`, seen

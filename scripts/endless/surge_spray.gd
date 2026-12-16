@@ -21,7 +21,7 @@ const RINGS := [
 	{"tile":4800.0, "from":760.0, "to":2300.0, "size":17.0, "cards":2000, "life":Vector2(1.6,2.8), "climb":6.0},
 ]
 ## The surge uniforms the cards read as the sea does (EndlessSea's material).
-const SHARED := ["surge_edge","surge_belt","surge_size","surge_peak","surge_break","swell_heading","surge_shore","surge_shore_at"]
+const SHARED := ["surf_at","surf_a","surf_b","surf_c","surge_edge","surge_belt","surge_size","surge_peak","surge_break","swell_heading","surge_shore","surge_shore_at"]
 ## How often the sky's haze is read (s).
 const HAZE_EVERY := 0.5
 

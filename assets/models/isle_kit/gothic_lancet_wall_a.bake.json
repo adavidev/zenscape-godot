@@ -1,0 +1,21 @@
+{
+ "id": "gothic_lancet_wall_a",
+ "near_tris": 2499,
+ "far_tris": 897,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 22807,
+  "stone": 3827
+ },
+ "code_coarse": {
+  "ivy": 22807,
+  "stone": 3827
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2500
+ },
+ "seed": 24,
+ "weathered": 0.6,
+ "piece": "lancet_wall"
+}

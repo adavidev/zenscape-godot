@@ -529,33 +529,49 @@ static func _blade_strip() -> Mesh:
 	return surface.commit()
 
 func _kick(delta: float, wash: Dictionary, ribbons: Array) -> void:
-	if not wash.is_empty():
-		var k := float(wash.k)
-		_kick_owed += KICK_RATE*kick_scale*k*delta
-		var at: Vector2 = wash.at
-		var reach := float(wash.reach)
-		var back: Vector2 = wash.back
-		var tint := _grass_tint(at) if _kick_owed >= 1.0 else Color.WHITE
-		# Over a flower drift some of what the wash throws is its petals.
-		var bloom := Patch.bloom(at.x,at.y) if _kick_owed >= 1.0 and petals_on else Vector2.ZERO
-		var petals := clampf(_petal_weight(bloom.x)*PETAL_WASH*petal_scale,0.0,0.9)
-		while _kick_owed >= 1.0:
-			_kick_owed -= 1.0
-			var r := sqrt(_rng.randf())*reach*0.7
-			var out := Vector2.from_angle(_rng.randf()*TAU)
-			var p := at+out*r
-			var fling := out*_rng.randf_range(KICK_OUT.x,KICK_OUT.y)*k+back*KICK_BACK*k*_rng.randf_range(0.4,1.2)
-			var carry := _eye_vel*KICK_CARRY*_rng.randf_range(0.6,1.2)
-			var vel := Vector3(fling.x+carry.x,_rng.randf_range(KICK_UP.x,KICK_UP.y)*sqrt(k),fling.y+carry.z)
-			if petals > 0.0 and _rng.randf() < petals:
-				var bit := _petal(p,float(_ground.call(p.x,p.y)),vel*0.7,int(bloom.y))
-				if native != null: native.kick_add(_bit_record(bit))
-				else:
-					if _bits.size() >= KICK: _bits.pop_front()
-					_bits.append(bit)
-			else: _throw(p,vel,tint)
-	else:
-		_kick_owed = 0.0
+	_kick_owed = _kick_wash(delta,wash,_kick_owed,_eye_vel)
+	# Other passers' washes (scripts/endless/passers.gd), carried on their own way.
+	if extra_washes.is_empty(): _extra_owed = 0.0
+	for w: Dictionary in extra_washes:
+		_extra_owed = _kick_wash(delta,w,_extra_owed,w.get("vel",Vector3.ZERO))
+	_kick_ribbons(delta,ribbons)
+
+## What other passers' washes kick up this frame (GrassReact `pass_wash`
+## spots, each with its `vel`); set by the game each frame.
+var extra_washes: Array = []
+var _extra_owed := 0.0
+
+## One wash's bits thrown (`owed` carried over from the last frame); returns
+## what is still owed. `carry_vel` the air the bits are carried on.
+func _kick_wash(delta: float, wash: Dictionary, owed: float, carry_vel: Vector3) -> float:
+	if wash.is_empty(): return 0.0
+	var k := float(wash.k)
+	owed += KICK_RATE*kick_scale*k*delta
+	var at: Vector2 = wash.at
+	var reach := float(wash.reach)
+	var back: Vector2 = wash.back
+	var tint := _grass_tint(at) if owed >= 1.0 else Color.WHITE
+	# Over a flower drift some of what the wash throws is its petals.
+	var bloom := Patch.bloom(at.x,at.y) if owed >= 1.0 and petals_on else Vector2.ZERO
+	var petals := clampf(_petal_weight(bloom.x)*PETAL_WASH*petal_scale,0.0,0.9)
+	while owed >= 1.0:
+		owed -= 1.0
+		var r := sqrt(_rng.randf())*reach*0.7
+		var out := Vector2.from_angle(_rng.randf()*TAU)
+		var p := at+out*r
+		var fling := out*_rng.randf_range(KICK_OUT.x,KICK_OUT.y)*k+back*KICK_BACK*k*_rng.randf_range(0.4,1.2)
+		var carry := carry_vel*KICK_CARRY*_rng.randf_range(0.6,1.2)
+		var vel := Vector3(fling.x+carry.x,_rng.randf_range(KICK_UP.x,KICK_UP.y)*sqrt(k),fling.y+carry.z)
+		if petals > 0.0 and _rng.randf() < petals:
+			var bit := _petal(p,float(_ground.call(p.x,p.y)),vel*0.7,int(bloom.y))
+			if native != null: native.kick_add(_bit_record(bit))
+			else:
+				if _bits.size() >= KICK: _bits.pop_front()
+				_bits.append(bit)
+		else: _throw(p,vel,tint)
+	return owed
+
+func _kick_ribbons(delta: float, ribbons: Array) -> void:
 	var alive := {}
 	for rb: Dictionary in ribbons:
 		var id := int(rb.id)
@@ -707,7 +723,13 @@ func puff(at: Vector2, n: int) -> void:
 ## the grass's colour there (`tint`), `small` of the size.
 func _throw(at: Vector2, vel: Vector3, tint: Color, small := 1.0) -> void:
 	if native == null and _bits.size() >= KICK: _bits.pop_front()
-	var bit := _blade(at,float(_ground.call(at.x,at.y)),vel,tint,small)
+	# Match the shorter exposed grass on the Far Side (endless_ring).
+	var size := lerpf(1.0,0.28,Patch.saddle(at.x,at.y))
+	if size < 1.0: size *= lerpf(0.23,1.0,smoothstep(2.3,7.0,at.distance_to(Vector2(8554,-302))))
+	var bit := _blade(at,float(_ground.call(at.x,at.y)),vel,tint,small*size)
+	if size < 1.0:
+		bit.pos.y = bit.ground+(bit.pos.y-bit.ground)*size
+		bit.rest *= size
 	if native != null: native.kick_add(_bit_record(bit))
 	else: _bits.append(bit)
 

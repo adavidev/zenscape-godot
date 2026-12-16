@@ -152,15 +152,17 @@ func _ready() -> void:
 	var given := " ".join(LaunchArgs.user_args())
 	if "--tour" in given and not "--hour=" in given: LaunchArgs.defaults.append("--hour=13")
 	# The city's own trades on the engine look (measured on an M5 Air: 22 to
-	# 29 fps): no MSAA, no clouds (none in view from the city camera), a 2048
-	# shadow map. Named flags win.
+	# 29 fps): no MSAA and a 2048 shadow map. Named flags win. David's clouds
+	# (formations, lit fringes, sunbeams, their shadows sweeping the island
+	# and the sea) stay on, so his sky shows in the city; --no-clouds to trade
+	# them for frame time.
 	# A slow frame runs up to 8 physics steps by default, and the fleet's step
 	# (its sea reads) is heavy: on the M5 Air a slow frame made the next one
 	# slower. Two at most (--physics-steps=N); the sim slows a little instead.
 	Engine.max_physics_steps_per_frame = 2
 	for a: String in OS.get_cmdline_user_args():
 		if a.begins_with("--physics-steps="): Engine.max_physics_steps_per_frame = clampi(int(a.get_slice("=", 1)), 1, 8)
-	for d: String in ["--msaa=0", "--no-clouds", "--shadow-size=2048"]:
+	for d: String in ["--msaa=0", "--shadow-size=2048"]:
 		if not d.get_slice("=", 0) in given: LaunchArgs.defaults.append(d)
 	var args: PackedStringArray = LaunchArgs.user_args()
 	var path := IslandMap.DEFAULT_PATH

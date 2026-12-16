@@ -1,0 +1,21 @@
+{
+ "id": "gothic_grand_stair_a",
+ "near_tris": 2500,
+ "far_tris": 900,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 20944,
+  "stone": 6892
+ },
+ "code_coarse": {
+  "ivy": 20944,
+  "stone": 6892
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2500
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "grand_stair"
+}

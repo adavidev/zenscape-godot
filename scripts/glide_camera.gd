@@ -228,6 +228,33 @@ var _dodge := Vector2.ZERO
 var _reach := INF
 var _yaw_rate := 0.0
 var _heading := NAN
+## Through a loop (SkyPlane `loop_mode`, --loops): the share it holds the
+## loop's framing (0 in plain flight; eased in at the loop's start and out
+## once it is level behind again), the heading it frames on (the loop's
+## entry; NAN outside one), and the plane's height eased over LOOP_LAG.
+## `loop_frame` false keeps the plain chase through a loop (an A/B).
+var loop_frame := true
+var _loop_hold := 0.0
+var _loop_h := NAN
+var _loop_low := 0.0
+
+## Through a loop the eye holds the entry heading, level, instead of the
+## plane's way (which points at the sky, then the ground), so the horizon
+## and the land stay in the view; it stands LOOP_BACK further back, lags the
+## climb (the plane's height eased over LOOP_LAG s, at most LOOP_DROP of the
+## eye's distance below it, LOOP_RISE m above), and looks at most LOOP_LOOK
+## radians up or down. Eased in over LOOP_IN s, out over LOOP_OUT s once
+## level behind. After an Immelmann it swings round behind the new heading
+## at most LOOP_TURN radians a second, eased over LOOP_TURN_EASE s.
+const LOOP_BACK := 0.6
+const LOOP_LAG := 0.35
+const LOOP_DROP := 0.55
+const LOOP_RISE := 2.0
+const LOOP_LOOK := 0.3
+const LOOP_IN := 0.5
+const LOOP_OUT := 0.6
+const LOOP_TURN := 1.6
+const LOOP_TURN_EASE := 0.45
 
 ## Starts at `from` (the eye it takes over from) behind a glide, its view
 ## `view` degrees wide (the view it takes over), easing from there.
@@ -252,6 +279,9 @@ func reset(glide: RefCounted, from: Vector3, view := FOV) -> void:
 	_yaw_rate = 0.0
 	_heading = NAN
 	_floor_lift = 0.0
+	_loop_hold = 0.0
+	_loop_h = NAN
+	_loop_low = glide.position.y
 	eye = from
 	look = glide.position+_way*AHEAD
 
@@ -293,6 +323,7 @@ func step(delta: float, glide: RefCounted, dive: float, solid := Callable()) -> 
 	elif moving.length() > 0.5:
 		if path_share == 0.5: way = (way+moving.normalized()).normalized()
 		else: way = (way*(1.0-path_share)+moving.normalized()*path_share).normalized()
+	way = _loop_way(delta,glide,way)
 	# Nearly the same way, a lerp: slerp's axis is then too short to
 	# normalise cleanly (the engine's "must be normalized" error, skimming).
 	var ease_way := _ease(EASE_WAY*way_lag,delta)
@@ -308,6 +339,7 @@ func step(delta: float, glide: RefCounted, dive: float, solid := Callable()) -> 
 	var pull := 1.0+PULL_BACK*smoothstep(PULL_SHARE.x,PULL_SHARE.y,_pace(glide)) if framed else 1.0
 	var closer := smoothstep(CLOSE_SHARE.x,CLOSE_SHARE.y,_pace(glide)) if framed and (close_in > 0.0 or close_down > 0.0) else 0.0
 	var back := lerpf(lerpf(BACK.x,BACK.y,float_out),BACK.z,tuck)*(1.0+_cine.z)*size*distance_scale*pull*(1.0-close_in*closer)
+	if _loop_hold > 0.0: back *= 1.0+LOOP_BACK*_loop_hold
 	var up := lerpf(lerpf(UP.x,UP.y,float_out),UP.z,tuck)*(1.0+_cine.z*0.5)*size*distance_scale*(1.0-close_down*closer)
 	_since_turn += delta
 	if not free_held and _since_turn >= linger:
@@ -328,16 +360,21 @@ func step(delta: float, glide: RefCounted, dive: float, solid := Callable()) -> 
 	_offset_v += accel*delta
 	_offset += _offset_v*delta
 	eye = at+_offset
-	var on := _way*(AHEAD+AHEAD_SPEED*float(glide.speed))*size
+	if _loop_hold > 0.0:
+		_loop_low = lerpf(_loop_low,at.y,_ease(LOOP_LAG,delta))
+		eye.y -= clampf(at.y-_loop_low,-LOOP_RISE,back*LOOP_DROP)*_loop_hold
+	else: _loop_low = at.y
+	var on :=_way*(AHEAD+AHEAD_SPEED*float(glide.speed))*size
 	# Framed, the look ahead leads into the turn a little.
 	if framed:
-		var h := float(glide.heading)
+		var h := float(glide.heading) if is_nan(_loop_h) else _loop_h
 		var rate := 0.0 if is_nan(_heading) or delta <= 0.0 else angle_difference(_heading,h)/delta
 		_heading = h
 		_yaw_rate = lerpf(_yaw_rate,clampf(rate,-4.0,4.0),_ease(EASE_LEAD,delta))
 		var own := 1.0-clampf(Vector2(_cine.x,_cine.y).length()+absf(_cine.z),0.0,1.0)
 		on = on.rotated(Vector3.UP,clampf(_yaw_rate*LEAD_TIME,-LEAD_MAX,LEAD_MAX)*own)
 	look = at.lerp(at+on+Vector3.UP*LOOK_UP*size,1.0-smoothstep(0.3,1.0,absf(swing.x)/PI))
+	if _loop_hold > 0.0: _loop_look()
 	roll = lerpf(roll,_lean(float(glide.bank)),_ease(EASE_ROLL*way_lag,delta))
 	clipped = false
 	FrameLog.mark(&"c_spring")
@@ -349,6 +386,51 @@ func step(delta: float, glide: RefCounted, dive: float, solid := Callable()) -> 
 		_keep_in_frame(at)
 		FrameLog.mark(&"c_frame")
 	elif solid.is_valid(): _stop_short(at,solid)
+
+## Through a loop: the way it frames on, the entry heading held level (see
+## LOOP_BACK), blended with the plain `way` by the hold. Its heading follows
+## the plane's only while the plane is upright, so over the top it keeps
+## the entry's, and after an Immelmann it swings round to the new one.
+func _loop_way(delta: float, glide: RefCounted, way: Vector3) -> Vector3:
+	if not loop_frame or not ("loop_mode" in glide): return way
+	if glide.free_pitch:
+		# Follow live yaw through vertical. Blend toward a level view
+		# before the nose reverses its horizontal projection.
+		var yaw := float(glide.heading)
+		var flat_yaw := Vector3(-sin(yaw),0.0,-cos(yaw))
+		_loop_hold = 1.0-smoothstep(0.05,0.65,cos(float(glide.pitch)))
+		return way.lerp(flat_yaw,_loop_hold).normalized()
+	var looping := int(glide.loop_mode) != 0
+	if not looping and _loop_hold <= 0.0: return way
+	var h := float(glide.heading)
+	var upright := cos(float(glide.pitch)) > 0.3
+	if is_nan(_loop_h): _loop_h = float(glide.loop_heading) if looping else h
+	if upright:
+		var d := angle_difference(_loop_h,h)
+		var most := LOOP_TURN*delta
+		_loop_h = wrapf(_loop_h+clampf(d*_ease(LOOP_TURN_EASE,delta),-most,most),-PI,PI)
+	var off := absf(angle_difference(_loop_h,h))
+	if looping: _loop_hold = lerpf(_loop_hold,1.0,_ease(LOOP_IN,delta))
+	elif upright and off < 0.3:
+		_loop_hold = lerpf(_loop_hold,0.0,_ease(LOOP_OUT,delta))
+		if _loop_hold < 0.005 and off < 0.02:
+			_loop_hold = 0.0
+			_loop_h = NAN
+			return way
+	var flat := Vector3(-sin(_loop_h),0.0,-cos(_loop_h))
+	var w := way*(1.0-_loop_hold)+flat*_loop_hold
+	return w.normalized() if w.length() > 0.05 else flat
+
+## Through a loop the look stays within LOOP_LOOK of level, so the horizon
+## stays in the view (the plane is kept in it after, by _keep_in_frame).
+func _loop_look() -> void:
+	var to := look-eye
+	var flat := Vector2(to.x,to.z).length()
+	if flat < 0.01: return
+	var most := lerpf(PI*0.5,LOOP_LOOK,_loop_hold)
+	var tilt := atan2(to.y,flat)
+	if absf(tilt) <= most: return
+	look.y = eye.y+tan(clampf(tilt,-most,most))*flat
 
 ## The glide's speed as a share of the plane's cruise (1 at cruise; of the
 ## old toy's when none is given).

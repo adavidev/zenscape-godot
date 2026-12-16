@@ -383,11 +383,45 @@ const SURGE_TOP := 22.7
 var _surge_edge := Vector4.ZERO
 
 ## Gives the sea its surge, round `edge` (x, z, half side, corner radius).
-func set_edge(edge: Vector4) -> void:
+func set_edge(edge: Vector4, isles: RefCounted = null) -> void:
 	if edge.z <= 0.0 or int(_knob("sea_body")) == 0 or "--surge=0" in LaunchArgs.user_args(): return
 	_surge_edge = edge
 	material.set_shader_parameter("surge_edge",edge)
 	_shore_start(edge)
+	if isles != null:
+		_surf = isles.centre("coast/drums")
+		if _surf != Vector2.INF:
+			material.set_shader_parameter("surf_at",Vector3(_surf.x,_surf.y,SURF_RADIUS))
+			var yaw: float = isles.yaw("coast/drums")
+			material.set_shader_parameter("reef_axis",Vector2.RIGHT.rotated(-yaw))
+			for i in 3:
+				material.set_shader_parameter(["surf_a","surf_b","surf_c"][i],SURF[i])
+
+# An exposed reef catches a shorter, steeper swell from the open east.
+# Wave vectors (radians per metre), amplitude in metres, initial phase.
+# The sea and its airborne spray take these same trains in zs_surge.
+const SURF_RADIUS := 540.0
+const SURF := [
+	Vector4(-0.062,-0.053,4.3,2.68),
+	Vector4(-0.105,-0.022,1.9,1.5),
+	Vector4(-0.038,-0.148,1.18,4.2)]
+var _surf := Vector2.INF
+
+func _surf_weight(p: Vector2) -> float:
+	if _surf == Vector2.INF: return 0.0
+	return 1.0-smoothstep(SURF_RADIUS*0.55,SURF_RADIUS,p.distance_to(_surf))
+
+## Shift and height at a rest point, mirrored by zs_surf in endless_surge.
+func _surf_shift(p: Vector2) -> Vector3:
+	var shift := Vector3.ZERO
+	var r := p-_surf
+	var bend := 0.47*sin(r.dot(Vector2(0.037,-0.052))+_now*0.42) + 0.23*sin(r.dot(Vector2(0.081,-0.061))-_now*0.55)
+	for wave: Vector4 in SURF:
+		var k := Vector2(wave.x,wave.y)
+		var phase := r.dot(k)-sqrt(GRAVITY*k.length())*_now+wave.w+bend
+		var push := k.normalized()*(wave.z*cos(phase)*0.91)
+		shift += Vector3(push.x,push.y,wave.z*sin(phase))
+	return shift
 
 # --- The surge's shore: where it dies off before the land
 #
@@ -618,9 +652,11 @@ func surge_room(x: float, z: float) -> float:
 	if _surge_edge.z <= 0.0: return 0.0
 	var belt: Vector4 = _knob("surge_belt")
 	var off: float = Field.GDField.edge_off(_surge_edge,x,z)
-	if off <= belt.x: return 0.0
+	var reef := _surf != Vector2.INF and Vector2(x,z).distance_to(_surf) < SURF_RADIUS+20.0
+	if off <= belt.x: return 8.0 if reef else 0.0
 	var fade := minf(1.0,shore_fade(x,z)+SHORE_ROOM_SLACK) if shore_at.w > 0.5 else 0.0
-	return SURGE_TOP*float(_knob("surge_size"))*smoothstep(belt.x,belt.y,off)*fade
+	var room := SURGE_TOP*float(_knob("surge_size"))*smoothstep(belt.x,belt.y,off)*fade
+	return maxf(room,8.0) if reef else room
 
 ## The sheet's point over world `x`,`z`: Vector3(rest x, rest z, the surge's
 ## rise there, m). The sheet shoves its points far enough here that Newton
@@ -630,7 +666,24 @@ func surge_at(x: float, z: float) -> Vector3:
 	if _surge_edge.z <= 0.0: return Vector3(x,z,0.0)
 	var belt: Vector4 = _knob("surge_belt")
 	var target := Vector2(x,z)
-	if Field.GDField.edge_off(_surge_edge,x,z) <= belt.x or shore_at.w < 0.5: return Vector3(x,z,0.0)
+	# The inner reef is independent of the shore map. Leave room for
+	# horizontal displacement at the boundary of its full-strength patch.
+	if _surf != Vector2.INF and target.distance_to(_surf) < SURF_RADIUS*0.55-8.0:
+		var rest := target
+		for i in 16:
+			var move := _surf_shift(rest)
+			var next := target-Vector2(move.x,move.y)
+			if next.distance_squared_to(rest) < 0.0001: return Vector3(rest.x,rest.y,move.z)
+			rest = next
+		return Vector3(rest.x,rest.y,_surf_shift(rest).z)
+	if Field.GDField.edge_off(_surge_edge,x,z) <= belt.x or shore_at.w < 0.5:
+		if _surf_weight(target) <= 0.0: return Vector3(x,z,0.0)
+		# With no outer swell, blend the reef's displacement into flat water.
+		var rest := target
+		for i in 10:
+			var move := _surf_shift(rest)*_surf_weight(rest)
+			rest = target-Vector2(move.x,move.y)
+		return Vector3(rest.x,rest.y,_surf_shift(rest).z*_surf_weight(rest))
 	var t := _now
 	var size_knob: float = _knob("surge_size")
 	var peak: float = _knob("surge_peak")
@@ -677,6 +730,14 @@ func surge_at(x: float, z: float) -> Vector3:
 			jxx -= way.x*way.x*squeeze
 			jzz -= way.y*way.y*squeeze
 			jxz -= way.x*way.y*squeeze
+		var surf := _surf_weight(p)
+		if surf > 0.0:
+			var local := _surf_shift(p)
+			shift = shift.lerp(Vector2(local.x,local.y),surf)
+			y = lerpf(y,local.z,surf)
+			jxx = lerpf(jxx,1.0,surf)
+			jzz = lerpf(jzz,1.0,surf)
+			jxz *= 1.0-surf
 		var miss := p+shift-target
 		if miss.length_squared() < 0.0025: break
 		var det := maxf(jxx*jzz-jxz*jxz,0.1)
@@ -777,6 +838,7 @@ func step(delta: float, eye: Vector3, plane: Vector3, facing := Vector3.FORWARD,
 	_depth(eye)
 	_shore_poll()
 	_wake(plane)
+	_passer_wake()
 	if fft != null: fft.step(time if time >= 0.0 else _now,view)
 	if foam != null:
 		var knobs := {}
@@ -806,10 +868,27 @@ func _depth(eye: Vector3) -> void:
 	else:
 		_task = WorkerThreadPool.add_task(func() -> void: _image = depth_image(s,corner,pl),false,"Sea depth map")
 
+## The first depth map round `eye` begun on a worker, so the first `step`
+## doesn't make it on the main thread (the loading screen: scripts/endless/boot_steps.gd).
+func warm(eye: Vector3) -> void:
+	if depth_at.w >= 0.5 or _task >= 0: return
+	var texel := DEPTH_SIDE/DEPTH_TEXELS
+	var corner := ((Vector2(eye.x,eye.z)-Vector2.ONE*DEPTH_SIDE*0.5)/texel).floor()*texel
+	_next = Vector4(corner.x,corner.y,DEPTH_SIDE,1.0)
+	var s := land_seed
+	var pl := plume
+	_task = WorkerThreadPool.add_task(func() -> void: _image = depth_image(s,corner,pl),false,"Sea depth map")
+
+## True while the map `warm` began is still being made.
+func warming() -> bool:
+	return _task >= 0 and not WorkerThreadPool.is_task_completed(_task)
+
 func _take() -> void:
 	if _image == null: return
-	if depth.get_image() != null and depth.get_size() == Vector2(_image.get_size()): depth.update(_image)
-	else: depth.set_image(_image)
+	# set_image, not update: updating a texture in place waits out a whole
+	# frame on the GPU (16 ms at any size); a fresh one takes under 1 ms and
+	# keeps the same RID.
+	depth.set_image(_image)
 	depth_at = _next
 	material.set_shader_parameter("depth_at",depth_at)
 
@@ -907,6 +986,22 @@ static func _plume(data: PackedFloat32Array, n: int, texel: float, reach: float)
 			data[c*4+1] = maxf(data[c*4+1],s*s*PLUME.y)
 
 func _wake(plane: Vector3) -> void:
+	var st := {"trail": _trail, "last": _last, "last_time": _last_time, "speed": _speed}
+	var w := _lay(st,plane)
+	_last = st.last
+	_last_time = st.last_time
+	_speed = st.speed
+	_wake_low = w.low
+	material.set_shader_parameter("wake_points",w.points)
+	material.set_shader_parameter("wake_count",w.count)
+	material.set_shader_parameter("wake_now",_now)
+	material.set_shader_parameter("wake_spread",w.spread)
+	material.set_shader_parameter("wake_head",w.head)
+
+## One track's frame on `st` (trail, last, last_time, speed) with its plane at
+## `plane`: {low, points, count, spread, head} for the shader.
+func _lay(st: Dictionary, plane: Vector3) -> Dictionary:
+	var trail: Array[Vector4] = st.trail
 	var low := 1.0-smoothstep(WAKE_LOW,WAKE_HIGH,plane.y-Field.SEA_Y-height_at(plane.x,plane.z))
 	# Laid at the sheet's rest point, where the shader reads it: the surge
 	# shoves the water from under the plane by metres.
@@ -914,39 +1009,68 @@ func _wake(plane: Vector3) -> void:
 	var at := Vector2(rest.x,rest.y)
 	# The newest point rides with the plane, so the wake starts under it; it
 	# is left behind for good once WAKE_STEP m past the one before.
-	if _last.is_finite():
-		_speed = lerpf(_speed,at.distance_to(_last)/maxf(_now-_last_time,1e-3),0.2)
-	_last = at
-	_last_time = _now
+	var last: Vector2 = st.last
+	if last.is_finite():
+		st.speed = lerpf(float(st.speed),at.distance_to(last)/maxf(_now-float(st.last_time),1e-3),0.2)
+	st.last = at
+	st.last_time = _now
+	var speed: float = st.speed
 	# A plane that is not travelling (parked, landed, hanging in a stall)
 	# stirs nothing: its newest trail point never leaves it, so the V's arm
 	# round that point is a ring, widening, fading, and laid again from a
 	# fresh point as the old one expires, forever.
-	if _wake_needs_speed: low *= smoothstep(WAKE_SPEED.x,WAKE_SPEED.y,_speed)
-	_wake_low = low
+	if _wake_needs_speed: low *= smoothstep(WAKE_SPEED.x,WAKE_SPEED.y,speed)
 	var point := Vector4(at.x,at.y,_now,low)
-	var since := _trail[1] if _trail.size() >= 2 else Vector4.ZERO
-	if _trail.size() < 2 or (_now-since.z > WAKE_EVERY and at.distance_to(Vector2(since.x,since.y)) > WAKE_STEP):
-		_trail.push_front(point)
-		if _trail.size() > WAKE_POINTS: _trail.pop_back()
+	var since := trail[1] if trail.size() >= 2 else Vector4.ZERO
+	if trail.size() < 2 or (_now-since.z > WAKE_EVERY and at.distance_to(Vector2(since.x,since.y)) > WAKE_STEP):
+		trail.push_front(point)
+		if trail.size() > WAKE_POINTS: trail.pop_back()
 	else:
-		_trail[0] = point
-	while not _trail.is_empty() and _now-_trail[-1].z > WAKE_LIFE: _trail.pop_back()
+		trail[0] = point
+	while not trail.is_empty() and _now-trail[-1].z > WAKE_LIFE: trail.pop_back()
 	var any := false
-	for p in _trail:
+	for p in trail:
 		if p.w > 0.0: any = true
-	var count := _trail.size() if any else 0
+	var count := trail.size() if any else 0
 	var points := PackedVector4Array()
 	points.resize(WAKE_POINTS)
-	for i in count: points[i] = _trail[i]
-	material.set_shader_parameter("wake_points",points)
-	material.set_shader_parameter("wake_count",count)
-	material.set_shader_parameter("wake_now",_now)
-	var spread := clampf(_speed*WAKE_SPREAD,1.5,12.0)
-	material.set_shader_parameter("wake_spread",spread)
+	for i in count: points[i] = trail[i]
+	var spread := clampf(speed*WAKE_SPREAD,1.5,12.0)
 	var reach := 0.0
-	for i in count: reach = maxf(reach,at.distance_to(Vector2(_trail[i].x,_trail[i].y))+6.0+spread*1.3*(_now-_trail[i].z))
-	material.set_shader_parameter("wake_head",Vector4(at.x,at.y,low,reach))
+	for i in count: reach = maxf(reach,at.distance_to(Vector2(trail[i].x,trail[i].y))+6.0+spread*1.3*(_now-trail[i].z))
+	return {"low": low, "points": points, "count": count, "spread": spread, "head": Vector4(at.x,at.y,low,reach)}
+
+## Another passer over the water this frame (scripts/endless/passers.gd: the
+## ghost line's ghost), on the plane's terms; INF with none. Set before `step`.
+var passer_at := Vector3.INF
+var _passer := {"trail": [] as Array[Vector4], "last": Vector2.INF, "last_time": 0.0, "speed": 0.0}
+var _passer_on := false
+
+## The passer's track: laid while it flies, and run on until its wake has
+## aged out once it has gone (a ghost peeled off leaves its V behind).
+func _passer_wake() -> void:
+	var trail: Array[Vector4] = _passer.trail
+	if not passer_at.is_finite():
+		if not _passer_on: return
+		while not trail.is_empty() and _now-trail[-1].z > WAKE_LIFE: trail.pop_back()
+		_passer.last = Vector2.INF
+		if trail.size() < 2:
+			trail.clear()
+			_passer_on = false
+			material.set_shader_parameter("ghost_count",0)
+			return
+		var pts := PackedVector4Array()
+		pts.resize(WAKE_POINTS)
+		for i in trail.size(): pts[i] = trail[i]
+		material.set_shader_parameter("ghost_points",pts)
+		material.set_shader_parameter("ghost_count",trail.size())
+		return
+	var w := _lay(_passer,passer_at)
+	_passer_on = int(w.count) > 0 or not trail.is_empty()
+	material.set_shader_parameter("ghost_points",w.points)
+	material.set_shader_parameter("ghost_count",w.count)
+	material.set_shader_parameter("ghost_spread",w.spread)
+	material.set_shader_parameter("ghost_head",w.head)
 
 ## A second track on the sea, the burrower's (scripts/burrower/wake_sheet.gd):
 ## its points as `(x, z, age s, strength)`, newest first, at most WAKE_POINTS,

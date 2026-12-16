@@ -1,0 +1,21 @@
+{
+ "id": "gothic_buttress_a",
+ "near_tris": 1397,
+ "far_tris": 600,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 11491,
+  "stone": 1998
+ },
+ "code_coarse": {
+  "ivy": 11491,
+  "stone": 1998
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2500
+ },
+ "seed": 52,
+ "weathered": 0.6,
+ "piece": "buttress"
+}

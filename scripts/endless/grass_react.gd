@@ -166,8 +166,6 @@ var _stamps: Array[Dictionary] = []
 var _buffer := PackedFloat32Array()
 var _min := Vector2.ZERO
 var _rng := RandomNumberGenerator.new()
-var _wash_at := 0.0
-var _wash_hit := Vector2.INF
 var _walk_from := Vector2.INF
 var _walk_at := 0.0
 var rings_on := true
@@ -309,18 +307,50 @@ static func wash_strength(over: float, thrust: float, plane_span: float) -> floa
 	return low*low*clampf(thrust,0.0,1.0)
 
 func _wash(plane: Dictionary) -> void:
+	_own.spot = wash_spot
+	stats.wash = _wash_from(plane,_own)
+	wash_spot = _own.spot
+
+## The player's wash's clock and last spot (`_wash_from`).
+var _own := {"at": 0.0, "hit": Vector2.INF, "spot": {}}
+## The other passers' (scripts/endless/passers.gd), by id.
+var _others := {}
+
+## A passer's wash this frame (scripts/endless/passers.gd: the ghost line's
+## ghost), on the same terms as the plane's (`step`'s `plane`, keyed `id`):
+## its puffs bend the grass and, through the map, the trees. Returns where it
+## comes down (as `wash_spot`; {} while it doesn't reach the grass). Call
+## after `step` each frame it flies; `pass_done` drops the ones not called.
+func pass_wash(id: StringName, plane: Dictionary) -> Dictionary:
+	if not enabled or not wash_on: return {}
+	var st: Dictionary = _others.get(id,{})
+	if st.is_empty():
+		st = {"at": time-WASH_EVERY, "hit": Vector2.INF, "spot": {}}
+		_others[id] = st
+	st.seen = time
+	_wash_from(plane,st)
+	return st.spot
+
+## Forget passers' washes not called this frame.
+func pass_done() -> void:
+	if _others.is_empty(): return
+	for id: StringName in _others.keys():
+		if float(_others[id].seen) < time: _others.erase(id)
+
+## One wash on `st`'s clock (at: the last puff, hit: where it came down,
+## spot: as `wash_spot`); returns its strength.
+func _wash_from(plane: Dictionary, st: Dictionary) -> float:
 	var size: float = plane.get("size",1.0)
 	var s := span(size)
 	var over: float = plane.get("over",NAN)
 	var k := wash_strength(over,float(plane.get("thrust",1.0)),s)*wash_scale
-	stats.wash = k
 	if k < 0.02:
-		wash_spot = {}
-		_wash_hit = Vector2.INF
-		return
-	if time-_wash_at < WASH_EVERY: return
-	var spent := minf(time-_wash_at,WASH_EVERY*3.0)
-	_wash_at = time
+		st.spot = {}
+		st.hit = Vector2.INF
+		return k
+	if time-float(st.at) < WASH_EVERY: return k
+	var spent := minf(time-float(st.at),WASH_EVERY*3.0)
+	st.at = time
 	var p: Vector3 = plane.position
 	var f: Vector3 = plane.forward
 	var flat := Vector2(f.x,f.z)
@@ -329,13 +359,15 @@ func _wash(plane: Dictionary) -> void:
 	var lift := clampf(over/up,0.0,1.0)
 	var hit := Vector2(p.x,p.z)-flat*(maxf(over,0.0)*WASH_LAG+s*0.25)
 	var reach := s*lerpf(WASH_REACH.x,WASH_REACH.y,lift)
-	wash_spot = {"at": hit, "reach": reach, "k": k, "back": -flat}
-	var speed := 0.0 if _wash_hit == Vector2.INF or spent <= 0.0 else hit.distance_to(_wash_hit)/spent
-	_wash_hit = hit
+	st.spot = {"at": hit, "reach": reach, "k": k, "back": -flat}
+	var was: Vector2 = st.hit
+	var speed := 0.0 if was == Vector2.INF or spent <= 0.0 else hit.distance_to(was)/spent
+	st.hit = hit
 	var soak := clampf(WASH_DWELL*reach/maxf(speed,0.01),SUM_SPAN,HELD_SPAN)
 	var strength := WASH_STRENGTH*k*spent/soak*(1.0+_rng.randf_range(-WASH_TURB,WASH_TURB))
 	_add({"at": hit, "way": -flat*WASH_BACK, "strength": strength, "swirl": WASH_SWIRL,
 		"reach": reach, "front": WASH_FRONT, "hold": WASH_HOLD, "calm": true})
+	return k
 
 # --- The walker -----------------------------------------------------------------------
 

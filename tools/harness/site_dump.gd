@@ -32,9 +32,37 @@ func drive() -> void:
 	var nz := int((box[3]-box[1])/step)+1
 	var hs := PackedFloat32Array()
 	hs.resize(nx*nz)
+	# Sparse sample indices keep the park's river and elevated lakes on
+	# the chart without changing the heights used by other surveys.
+	var wet := PackedInt32Array()
+	var chart: bool = arg("water","") == "yes"
 	for j in nz:
 		for i in nx:
-			hs[i+j*nx] = float(f.height(box[0]+i*step,box[1]+j*step))
+			var px := box[0]+i*step
+			var pz := box[1]+j*step
+			if chart:
+				hs[i+j*nx] = f.sample(px,pz).x
+				if f.last_river_w > 0.0 and f.last_river < 0.0 and f.last_river_y > hs[i+j*nx]:
+					wet.append(i+j*nx)
+			else:
+				hs[i+j*nx] = float(f.height(px,pz))
+	# The Skylight roof spans water. Include the same surface the
+	# aircraft can land on, leaving the central opening clear.
+	if study.world.id == "stunt_park":
+		var roof: Node3D = study.placed.node_of("park/skylight")
+		if roof != null:
+			var solid: Dictionary = roof.get_meta("solid")
+			var centre := roof.position
+			for j in nz:
+				var z := box[1]+j*step-centre.z
+				if absf(z)>solid.reach: continue
+				for i in nx:
+					var x := box[0]+i*step-centre.x
+					if absf(x)>solid.reach: continue
+					var intervals := []
+					preload("res://scripts/endless/box_solid.gd").stretches(solid.g,x,z,0,centre.y,intervals)
+					for span: Vector2 in intervals:
+						hs[i+j*nx] = maxf(hs[i+j*nx],span.y)
 	_plans()
 	_landforms()
 	_peak()
@@ -52,7 +80,7 @@ func drive() -> void:
 	var out := str(arg("out","scratch/site_map.json"))
 	var fa := FileAccess.open(out,FileAccess.WRITE)
 	check(fa != null,"opened "+out)
-	fa.store_string(JSON.stringify({"seed":int(f.seed),"box":Array(box),"step":step,"nx":nx,"nz":nz,"sea":f.SEA_Y,"heights":Array(hs),"sites":sites}))
+	fa.store_string(JSON.stringify({"seed":int(f.seed),"box":Array(box),"step":step,"nx":nx,"nz":nz,"sea":f.SEA_Y,"heights":Array(hs),"sites":sites,"wet":Array(wet)}))
 	fa.close()
 	result("sites",sites.size())
 

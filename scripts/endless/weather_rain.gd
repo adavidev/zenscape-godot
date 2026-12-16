@@ -68,7 +68,8 @@ func setup(w: Weather) -> void:
 	rain_air = _instance("Air",quad,_air_mat)
 	rain_air.ignore_occlusion_culling = true
 	for a: String in LaunchArgs.user_args():
-		if a.begins_with("--rain-opacity="): _streak_mat.set_shader_parameter("opacity",a.get_slice("=",1).to_float())
+		if a == "--weather-local-light": _air_mat.set_shader_parameter("broken_light",true)
+		elif a.begins_with("--rain-opacity="): _streak_mat.set_shader_parameter("opacity",a.get_slice("=",1).to_float())
 		elif a.begins_with("--rain-air="): _air_mat.set_shader_parameter("opacity",a.get_slice("=",1).to_float())
 		elif a.begins_with("--rain-slant="): _streak_mat.set_shader_parameter("slant",a.get_slice("=",1).to_float())
 		elif a.begins_with("--rain-fibres="): _air_mat.set_shader_parameter("fibres",a.get_slice("=",1).to_float())

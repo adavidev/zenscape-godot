@@ -1,0 +1,21 @@
+{
+ "id": "gothic_arch_b",
+ "near_tris": 2499,
+ "far_tris": 899,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 25353,
+  "stone": 6750
+ },
+ "code_coarse": {
+  "ivy": 25353,
+  "stone": 6750
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 2500
+ },
+ "seed": 31,
+ "weathered": 0.6,
+ "piece": "arch"
+}

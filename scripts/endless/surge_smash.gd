@@ -142,8 +142,7 @@ func _start(dir: float) -> void:
 	game.plane.surge_roll(dir,TURNS,SPIN_S)
 	game.plane.lunge(LUNGE)
 	game.feel_hit(KICK.x,KICK.y)
-	game.sound.shot("whoosh",1.0,0.75)
-	game.sound.shot("swish",0.8,0.8)
+	game.sound.shot("surge",0.25)
 	if game.burrower != null: game.burrower.chased(true)
 
 ## A parry made by the surge roll: the surge stops spending the meter (the

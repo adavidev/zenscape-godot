@@ -69,10 +69,11 @@ float zs_ridge_open(vec3 dir, vec3 room) {
   return open;
 }
 
+#include "res://shaders/flight_night.gdshaderinc"
 // 1 away from the moon's disc, 0 inside it, by `margin` radians.
 float zs_moon_open(vec3 dir, float margin) {
   float vis = zs_celestial_clear * smoothstep(-0.04, 0.03, zs_moon_direction.y);
   float ang = sqrt(max(2.0 * (1.0 - dot(dir, zs_moon_direction)), 0.0));
-  return 1.0 - vis * (1.0 - smoothstep(0.024, 0.024 + margin, ang));
+  return 1.0 - vis * (1.0 - smoothstep(zs_moon_radius(), zs_moon_radius() + margin, ang));
 }
 #endif

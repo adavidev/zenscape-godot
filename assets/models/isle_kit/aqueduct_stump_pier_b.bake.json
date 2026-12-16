@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_stump_pier_b",
+ "near_tris": 400,
+ "far_tris": 150,
+ "tex": 512,
+ "code_near": {
+  "ivy": 7035,
+  "stone": 349
+ },
+ "code_coarse": {
+  "ivy": 7035,
+  "stone": 349
+ },
+ "ivy_cards": {
+  "far": 80,
+  "near": 1000
+ },
+ "seed": 23,
+ "weathered": 0.6,
+ "piece": "stump_pier"
+}

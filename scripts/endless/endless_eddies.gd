@@ -20,7 +20,7 @@ extends Node3D
 ## quicker where it blows, along the wind's heading there; the lone ribbons
 ## between fronts too. Without one (other worlds, --wind=off) as before.
 ##
-## Flags: --gusts=eddies|rings|both (default eddies), --eddy-reach=M,
+## Flags: --gusts=off|eddies|rings|both (default off), --eddy-reach=M,
 ## --eddy-push=X, --eddy-scale=X (the strokes' width, 1 = the isle's),
 ## --eddy-every=S (seconds between fronts at rate 1), --eddy-radius=M.
 
@@ -74,7 +74,7 @@ var stats := {"flows": 0, "rate": 1.0, "fronts": 0, "skipped": 0}
 static func mode() -> String:
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--gusts="): return a.get_slice("=", 1)
-	return "eddies"
+	return "off"
 
 func setup(land_seed: int, height: Callable, react_node: Node) -> void:
 	name = "EndlessEddies"

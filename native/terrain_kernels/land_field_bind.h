@@ -116,8 +116,19 @@ public:
 	// 2: `configure` takes the world's land recipe (land_field.gd recipe_defaults());
 	// 3: and the built land's forms (ridge_crisp, notch, terrace, mesa keys).
 	// 4: a sea round it (coast_ keys); 5: or a rim of mountains (rim_ keys).
-	// 6: and placed valleys (vale keys).
-	int64_t version() const { return 6; }
+	// 6: and placed valleys (vale keys); 7: their fins and relief (vale_fins,
+	// vale_relief, vale_foot, vale_talus, vale_hummock); 8: fins of 16 (a
+	// waterfall's bite and pool), knolls in cells, scarps (vale_scarps) and the
+	// rim's relief (rim_relief); 9: blocks and scars (vale_blocks); 10: gorges
+	// (a vale row's wall over 1) and falls down a line (vale_falls); 11: a fin's
+	// notch; 12: hill country (vale_hills, vale_hills_keep).
+	// 13: coastal watersheds and per-row channel widths.
+	// 14: the Hanging Garden terrace, tarn and outlet.
+	// 15: the Long Narrows point bar and sloped bank.
+	// 16: Hidden Lake. 17: Braids. 18: Far Side shelf and inlet.
+	// 19: extended Far Side inlet and layered ridges.
+	// 20: Far Side ribs and inclined benches.
+	int64_t version() const { return 20; }
 
 	// The flags LandField parsed (see land_field.gd), then the noises built.
 	void configure(int64_t seed, double floor_half, const Dictionary &knobs) {
@@ -198,20 +209,54 @@ public:
 		ZS_RECIPE("coast_wobble", COAST_WOBBLE);
 		ZS_RECIPE("rim_tall", RIM_TALL);
 		ZS_RECIPE("rim_ramp", RIM_RAMP);
+		ZS_RECIPE("rim_relief", RIM_RELIEF);
 		ZS_RECIPE("vale_slope", VALE_SLOPE);
 		ZS_RECIPE("vale_ease", VALE_EASE);
 		ZS_RECIPE("vale_keep", VALE_KEEP);
 		ZS_RECIPE("vale_warp", VALE_WARP);
 		ZS_RECIPE("vale_river", VALE_RIVER);
+		ZS_RECIPE("vale_shore", VALE_SHORE);
+		ZS_RECIPE("far_side", FAR_SIDE);
+		ZS_RECIPE("hidden_lake", HIDDEN);
+		ZS_RECIPE("hanging_garden", GARDEN);
+		ZS_RECIPE("long_narrows", NARROWS);
 		ZS_RECIPE("vale_wall", VALE_WALL);
 		ZS_RECIPE("vale_knoll", VALE_KNOLL);
 		{
 			const PackedFloat32Array wedges = knobs.get("vale_wedge", PackedFloat32Array());
 			f.vale_wedges.assign(wedges.ptr(), wedges.ptr() + wedges.size());
 		}
+		ZS_RECIPE("vale_relief", VALE_RELIEF);
+		ZS_RECIPE("vale_foot", VALE_FOOT);
+		ZS_RECIPE("vale_talus", VALE_TALUS);
+		ZS_RECIPE("vale_hummock", VALE_HUMMOCK);
+		ZS_RECIPE("vale_hills", VALE_HILLS);
+		{
+			const PackedFloat32Array keep = knobs.get("vale_hills_keep", PackedFloat32Array());
+			f.vale_hills_keep.assign(keep.ptr(), keep.ptr() + keep.size());
+		}
+		{
+			const PackedFloat32Array fins = knobs.get("vale_fins", PackedFloat32Array());
+			f.vale_fins.assign(fins.ptr(), fins.ptr() + fins.size());
+		}
+		{
+			const PackedFloat32Array scarps = knobs.get("vale_scarps", PackedFloat32Array());
+			f.vale_scarps.assign(scarps.ptr(), scarps.ptr() + scarps.size());
+		}
+		{
+			const PackedFloat32Array blocks = knobs.get("vale_blocks", PackedFloat32Array());
+			f.vale_blocks.assign(blocks.ptr(), blocks.ptr() + blocks.size());
+		}
+		{
+			const PackedFloat32Array falls = knobs.get("vale_falls", PackedFloat32Array());
+			f.vale_falls.assign(falls.ptr(), falls.ptr() + falls.size());
+		}
 		{
 			const PackedFloat32Array vale = knobs.get("vale", PackedFloat32Array());
 			f.vale.assign(vale.ptr(), vale.ptr() + vale.size());
+			const PackedFloat32Array widths = knobs.get("vale_widths", PackedFloat32Array());
+			f.vale_widths.clear();
+			if (!widths.is_empty() && widths.size() * 9 == vale.size()) f.vale_widths.assign(widths.ptr(), widths.ptr() + widths.size());
 		}
 		ZS_RECIPE2("mesa_band", MESA_BAND_X, MESA_BAND_Y);
 #undef ZS_RECIPE

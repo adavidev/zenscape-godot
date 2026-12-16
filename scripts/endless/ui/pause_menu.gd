@@ -18,6 +18,7 @@ extends "res://scripts/endless/ui/menu_base.gd"
 
 const LaunchArgs = preload("res://scripts/launch_args.gd")
 const ControlsPage = preload("res://scripts/endless/ui/controls_page.gd")
+const LinesPage = preload("res://scripts/endless/ui/lines_page.gd")
 
 const WASH_IN := 0.2
 
@@ -70,6 +71,9 @@ func open_menu() -> void:
 	if not can_open(): return
 	_open = true
 	_away = false
+	# Ghost lines on (the default; --ghost-lines=0 off): their page, after the map.
+	if host.get("ghost_lines") != null and rows.all(func(r: Dictionary) -> bool: return str(r.id) != "lines"):
+		rows.insert(3,{"id":"lines","label":"Lines"})
 	host.overlay = self
 	host.key_line_under(true)
 	_was_paused = get_tree().paused
@@ -127,6 +131,7 @@ func pick(i: int) -> void:
 		"photo":
 			resume()
 			if host.photo != null and host.overlay == null: host.photo.enter()
+		"lines": open_page(LinesPage.new())
 		"hangar": open_hangar()
 		"controls": open_page(ControlsPage.new())
 		"settings": open_settings()

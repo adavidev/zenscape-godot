@@ -1,0 +1,21 @@
+{
+ "id": "gothic_vault_b",
+ "near_tris": 1600,
+ "far_tris": 599,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 8660,
+  "stone": 2275
+ },
+ "code_coarse": {
+  "ivy": 8660,
+  "stone": 2275
+ },
+ "ivy_cards": {
+  "far": 200,
+  "near": 1500
+ },
+ "seed": 37,
+ "weathered": 0.6,
+ "piece": "vault"
+}

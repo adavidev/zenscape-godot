@@ -30,10 +30,25 @@ static func wanted() -> bool:
 static func in_play(profile: RefCounted) -> Array:
 	var out: Array = []
 	var lists := region_lists()
+	# Seed-specific sites must leave no clearings on other terrain.
+	var seed := 1
+	for arg in LaunchArgs.user_args():
+		if arg.begins_with("--seed="): seed = int(arg.get_slice("=",1))
 	for region: String in lists:
 		for row: Array in lists[region]:
 			var s := site_of(row,region)
 			if s.is_empty(): continue
+			if int(s.params.get("seed",seed)) != seed: continue
+			# params.off: the launch flag (or flags) that leaves this row out (its
+			# clears too); params.on: the one it needs to be in.
+			var off: Variant = (s.params as Dictionary).get("off","")
+			var offs: Array = off if off is Array else [off]
+			var gone := false
+			for f: Variant in offs:
+				if str(f) != "" and str(f) in LaunchArgs.user_args(): gone = true
+			if gone: continue
+			var on := str((s.params as Dictionary).get("on",""))
+			if on != "" and not on in LaunchArgs.user_args(): continue
 			if str(profile.at(float(s.x),float(s.z)).id) != region: continue
 			out.append(s)
 	return out
@@ -94,11 +109,30 @@ static func clears(profile: RefCounted) -> Array:
 			# More circles in the site's own frame ([s right, f ahead, r]),
 			# moved and turned with it (a curtain's lake).
 			var more: Array = (s.params as Dictionary).get("clears",[])
-			if more.is_empty(): continue
-			var xf := LayoutOverrides.xform(str(s.handle),Transform3D(Basis(Vector3.UP,deg_to_rad(float(s.heading))),Vector3(float(s.x),0.0,float(s.z))))
+			var line: Array = (s.params as Dictionary).get("clear_line",[])
+			if more.is_empty() and line.is_empty(): continue
+			var coded := Transform3D(Basis(Vector3.UP,deg_to_rad(float(s.heading))),Vector3(float(s.x),0.0,float(s.z)))
+			var xf := LayoutOverrides.xform(str(s.handle),coded)
 			for q: Array in more:
 				var w := xf*Vector3(float(q[0]),0.0,-float(q[1]))
 				out.append(Vector3(w.x,w.z,float(q[2])))
+			# params.clear_line [r, [[x, z]...]]: circles of r every r/2 m along a
+			# line in world XZ at the coded spot, moved with the site.
+			# Or a list of them ([[r, [[x, z]...]]...]), each its own r.
+			var lines: Array = line if not line.is_empty() and line[0] is Array else [line]
+			for one: Array in lines:
+				if one.size() != 2: continue
+				var lr := float(one[0])
+				var moved := xf*coded.affine_inverse()
+				var pts: Array = one[1]
+				for i in range(pts.size()-1):
+					var a := Vector2(float(pts[i][0]),float(pts[i][1]))
+					var b := Vector2(float(pts[i+1][0]),float(pts[i+1][1]))
+					var n := maxi(1,ceili(a.distance_to(b)/(lr*0.5)))
+					for k in range(n+1 if i == pts.size()-2 else n):
+						var c := a.lerp(b,float(k)/n)
+						var w := moved*Vector3(c.x,0.0,c.y)
+						out.append(Vector3(w.x,w.z,lr))
 		_clears = out
 		_clears_of = [profile,LayoutOverrides.data]
 	var got := _clears

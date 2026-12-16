@@ -21,7 +21,7 @@ extends RefCounted
 ## | full screen | look.cfg [display] fullscreen | DisplayServer.window_set_mode |
 ## | vsync | look.cfg [display] vsync | DisplayServer.window_set_vsync_mode |
 ## | locked 60 | look.cfg [display] lock_60 (off until chosen) | `frame_cap`: the flight caps at LOCK_FPS, and dynamic resolution holds the GPU LOCK_MARGIN faster than the cap so a heavy view has room (scripts/endless/dynamic_resolution.gd) |
-## | Master, Effects, Ambience | sound.cfg [sound] master, sound, ambience | the buses Master, SFX (SFX Air and SFX Bore feed it; the Genesis bus too) and Ambience, through genesis_audio's and flight_sound's `apply_settings` |
+## | Master, Effects, Ambience, Music | sound.cfg [sound] master, sound, ambience, music | the buses Master, SFX (SFX Air and SFX Bore feed it; the Genesis bus too), Ambience and Music, through genesis_audio's and flight_sound's `apply_settings` |
 ## | mouse sensitivity | settings.cfg [controls] mouse_sensitivity | a factor on the flight's FLY_LOOK |
 ## | invert pitch | settings.cfg [controls] invert_pitch | `pitch_sign` on the flight's pitch (keys, stick and mouse) |
 ## | HUD hints | settings.cfg [hud] hints | `hud_hints`, read by the HUD |
@@ -65,7 +65,7 @@ const VOLUME_STEP := 0.05
 const WINDOW := Vector2i(1440,900)
 
 ## `changed(key)` after a setter: "preset", "grass", "scale", "dynamic", "display", "vsync",
-## "master", "effects", "ambience", "mouse", "invert", "hints".
+## "master", "effects", "ambience", "music", "mouse", "invert", "hints".
 class Hub:
 	signal changed(key: String)
 static var hub := Hub.new()
@@ -88,6 +88,7 @@ static var _master := 1.0
 static var _muted := false
 static var _effects := 0.8
 static var _ambience := 0.8
+static var _music := FlightSound.DEFAULT_MUSIC
 static var _mouse := 1.0
 static var _invert := false
 static var _hints := true
@@ -137,6 +138,7 @@ static func _ensure() -> void:
 	_muted = bool(sound.get("muted",false))
 	_effects = float(sound.get("sound",0.8))
 	_ambience = float(sound.get("ambience",FlightSound.DEFAULT_AMBIENCE))
+	_music = float(sound.music)
 	if not _reads: return
 	var look := ConfigFile.new()
 	if look.load(_dir.path_join(LOOK)) == OK:
@@ -348,13 +350,14 @@ static func _apply_vsync(on: bool) -> void:
 
 # --- Sound -------------------------------------------------------------------------------
 
-## A volume, 0..1: `which` is "master", "effects" or "ambience".
+## A volume, 0..1: `which` is "master", "effects", "ambience" or "music".
 static func volume(which: String) -> float:
 	_ensure()
 	match which:
 		"master": return _master
 		"effects": return _effects
 		"ambience": return _ambience
+		"music": return _music
 	return 0.0
 
 ## A volume set (0..1), on its bus now and kept.
@@ -371,6 +374,9 @@ static func set_volume(which: String, value: float) -> void:
 		"ambience":
 			_ambience = v
 			_put(SOUND,"sound","ambience",v)
+		"music":
+			_music = v
+			_put(SOUND,"sound","music",v)
 		_: return
 	_apply_sound()
 	hub.changed.emit(which)
@@ -378,7 +384,7 @@ static func set_volume(which: String, value: float) -> void:
 ## The volumes on their buses, in a run that plays sound (FlightSound.wanted).
 static func _apply_sound() -> void:
 	if not FlightSound.wanted(): return
-	var s := {"master":_master,"muted":_muted,"sound":_effects,"ambience":_ambience}
+	var s := {"master":_master,"muted":_muted,"sound":_effects,"ambience":_ambience,"music":_music}
 	Audio.apply_settings(s)
 	FlightSound.apply_settings(s)
 
@@ -423,7 +429,7 @@ static func set_hud_hints(on: bool) -> void:
 
 # --- The page's rows ---------------------------------------------------------------------
 # A row is named by its id: "preset", "scale", "display", "vsync", "invert",
-# "hints" pick one of a few; "master", "effects", "ambience", "mouse" slide.
+# "hints" pick one of a few; "master", "effects", "ambience", "music", "mouse" slide.
 
 ## The option a row shows chosen (On is 0, Off 1; Fullscreen 0, Windowed 1).
 static func index(id: String) -> int:
