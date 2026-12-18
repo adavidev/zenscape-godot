@@ -311,6 +311,8 @@ func dig(e: Array, amount: float) -> bool:
 		s.slump = 0.0
 		mended_total += SEG
 		_dirty = true
+		if fmod(mended_total, SEG * 5.0) < SEG * 0.5:
+			print("trenches: dug out again %.0f m in all (%.0f m caved in all, %d m still fallen in)" % [mended_total, caved_total, caved_m(int(e[0].side))])
 	return float(s.dug) >= 1.0
 
 ## Metres of `side`'s trench fallen in and not yet dug out.

@@ -1262,7 +1262,7 @@ func _blast(at: Vector3, power := 1.0) -> void:
 				break
 
 func _on_caved(m: float, at: Vector3) -> void:
-	if log_events: print("walkers: %.0f m of trench caved in near (%.0f, %.0f); %.0f m in all, %.0f m dug out again" % [m, at.x, at.z, trenches.caved_total, trenches.mended_total])
+	print("trenches: %.0f m of trench caved in near (%.0f, %.0f); %.0f m in all, %.0f m dug out again" % [m, at.x, at.z, trenches.caved_total, trenches.mended_total])
 	if m >= 3.0 and Time.get_ticks_msec() > _cave_said + 15000:
 		_cave_said = Time.get_ticks_msec()
 		said.emit("Shellfire caved in %d m of trench: the sappers will dig it out" % roundi(m))
