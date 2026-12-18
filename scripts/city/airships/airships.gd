@@ -361,6 +361,7 @@ func _new_ship(d: int) -> Dictionary:
 
 ## Moored ships look for work: riders first, then fetching, then trade.
 func _decide() -> void:
+	_war()
 	var v := villagers()
 	# Riders waiting by dock.
 	var by_dock: Dictionary = {}
@@ -377,15 +378,19 @@ func _decide() -> void:
 	for s: Dictionary in ships:
 		if s.state != "moored" or int(s.at) == 0: continue
 		var here := int(s.at)
+		if unsafe(here): continue
 		var crew_aboard := int(s.crew) >= -1 and int(s.crew) != -2
-		# Crew still aboard from a run away from home: back home, taking riders for there.
+		# Crew still aboard from a run away from home: back home, taking riders
+		# for there (once it's quiet there).
 		if crew_aboard and here != int(s.dock) and sim.buildings.has(int(s.dock)):
+			if unsafe(int(s.dock)): continue
 			_load(s, by_dock.get(here, []), int(s.dock), v)
 			_depart(s, int(s.dock), "return")
 			continue
 		var list: Array = (by_dock.get(here, []) as Array).filter(func(k: int) -> bool: return waiting.has(k))
 		if not list.is_empty():
 			var to := int(waiting[list[0]].to)
+			if unsafe(to): continue
 			var pilot := int(s.crew) if crew_aboard else _crew_at(here)
 			if pilot == -2:
 				var since := float(waiting[list[0]].since)
@@ -406,7 +411,7 @@ func _decide() -> void:
 		# no crew here, it flies itself once they've waited FETCH_WAIT).
 		var fetch := 0
 		for d: int in by_dock:
-			if served.has(d) or d == here or not sim.buildings.has(d): continue
+			if served.has(d) or d == here or not sim.buildings.has(d) or unsafe(d): continue
 			if not at_dock_moored(d).is_empty() or _coming(d): continue
 			var first: Array = (by_dock[d] as Array).filter(func(k: int) -> bool: return waiting.has(k))
 			if first.is_empty(): continue
@@ -432,6 +437,7 @@ func _decide() -> void:
 		s.cargo = load
 		s.trade_day = float(sim.day)
 		var market := _market_for(here)
+		if market != 0 and unsafe(market): market = 0
 		if market != 0: _depart(s, market, "trade")
 		else:
 			_route_to(s, _mainland(s.pos), 0, "trade")
@@ -608,6 +614,10 @@ func _fly_step(s: Dictionary, dt: float) -> bool:
 	return false
 
 func _land_one(s: Dictionary, d: int) -> void:
+	if String(s.job) == "hold":
+		# Out at her holding point: she waits there (hold_for) till it's quiet.
+		_settle(s, 0)
+		return
 	match String(s.job):
 		"trade":
 			# At the market: sold; back home with the coin.
@@ -739,6 +749,107 @@ func _on_removed(b: Dictionary) -> void:
 		if int(s.dock) == d:
 			var other := _nearest_dock(s.pos)
 			if other != d: s.dock = other
+
+## --- War (scripts/city/danger.gd, sim meta "danger") ------------------------
+
+## m round a mast (or slipway) a war zone must keep off for ships to use it.
+const WAR_MARGIN := 60.0
+## m past a war zone's edge a ship holds, with nowhere quiet to go.
+const HOLD_OFF := 450.0
+var fled := 0          ## ships sent off from the fighting (for checks)
+var came_back := 0
+
+func _danger() -> Object:
+	return sim.get_meta("danger") if sim.has_meta("danger") else null
+
+## Whether dock `d` is in or by a war zone.
+func unsafe(d: int) -> bool:
+	var dz := _danger()
+	if dz == null or d == 0 or not dz.any() or not sim.buildings.has(d): return false
+	return dz.hot(moor_pos(d), WAR_MARGIN)
+
+## Ships at a dock in a war zone cast off for a quiet dock (with no riders
+## aboard) or a holding point clear of it; ships bound for one turn away and
+## hold. Each goes back where it was bound when it's quiet there.
+func _war() -> void:
+	var dz := _danger()
+	if dz == null: return
+	for s: Dictionary in ships:
+		var st := String(s.state)
+		if st == "moored":
+			var at := int(s.at)
+			if at != 0:
+				if unsafe(at): _flee(s, at, "")
+			elif s.has("hold_for") and not dz.hot(s.pos, WAR_MARGIN):
+				_resume(s)
+			elif s.has("hold_for"):
+				# The fighting came to her: further off.
+				_flee(s, int(s.hold_for), String(s.get("hold_job", "")))
+		elif st == "flying":
+			var d := int(s.dest_dock)
+			if String(s.job) == "hold" and s.has("hold_for") and _can_divert(s):
+				# Quiet again before she got out there: straight back.
+				_resume(s)
+			elif d != 0 and String(s.job) != "hold" and unsafe(d) and _can_divert(s):
+				_flee(s, d, String(s.job))
+
+## Back where `s` was bound (her own dock if that's gone), once it's quiet there.
+func _resume(s: Dictionary) -> void:
+	var d := int(s.hold_for)
+	if d == 0 or not sim.buildings.has(d): d = int(s.dock) if sim.buildings.has(int(s.dock)) else _nearest_dock(s.pos)
+	if d == 0 or unsafe(d): return
+	var job := String(s.get("hold_job", ""))
+	s.erase("hold_for")
+	s.erase("hold_job")
+	came_back += 1
+	_route(s, d, job if job != "" else "return")
+
+## Ship `s` keeps clear of the fighting by dock `from`; `job` is what she was
+## about there ("" just lying at it), done when she goes back.
+func _flee(s: Dictionary, from: int, job: String) -> void:
+	fled += 1
+	# A ship with no crew aboard: the dock hands take her up.
+	if int(s.crew) == -2: s.crew = -1
+	var riders := not (s.riders as Array).is_empty()
+	var cargo := not (s.get("cargo", {}) as Dictionary).is_empty()
+	if not riders and not cargo and job == "":
+		var best := 0
+		var bd := INF
+		for d: int in docks():
+			if d == from or unsafe(d): continue
+			var dd := moor_pos(d).distance_squared_to(s.pos)
+			if dd < bd:
+				bd = dd
+				best = d
+		if best != 0:
+			s.erase("hold_for")
+			s.erase("hold_job")
+			_route(s, best, "refuge")
+			return
+	s.hold_for = from
+	s.hold_job = job
+	_route_to(s, _hold_point(s), 0, "hold")
+
+## Where a ship waits out the fighting with no quiet dock: off the nearest
+## war zone, HOLD_OFF past its edge, at a cruising height.
+func _hold_point(s: Dictionary) -> Vector3:
+	var dz := _danger()
+	var p: Vector3 = s.pos
+	var c: Variant = dz.nearest(p) if dz != null else null
+	if c == null: return p
+	var r := 0.0
+	for sp: Dictionary in dz.spots:
+		if (sp.p as Vector3).distance_to(c) < 1.0: r = float(sp.r)
+	var out: Vector3 = dz.away(p, r + HOLD_OFF + WAR_MARGIN)
+	var w: Rect2 = map.world_rect()
+	out.x = clampf(out.x, w.position.x - 200.0, w.end.x + 200.0)
+	out.z = clampf(out.z, w.position.y - 200.0, w.end.y + 200.0)
+	out.y = maxf(cruise_height(p, out), p.y)
+	return out
+
+## Whether `s` can turn away now (an airship always can).
+func _can_divert(_s: Dictionary) -> bool:
+	return true
 
 ## --- Saves -------------------------------------------------------------------
 

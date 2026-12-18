@@ -480,6 +480,16 @@ func _settle(s: Dictionary, d: int) -> void:
 	# her round).
 	s.on_water = d != 0
 
+## --- War --------------------------------------------------------------------
+
+## A seaplane with nowhere quiet to alight goes off toward the mainland.
+func _hold_point(s: Dictionary) -> Vector3:
+	return _mainland(s.pos)
+
+## Only in the air: on the water or the slip she goes on as she was.
+func _can_divert(s: Dictionary) -> bool:
+	return mode_of(s) == "air"
+
 ## --- The mail -------------------------------------------------------------------
 
 func _decide() -> void:
@@ -492,10 +502,11 @@ func _decide() -> void:
 		if float(sim.day) - float(s.get("mail_day", -INF)) < MAIL_EVERY: continue
 		s.mail_day = float(sim.day)
 		var here := int(s.at)
+		if unsafe(here): continue
 		var to := 0
 		var far := -1.0
 		for d: int in docks():
-			if d == here: continue
+			if d == here or unsafe(d): continue
 			var dd := moor_pos(d).distance_squared_to(moor_pos(here))
 			# Not always the same one: the farthest, skipping the last one flown to.
 			if d == int(s.get("mail_to", 0)) and docks().size() > 2: continue

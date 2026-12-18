@@ -315,6 +315,7 @@ func _physics_process(step_dt: float) -> void:
 	clock += dt
 	_wind()
 	_berth_tick(dt)
+	_war_tick(dt)
 	if _tick % 30 == 0: _lod()
 	_sample()
 	var due: Array[Dictionary] = []
@@ -1202,6 +1203,89 @@ func _rescue(s: Dictionary) -> void:
 	_let_go(s)
 	s.t_next = rng.randf_range(0.2, 1.0) * _wait(String(s.role))
 	rescued += 1
+
+# --- war zones (scripts/city/danger.gd) -------------------------------------------
+
+## The war zones (danger.gd), set by the city; null keeps the shipping as it was.
+var danger: Object = null
+const WAR_EVERY := 2.0        ## s between looks at the war zones
+const WAR_MARGIN := 120.0     ## m of sea the shipping keeps off them
+var war_fled := 0             ## for checks
+var war_back := 0
+var _war_t := 0.0
+
+## Merchantmen, yachts, fishing boats and the liner: not the men-of-war, not
+## a ship at the helm, not one in a fight or going down.
+func _civil(s: Dictionary) -> bool:
+	if String(s.role) == "navy" or s.get("rival", false) or s.get("battle", false) or s.get("sinking", false): return false
+	return String(s.order.get("kind", "")) != "helm"
+
+## A civilian ship in a war zone, or bound into one, puts out to quiet water
+## away from it; once it has been quiet by her own anchorage and where she
+## lies, she goes back to it.
+func _war_tick(dt: float) -> void:
+	if danger == null: return
+	_war_t -= dt
+	if _war_t > 0.0: return
+	_war_t = WAR_EVERY
+	var hot_now: bool = danger.any()
+	for s in ships:
+		if not hot_now and not s.has("war_home"): continue
+		if not _civil(s): continue
+		var b: RefCounted = s.body
+		var p: Vector3 = b.pos
+		var o: Dictionary = s.order
+		var k := String(o.get("kind", ""))
+		if s.has("war_home"):
+			var h: Vector3 = s.war_home
+			if not hot_now or (not danger.hot(h, WAR_MARGIN) and not danger.hot(p, WAR_MARGIN)):
+				s.home = h
+				s.erase("war_home")
+				war_back += 1
+				s.erase("anchor")
+				_go(s, h, "anchor", b.has_engine())
+			elif danger.hot(p, WAR_MARGIN * 0.5) and (k == "anchor" or k == "fish"):
+				_war_flee(s)
+			continue
+		var dest: Variant = null
+		if k == "go": dest = o.to
+		elif k == "berth": dest = (o.slot as Dictionary).get("centre", null)
+		if danger.hot(p, WAR_MARGIN) or (dest != null and danger.hot(dest, WAR_MARGIN)):
+			_war_flee(s)
+
+func _war_flee(s: Dictionary) -> void:
+	var b: RefCounted = s.body
+	var p: Vector3 = b.pos
+	if not s.has("war_home"):
+		s.war_home = s.home
+		war_fled += 1
+	var to := _war_refuge(s)
+	s.home = to
+	s.erase("anchor")
+	_go(s, to, "anchor", b.has_engine())
+
+## Quiet water for `s`: away from the nearest war zone, past its edge, deep
+## enough and reachable in a straight run where that can be had (a steamer
+## is routed round the islands anyway).
+func _war_refuge(s: Dictionary) -> Vector3:
+	var b: RefCounted = s.body
+	var p: Vector3 = b.pos
+	var need: float = float(b.hull.draught) + 3.0
+	var c: Variant = danger.nearest(p)
+	var away := Vector3(p.x - c.x, 0.0, p.z - c.z) if c != null else Vector3(1, 0, 0)
+	if away.length() < 1.0: away = Vector3(1, 0, 0)
+	var base := atan2(away.z, away.x)
+	var fallback := Vector3.INF
+	for dist: float in [700.0, 1000.0, 1400.0, 1900.0]:
+		for k in 9:
+			var a := base + (k - 4) * 0.3 * (1.0 if k % 2 == 0 else -1.0)
+			var q := p + Vector3(cos(a), 0.0, sin(a)) * dist
+			q.y = sea_y
+			if depth_at(q.x, q.z) < need or danger.hot(q, WAR_MARGIN * 2.0): continue
+			if _line_clear(p, q, need): return q
+			if fallback == Vector3.INF: fallback = q
+	if fallback != Vector3.INF: return fallback
+	return _open_point(p, 1200.0, need, need)
 
 ## Every held berth re-checked at once (at load, after the opening days).
 func _check_berths() -> void:
