@@ -97,6 +97,9 @@ func _vessel_materials(livery: Dictionary, sp: Dictionary) -> void:
 	(_mats.bulwark as Material).set("cull_mode", BaseMaterial3D.CULL_DISABLED)
 	_mats.house = _std(livery.get("house", Color(0.93, 0.92, 0.87)), 0.65)
 	_mats.funnel = _std(livery.get("funnel", Color(0.88, 0.7, 0.42)), 0.7)
+	_mats.awning = _std(livery.get("awning", Color(0.92, 0.9, 0.82)), 0.95)
+	(_mats.awning as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mats.pbox = _std(livery.get("paddle_box", livery.get("house", Color(0.93, 0.92, 0.87))), 0.65)
 	_mats.fband = _std(livery.get("band", Color(0.05, 0.05, 0.055)), 0.65)
 	_mats.black = _std(Color(0.05, 0.05, 0.055), 0.6, 0.2)
 	_mats.white = _std(Color(0.93, 0.92, 0.87), 0.6)
@@ -233,6 +236,37 @@ func _vessel_fittings(livery: Dictionary, rig: Dictionary) -> void:
 		_box(Vector3(float(h.w) + 0.25, 0.12, float(h.l) + 0.25), f, 0.0, y + float(h.h) + 0.06, "wood")
 		if float(h.l) > 12.0:
 			_box(Vector3(1.6, 0.5, 3.0), f - float(h.l) * 0.25, 0.0, y + float(h.h) + 0.35, "wood")
+	# A ferry's awning deck: canvas on stanchions over the deck on her saloon
+	# roof, with a rail round it.
+	var aw: Dictionary = rig.get("awning", {})
+	if not aw.is_empty():
+		var f := float(aw.f)
+		var y := _deck_at(f) + float(aw.get("y", 0.0))
+		var hw := float(aw.w) * 0.5
+		var hl := float(aw.l) * 0.5
+		_box(Vector3(float(aw.w), 0.06, float(aw.l)), f, 0.0, y + float(aw.h), "awning")
+		for side: float in [-1.0, 1.0]:
+			# The valance, scalloped by its stripes' shadow at a distance.
+			_box(Vector3(0.03, 0.32, float(aw.l)), f, side * hw, y + float(aw.h) - 0.16, "awning")
+			_box(Vector3(0.05, 0.05, float(aw.l)), f, side * (hw - 0.15), y + 0.95, "white")
+			var k := 0.0
+			while k <= float(aw.l) + 0.01:
+				_box(Vector3(0.07, float(aw.h), 0.07), f - hl + k, side * (hw - 0.15), y + float(aw.h) * 0.5, "black")
+				k += float(aw.l) / maxf(roundf(float(aw.l) / 3.0), 1.0)
+	# Paddle boxes either side amidships, the wheels' arcs over the deck, a
+	# sponson walk fore and aft of each.
+	var pd: Dictionary = rig.get("paddles", {})
+	if not pd.is_empty():
+		var f := float(pd.f)
+		var r := float(pd.r)
+		var w := float(pd.w)
+		var axle := _deck_at(f) - 0.2
+		for side: float in [-1.0, 1.0]:
+			var x0: float = side * (hull.beam * 0.5 + 0.05) + (0.0 if side > 0.0 else -w)
+			_cyl(r, r, w, f, x0, axle, "pbox", _along(Vector3.RIGHT), null, 20)
+			_box(Vector3(w, 0.12, r * 3.4), f, side * (hull.beam * 0.5 + w * 0.5), _deck_at(f) - 0.05, "wood")
+			# The box's face: the line's name board and the vents' fan.
+			_box(Vector3(0.05, r * 0.5, r * 1.1), f, side * (hull.beam * 0.5 + w + 0.02), axle + r * 0.45, "black")
 	# Funnels, raked, with a black top and the line's band.
 	for fn: Dictionary in rig.get("funnels", []):
 		var f := float(fn.f)

@@ -91,9 +91,50 @@ static func livery(k: int) -> Dictionary:
 ## --- The floatplane -------------------------------------------------------------
 
 static func floatplane(lv := 0) -> Dictionary:
-	var key := "fp%d" % lv
+	return _floatplane_from(livery(lv), "fp%d" % lv)
+
+## A service floatplane for a navy's air arm (scripts/walkers/air_wing.gd),
+## after the Short Admiralty seaplanes of 1913-14: the same machine in
+## service dress, grey floats banded in the nation's colour, the rudder
+## striped in it, coloured wing tips and a cockade on each side of the
+## fuselage; the observer's gun and the bombs are separate (arms()).
+static func military(nation: Color) -> Dictionary:
+	var key := "mil" + nation.to_html(false)
 	if _cache.has(key): return _cache[key]
-	var L := livery(lv)
+	var white := Color(0.92, 0.9, 0.86)
+	var L := {"name": "Service", "float": Color(0.47, 0.49, 0.48), "band": nation, "strut": VARNISH,
+		"rudder": [nation, white, nation], "tips": nation, "linen": Color(0.84, 0.8, 0.66), "cockade": nation}
+	return _floatplane_from(L, key)
+
+## The observer's gun (a water-jacketed Maxim on a pillar mount, pivot at
+## its trunnion, barrel to -z) and a 20 lb bomb (nose to -z), each one mesh;
+## `gun_at` where the trunnion sits over the rear cockpit, `bombs_at` the
+## four places on the rack under the fuselage, between the floats.
+static func arms() -> Dictionary:
+	if _cache.has("arms"): return _cache.arms
+	var st := AK._begin()
+	AK._box(st, Vector3(-0.09, -0.1, -0.12), Vector3(0.09, 0.09, 0.32), IRON)
+	AK._cyl(st, Vector3(0.0, 0.0, -0.12), 0.075, 0.75, Color(0.32, 0.33, 0.3), 8, Vector3.FORWARD)
+	AK._cyl(st, Vector3(0.0, 0.0, -0.87), 0.025, 0.2, IRON, 6, Vector3.FORWARD)
+	AK._beam(st, Vector3(0.0, -0.05, 0.3), Vector3(0.0, -0.18, 0.55), 0.06, IRON)
+	AK._box(st, Vector3(0.09, -0.12, -0.05), Vector3(0.2, 0.02, 0.15), Color(0.42, 0.34, 0.2))
+	var gun := AK._end(st)
+	var sb := AK._begin()
+	AK._cyl(sb, Vector3(0.0, 0.0, -0.32), 0.1, 0.62, Color(0.3, 0.31, 0.29), 8, Vector3.BACK)
+	AK._cyl(sb, Vector3(0.0, 0.0, -0.32), 0.07, 0.1, Color(0.3, 0.31, 0.29), 8, Vector3.FORWARD)
+	AK._cyl(sb, Vector3(0.0, 0.0, -0.1), 0.102, 0.05, Color(0.62, 0.16, 0.12), 8, Vector3.BACK)
+	for k in 4:
+		var a := k * PI * 0.5
+		var d := Vector3(cos(a), sin(a), 0.0) * 0.16
+		_quad_both(sb, Vector3(0, 0, 0.18), d + Vector3(0, 0, 0.22), d + Vector3(0, 0, 0.42), Vector3(0, 0, 0.42), Color(0.3, 0.31, 0.29))
+	var bomb := AK._end(sb)
+	var out := {"gun": gun, "gun_at": Vector3(0.0, 3.35, 0.15), "bomb": bomb,
+		"bombs_at": [Vector3(-0.3, 1.42, -1.3), Vector3(0.3, 1.42, -1.3), Vector3(-0.3, 1.42, -0.2), Vector3(0.3, 1.42, -0.2)]}
+	_cache["arms"] = out
+	return out
+
+static func _floatplane_from(L: Dictionary, key: String) -> Dictionary:
+	if _cache.has(key): return _cache[key]
 	var st := AK._begin()
 	# Main floats: long, flat-bottomed, a stepped planing bottom and an
 	# upturned bow; a painted band at the step.
@@ -146,6 +187,19 @@ static func floatplane(lv := 0) -> Dictionary:
 	for k in 3:
 		var z0 := 7.1 + k * 0.28
 		_quad_both(st, Vector3(0.0, 1.95, z0), Vector3(0.0, 3.4, z0), Vector3(0.0, 3.4, z0 + 0.28), Vector3(0.0, 1.95, z0 + 0.28), rc[k])
+	if L.has("cockade"):
+		# Service dress: a cockade on each side of the fuselage aft, the
+		# observer's pillar mount in the rear cockpit and the bomb rack
+		# slung under the fuselage between the floats.
+		for side: float in [-1.0, 1.0]:
+			AK._cyl(st, Vector3(side * 0.37, 2.2, 3.2), 0.34, 0.03, L.cockade, 12, Vector3(side, 0.0, 0.0))
+			AK._cyl(st, Vector3(side * 0.39, 2.2, 3.2), 0.21, 0.03, Color(0.92, 0.9, 0.86), 12, Vector3(side, 0.0, 0.0))
+			AK._cyl(st, Vector3(side * 0.41, 2.2, 3.2), 0.09, 0.03, L.cockade.darkened(0.2), 10, Vector3(side, 0.0, 0.0))
+		AK._beam(st, Vector3(0.0, 2.7, 0.15), Vector3(0.0, 3.3, 0.15), 0.07, IRON)
+		for x: float in [-0.3, 0.3]:
+			AK._beam(st, Vector3(x, 1.55, -1.8), Vector3(x, 1.55, 0.3), 0.06, IRON)
+			AK._beam(st, Vector3(x, 1.55, -1.6), Vector3(x * 0.6, 1.72, -1.6), 0.04, IRON)
+			AK._beam(st, Vector3(x, 1.55, 0.1), Vector3(x * 0.6, 1.72, 0.1), 0.04, IRON)
 	var body := AK._end(st)
 	var wl := _fp_wing(-1.0, L)
 	var wr := _fp_wing(1.0, L)

@@ -70,10 +70,10 @@ const WOOD_FLOOR := 0.35
 const FELL_WOOD := 3.5
 ## Food first, then the builders: "site" is every building still going up
 ## (Types.BUILD_CREW builders each), so a young town houses its settlers
-## before its docks and slipways (two hands each, one of each on every
+## before its docks, slipways and ferry landings (two hands each, one of each on every
 ## island of an archipelago) take the rest. The harbour works come next,
 ## so the harbour grows from the start.
-const JOB_ORDER := ["farm", "fishery", "site", "airship_dock", "seaplane_slip", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
+const JOB_ORDER := ["farm", "fishery", "site", "airship_dock", "seaplane_slip", "ferry_landing", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
 	map = island
@@ -402,6 +402,7 @@ func step(days: float) -> void:
 	_assign()
 	if has_meta("airships"): get_meta("airships").step(days, 1.0)
 	if has_meta("seaplanes"): get_meta("seaplanes").step(days, 1.0)
+	if has_meta("ferries"): get_meta("ferries").step(days, 1.0)
 	if has_meta("harbours"): get_meta("harbours").step(days)
 
 ## The day with villagers: they move, eat meal by meal and set each
@@ -413,6 +414,7 @@ func _step_villagers(days: float) -> void:
 	_work_all(days * scale)
 	if has_meta("airships"): get_meta("airships").step(days, scale)
 	if has_meta("seaplanes"): get_meta("seaplanes").step(days, scale)
+	if has_meta("ferries"): get_meta("ferries").step(days, scale)
 	if has_meta("harbours"): get_meta("harbours").step(days)
 	var fed: float = villagers.fed_share()
 	var target := 0.35 + 0.4 * fed + 0.075 * minf(count("chapel"), 2.0) + (0.1 if float(goods.get("oil", 0.0)) > 0.0 else 0.0)

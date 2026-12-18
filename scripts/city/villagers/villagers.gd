@@ -117,6 +117,13 @@ var _harbour_work: Dictionary = {}
 ## The town council (town_planner.gd), when hooked: plans and starts builds.
 var council: RefCounted = null
 
+## War (scripts/city/danger.gd, sim meta "danger"): who fled from where.
+var fled_from: Dictionary = {}          # slot -> Vector3 they ran from
+var flees := 0
+var returns := 0
+var _war_next := 0.0
+var _refuges: Dictionary = {}           # walk island -> [node], this look
+
 ## --- Lamps ---------------------------------------------------------------
 ## Index k: road node, claim (slot + 1), lit; `lamp_ids[k]` is sim.lamps' id
 ## (or -1 for our own). `node_lamp[node]` is the lamp lighting that node, -1.
@@ -247,6 +254,7 @@ func step(days: float) -> void:
 	present.clear()
 	var night := Defs.is_night(day)
 	_world_cache()
+	_war(day)
 	var speed := Defs.WALK_CELLS_PER_DAY * days * float(WalkGraph.STRAIGHT)
 	for i in alive.size():
 		if alive[i] == 0: continue
@@ -255,7 +263,7 @@ func step(days: float) -> void:
 			if queued[i] == 0 and day >= recheck[i]: _queue(i)
 			continue
 		if Defs.is_go(a):
-			_walk(i, speed * (Defs.CHILD_SLOW if age[i] < Defs.ADULT_AGE else 1.0), night, days)
+			_walk(i, speed * (Defs.CHILD_SLOW if age[i] < Defs.ADULT_AGE else 1.0) * (Defs.FLEE_RUN if a == Defs.FLEE else 1.0), night, days)
 		else:
 			_tick_action(i, a, days, day)
 		if act[i] >= 0 and day >= recheck[i] and queued[i] == 0:
@@ -447,6 +455,12 @@ func _arrive(i: int) -> void:
 	next[i] = -1
 	prog[i] = 0.0
 	var a := act[i]
+	if a == Defs.FLEE:
+		# Clear of the fighting: they wait it out here.
+		loc[i] = 0
+		act[i] = Defs.SHELTER
+		act_t[i] = 1.0e9
+		return
 	var bit := 0
 	match a:
 		Defs.GO_HOME:
@@ -627,6 +641,11 @@ func _go(i: int, to: int, ref: int) -> void:
 	if to < 0 or (node[i] < 0 and inside[i] == 0):
 		_fail(i)
 		return
+	# Nobody walks into the fighting.
+	var dz := _danger()
+	if dz != null and dz.any() and dz.hot(map.world_at(graph.cell_of(to))):
+		_fail(i)
+		return
 	target[i] = to
 	target_ref[i] = ref
 	if inside[i] != 0:
@@ -638,6 +657,15 @@ func _go(i: int, to: int, ref: int) -> void:
 	prog[i] = 0.0
 
 func _tick_action(i: int, a: int, days: float, _day: float) -> void:
+	if a == Defs.SHELTER:
+		# Waiting out the fighting: food from the town's stores (carried out or
+		# sent after them), a doze at night; _war lets them go when it's quiet.
+		if hunger[i] >= Defs.RIDE_EAT_AT and float(sim.goods.get("food", 0.0)) >= Defs.MEAL_FOOD:
+			sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+			hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
+		if Defs.is_night(_day) or energy[i] < 0.25:
+			energy[i] = minf(energy[i] + Defs.SLEEP_GAIN * Defs.ROUGH_SHARE * days, 1.0)
+		return
 	if a == Defs.RIDE_HOME or a == Defs.RIDE_WORK:
 		# Aboard, the ship lands them (land); waiting, they give up in time.
 		var fleet := _fleet()
@@ -755,6 +783,7 @@ func _think_some(day: float) -> void:
 func _urgent(i: int, day: float, night: bool) -> bool:
 	var g := goal[i]
 	if act[i] == Defs.RIDE_HOME or act[i] == Defs.RIDE_WORK: return false
+	if act[i] == Defs.FLEE or act[i] == Defs.SHELTER: return false
 	if g == Defs.G_HEALTH: return false
 	if health[i] < 0.5: return true
 	if g == Defs.G_FOOD: return false
@@ -771,6 +800,7 @@ func _urgent(i: int, day: float, night: bool) -> bool:
 
 ## Picks the best goal it can plan for; keeps a running plan for the same goal.
 func _think_one(i: int, day: float) -> void:
+	if act[i] == Defs.FLEE or act[i] == Defs.SHELTER: return
 	thinks += 1
 	recheck[i] = day + Defs.RECHECK
 	var state := _facts(i, day)
@@ -1321,6 +1351,7 @@ func _grow(n: int) -> void:
 func _remove(i: int, why: String) -> void:
 	if alive[i] == 0: return
 	_drop(i)
+	fled_from.erase(i)
 	var fleet := _fleet()
 	if fleet != null: fleet.forget(i)
 	if home[i] != 0: _occupants[home[i]] = maxi(int(_occupants.get(home[i], 1)) - 1, 0)
@@ -1560,6 +1591,138 @@ func _rebuild_graph() -> void:
 		if node[i] < 0 and act[i] >= 0: _drop(i)
 	_refresh_lamps()
 	_at_square.clear()
+
+## --- War (scripts/city/danger.gd) ----------------------------------------------
+
+func _danger() -> Object:
+	return sim.get_meta("danger") if sim.has_meta("danger") else null
+
+## Where villager `i` is (the door of the building they're in), null nowhere.
+func _place(i: int) -> Variant:
+	if inside[i] == 0 and node[i] < 0: return null
+	return map.world_at(_cell(i))
+
+## Every WAR_EVERY days: whoever is in a war zone runs to a refuge on their
+## island clear of it; whoever was walking into one stops where they are;
+## and once the place they fled from has been quiet a while (danger.HOLD),
+## they think again, which takes them home.
+func _war(day: float) -> void:
+	var dz := _danger()
+	if dz == null or day < _war_next: return
+	_war_next = day + Defs.WAR_EVERY
+	if not dz.any() and fled_from.is_empty(): return
+	_refuges.clear()
+	var fleet := _fleet()
+	for i in alive.size():
+		if alive[i] == 0: continue
+		var a := act[i]
+		if (a == Defs.RIDE_HOME or a == Defs.RIDE_WORK) and fleet != null and fleet.is_aboard(i): continue
+		var pv: Variant = _place(i)
+		if pv == null: continue
+		var p: Vector3 = pv
+		if a == Defs.SHELTER:
+			if dz.hot(p): _flee(i, dz, p)
+			elif not dz.hot(fled_from.get(i, p), 40.0): _calm(i)
+			continue
+		if a == Defs.FLEE:
+			if not dz.hot(fled_from.get(i, p), 40.0) and not dz.hot(p):
+				_calm(i)    # quiet again before they got there: back they go
+			elif target[i] < 0 or dz.hot(map.world_at(graph.cell_of(target[i])), 30.0): _flee(i, dz, p)
+			continue
+		if not dz.any(): 
+			if fled_from.has(i): fled_from.erase(i)
+			continue
+		if dz.hot(p):
+			_flee(i, dz, p)
+		elif a >= 0 and Defs.is_go(a) and target[i] >= 0 and a != Defs.GO_FIELD:
+			var t: Vector3 = map.world_at(graph.cell_of(target[i]))
+			if dz.hot(t): _shelter(i, t)
+
+## Sends villager `i` (at `p`) running to the nearest refuge on their island,
+## or, with none clear, keeps them where they are.
+func _flee(i: int, dz: Object, p: Vector3) -> void:
+	var isl := island_here(i)
+	if not _refuges.has(isl): _refuges[isl] = _pick_refuges(isl, p, dz)
+	var best := -1
+	var bd := INF
+	for n: int in _refuges[isl]:
+		var d: float = map.world_at(graph.cell_of(n)).distance_squared_to(p)
+		if d < bd:
+			bd = d
+			best = n
+	var fleet := _fleet()
+	if fleet != null and (act[i] == Defs.RIDE_HOME or act[i] == Defs.RIDE_WORK): fleet.unbook(i)
+	if act[i] >= 0: _drop(i)
+	if not fled_from.has(i):
+		fled_from[i] = p
+		flees += 1
+	if best < 0 or best == node[i] and inside[i] == 0:
+		_shelter(i, p)
+		return
+	if inside[i] != 0:
+		var dn := _door(inside[i])
+		if dn >= 0: node[i] = dn
+		inside[i] = 0
+	plans[i] = PackedInt32Array([Defs.FLEE])
+	step_i[i] = 0
+	act[i] = Defs.FLEE
+	target[i] = best
+	target_ref[i] = -1
+	loc[i] = 0
+	next[i] = -1
+	prog[i] = 0.0
+
+## Villager `i` stops and waits where they are (indoors if they're in).
+func _shelter(i: int, from: Vector3) -> void:
+	if act[i] >= 0 and act[i] != Defs.SHELTER: _drop(i)
+	if not fled_from.has(i):
+		fled_from[i] = from
+		flees += 1
+	plans[i] = PackedInt32Array([Defs.SHELTER])
+	step_i[i] = 0
+	act[i] = Defs.SHELTER
+	act_t[i] = 1.0e9
+
+## Quiet again where `i` fled from: back to their own life (home first).
+func _calm(i: int) -> void:
+	fled_from.erase(i)
+	returns += 1
+	act[i] = -1
+	plans[i] = PackedInt32Array()
+	recheck[i] = 0.0
+	_queue(i)
+
+## Up to REFUGES road nodes on walk island `isl` clear of the war zones by
+## REFUGE_CLEAR, the nearest `p` first, spread 150 m apart. Few, as each is
+## a route field.
+func _pick_refuges(isl: int, p: Vector3, dz: Object) -> Array:
+	var n_all: int = graph.field_from if graph.field_from > 0 else graph.size()
+	var stride := maxi(n_all / 700, 1)
+	var cand: Array = []
+	for n in range(0, n_all, stride):
+		if graph.island_of(n) != isl: continue
+		var w: Vector3 = map.world_at(graph.cell_of(n))
+		if dz.hot(w, Defs.REFUGE_CLEAR): continue
+		cand.append([w.distance_squared_to(p), n, w])
+	cand.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
+	var out: Array = []
+	var at: Array = []
+	for c: Array in cand:
+		var ok := true
+		for q: Vector3 in at:
+			if q.distance_to(c[2]) < 150.0: ok = false
+		if not ok: continue
+		out.append(c[1])
+		at.append(c[2])
+		if out.size() >= Defs.REFUGES: break
+	return out
+
+## How many are running or sheltering now.
+func fleeing() -> int:
+	var n := 0
+	for i: int in fled_from:
+		if alive[i] != 0 and (act[i] == Defs.FLEE or act[i] == Defs.SHELTER): n += 1
+	return n
 
 ## --- Fields ------------------------------------------------------------
 

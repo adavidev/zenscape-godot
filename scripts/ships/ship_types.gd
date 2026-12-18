@@ -127,6 +127,36 @@ const TYPES := {
 			{"top": Color(0.08, 0.08, 0.08), "boot": Color(0.2, 0.5, 0.3), "bottom": BLACK, "sail": Color(0.9, 0.7, 0.2), "emblem": "cross"},
 			{"top": Color(0.08, 0.08, 0.08), "boot": Color(0.95, 0.85, 0.2), "bottom": BLACK, "sail": Color(0.72, 0.18, 0.12), "emblem": "stripes"}],
 		"names": ["Beata Vergine", "Due Sorelle", "San Marco"]},
+	# The island ferries (scripts/city/ferries/: not in the navy's FLEET; the
+	# city's ferry landings build them). A screw passenger steamer of the
+	# 1890s-1900s, after the lagoon and gulf steamers of Venice, Naples and
+	# the Dalmatian coast: a low black hull, a long white saloon with an
+	# awning over the deck above it, a tall thin funnel; and a paddle steamer
+	# of the same years (the lake and coast paddlers), her wheels in paddle
+	# boxes either side amidships.
+	"ferry": {"kind": "ferry", "role": "merchant", "kg": -0.5, "resist": 1.0, "top_speed": 6.0, "rudder": 4.0, "upperworks": 2.5,
+		"hull": {"length": 36.0, "beam": 6.4, "draught": 1.9, "freeboard": 1.6, "sheer_fwd": 0.9, "sheer_aft": 0.3, "ram": 0.0, "counter": 1.8,
+			"bow_fine": 1.9, "stern_fine": 2.2, "bilge": 2.6, "tumblehome": 0.0, "bow_rake": 1.2, "keel_rise": 0.2},
+		"rig": {"masts": [{"f": 13.0, "h": 11.0, "rig": "pole"}],
+			"funnels": [{"f": 2.0, "h": 7.5, "r": 0.62, "rake": 0.08}],
+			"houses": [{"f": -2.0, "l": 22.0, "w": 5.2, "h": 2.2}, {"f": 7.5, "l": 2.6, "w": 3.2, "h": 1.8, "y": 2.2}],
+			"awning": {"f": -5.0, "l": 18.0, "w": 5.8, "h": 2.1, "y": 2.2},
+			"boats": 2},
+		"liveries": [{"top": BLACK, "boot": WHITE, "bottom": RED, "house": WHITE, "funnel": Color(0.86, 0.66, 0.36), "band": BLACK, "awning": Color(0.92, 0.9, 0.82), "name": "Island steam ferries"},
+			{"top": Color(0.12, 0.2, 0.16), "boot": WHITE, "bottom": RED, "house": WHITE, "funnel": BLACK, "band": Color(0.75, 0.15, 0.1), "awning": Color(0.86, 0.74, 0.56), "name": "Gulf steam navigation"}],
+		"names": ["Isola", "Marina", "Gabbiano", "Sirena", "Stella del Mare", "Lido"]},
+	"paddle_ferry": {"kind": "paddle_ferry", "role": "merchant", "kg": -0.5, "resist": 1.0, "top_speed": 6.5, "rudder": 4.0, "upperworks": 3.0,
+		"hull": {"length": 44.0, "beam": 6.2, "draught": 1.6, "freeboard": 1.8, "sheer_fwd": 1.0, "sheer_aft": 0.4, "ram": 0.0, "counter": 1.6,
+			"bow_fine": 2.0, "stern_fine": 2.1, "bilge": 2.2, "tumblehome": 0.0, "bow_rake": 1.6, "keel_rise": 0.15},
+		"rig": {"masts": [{"f": 17.0, "h": 12.0, "rig": "pole"}],
+			"funnels": [{"f": -1.0, "h": 8.5, "r": 0.75, "rake": 0.1}],
+			"houses": [{"f": -11.0, "l": 14.0, "w": 5.4, "h": 2.2}, {"f": 9.0, "l": 8.0, "w": 5.0, "h": 2.2}, {"f": 2.0, "l": 3.0, "w": 9.0, "h": 1.4, "y": 3.2}],
+			"awning": {"f": -11.0, "l": 13.0, "w": 6.0, "h": 2.1, "y": 2.2},
+			"paddles": {"f": 2.0, "r": 2.6, "w": 2.2},
+			"boats": 2},
+		"liveries": [{"top": BLACK, "boot": WHITE, "bottom": RED, "house": WHITE, "funnel": Color(0.86, 0.66, 0.36), "band": BLACK, "awning": Color(0.92, 0.9, 0.82), "paddle_box": WHITE},
+			{"top": WHITE, "boot": BLACK, "bottom": RED, "house": WHITE, "funnel": Color(0.75, 0.15, 0.1), "band": BLACK, "awning": Color(0.82, 0.3, 0.22), "paddle_box": BLACK}],
+		"names": ["Regina", "Principessa", "Città di Lussino", "Vittoria"]},
 	"fishing": {"kind": "fishing", "role": "fishing", "kg": -0.25, "resist": 1.0, "top_speed": 0.0, "rudder": 0.8, "rudder_rate": 20.0, "upperworks": 0.1,
 		"hull": {"length": 8.5, "beam": 2.8, "draught": 0.8, "freeboard": 0.8, "sheer_fwd": 0.5, "sheer_aft": 0.4, "ram": 0.0, "counter": 0.0,
 			"bow_fine": 1.6, "stern_fine": 1.6, "bilge": 2.4, "tumblehome": 0.0, "bow_rake": 0.3, "keel_rise": 0.1},
