@@ -431,15 +431,15 @@ func _decide() -> void:
 		# Crew still aboard from a run away from home: back home, taking riders
 		# for there (once it's quiet there).
 		if crew_aboard and here != int(s.dock) and sim.buildings.has(int(s.dock)):
-			if unsafe(int(s.dock)): continue
 			# Sent to fetch riders: they go where they are bound first.
 			var fetched: Array = (by_dock.get(here, []) as Array).filter(func(k: int) -> bool: return waiting.has(k))
-			if bool(s.get("fetching", false)) and not fetched.is_empty():
+			if bool(s.get("fetching", false)) and not fetched.is_empty() and not unsafe(int(waiting[fetched[0]].to)):
 				s.fetching = false
 				var bound := int(waiting[fetched[0]].to)
 				_load(s, fetched, bound, v)
 				_depart(s, bound, "ferry")
 				continue
+			if unsafe(int(s.dock)): continue
 			s.fetching = false
 			_load(s, by_dock.get(here, []), int(s.dock), v)
 			_depart(s, int(s.dock), "return")

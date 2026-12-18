@@ -297,13 +297,6 @@ func water_path(a: Vector3, b: Vector3) -> Array:
 
 ## --- Trips -----------------------------------------------------------------------
 
-func _route(s: Dictionary, to: int, job: String) -> void:
-	var k := at_dock(to).size()
-	# The slot is the stage's face when nobody lies there or is coming to it.
-	if k == 0 and _coming(to): k = 1
-	s.slot = k
-	_route_to(s, moor_pos(to, k), to, job)
-
 func _route_to(s: Dictionary, dest: Vector3, to: int, job: String) -> void:
 	var launch: bool = s.state == "hull"
 	var was_moored: bool = s.state == "moored" and int(s.at) != 0
@@ -396,7 +389,7 @@ func _lay(s: Dictionary, from: Vector3, raw: Array, launch: bool, to_dock: bool)
 			path.append(q)
 			vmax.append(vc)
 	path.append(pts[-1])
-	vmax.append(0.0 if to_dock else V_SERVICE)
+	vmax.append(0.0)
 	# Off the berth or the ways: harbour speed for the first stretch.
 	if launch or bool(s.get("leaving", false)):
 		var run := 0.0
@@ -496,18 +489,28 @@ func _land_one(s: Dictionary, d: int) -> void:
 	super(s, d)
 
 func _settle(s: Dictionary, d: int) -> void:
-	var k := at_dock(d).size() if d != 0 else 0
 	super(s, d)
 	s.path = []
 	s.leg = 0
 	s.v = 0.0
 	s.launching = false
+	s.leaving = false
 	if d != 0:
-		var slot := maxi(k, 0)
-		s.pos = moor_pos(d, slot)
+		var slot := int(s.get("slot", 0))
 		s.berth_of = d
+		# Alongside she lies heading the way she came in; lying off, bow to sea.
 		s.heading = float(s.get("berth_h", berth_heading(d, slot))) if slot == 0 else berth_heading(d, slot)
-		s.slot = slot
+	else:
+		s.pos.y = map.sea_y
+
+## Where she waits out fighting with no quiet landing: the airships' point
+## off the war zone, moved onto the nearest open water.
+func _hold_point(s: Dictionary) -> Vector3:
+	var p := super(s)
+	var g := _route_grid()
+	var n := _open_near(g, _node_of(p))
+	if n.x < 0: n = _open_near(g, _node_of(s.pos))
+	return _node_pos(n) if n.x >= 0 else Vector3(s.pos.x, map.sea_y, s.pos.z)
 
 ## Ferries carry passengers and the mail; trade goes by the airships.
 func _trade_load(_v: RefCounted) -> Dictionary:
