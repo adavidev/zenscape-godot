@@ -121,7 +121,10 @@ var council: RefCounted = null
 var fled_from: Dictionary = {}          # slot -> Vector3 they ran from
 var flees := 0
 var returns := 0
-var _war_next := 0.0
+var _war_cursor := 0
+var _refuge_graph := -1
+var war_usec := 0                       # time in _war, for the log
+var war_steps := 0
 var _refuges: Dictionary = {}           # walk island -> [node], this look
 
 ## --- Lamps ---------------------------------------------------------------
@@ -1593,18 +1596,31 @@ func _place(i: int) -> Variant:
 	if inside[i] == 0 and node[i] < 0: return null
 	return map.world_at(_cell(i))
 
-## Every WAR_EVERY days: whoever is in a war zone runs to a refuge on their
+## Each step, WAR_SLICE villagers: whoever is in a war zone runs to a refuge on their
 ## island clear of it; whoever was walking into one stops where they are;
 ## and once the place they fled from has been quiet a while (danger.HOLD),
 ## they think again, which takes them home.
 func _war(day: float) -> void:
 	var dz := _danger()
-	if dz == null or day < _war_next: return
-	_war_next = day + Defs.WAR_EVERY
+	if dz == null: return
 	if not dz.any() and fled_from.is_empty(): return
-	_refuges.clear()
+	var t0 := Time.get_ticks_usec()
+	# Refuges stay put while they're quiet (each is a route field): one the
+	# fighting comes near, or a rebuilt walk graph, and that island picks again.
+	if graph.version != _refuge_graph:
+		_refuge_graph = graph.version
+		_refuges.clear()
+	for isl: int in _refuges.keys():
+		for n: int in _refuges[isl]:
+			if n >= graph.size() or dz.hot(map.world_at(graph.cell_of(n)), Defs.REFUGE_CLEAR * 0.5):
+				_refuges.erase(isl)
+				break
+	# A slice of the town a step (WAR_SLICE), not everyone at once.
+	var n_all := alive.size()
 	var fleet := _fleet()
-	for i in alive.size():
+	var todo := mini(Defs.WAR_SLICE, n_all)
+	for k in todo:
+		var i := (_war_cursor + k) % n_all
 		if alive[i] == 0: continue
 		var a := act[i]
 		if (a == Defs.RIDE_HOME or a == Defs.RIDE_WORK) and fleet != null and fleet.is_aboard(i): continue
@@ -1620,7 +1636,7 @@ func _war(day: float) -> void:
 				_calm(i)    # quiet again before they got there: back they go
 			elif target[i] < 0 or dz.hot(map.world_at(graph.cell_of(target[i])), 30.0): _flee(i, dz, p)
 			continue
-		if not dz.any(): 
+		if not dz.any():
 			if fled_from.has(i): fled_from.erase(i)
 			continue
 		if dz.hot(p):
@@ -1628,6 +1644,9 @@ func _war(day: float) -> void:
 		elif a >= 0 and Defs.is_go(a) and target[i] >= 0 and a != Defs.GO_FIELD:
 			var t: Vector3 = map.world_at(graph.cell_of(target[i]))
 			if dz.hot(t): _shelter(i, t)
+	_war_cursor = (_war_cursor + todo) % maxi(n_all, 1)
+	war_usec += Time.get_ticks_usec() - t0
+	war_steps += 1
 
 ## Sends villager `i` (at `p`) running to the nearest refuge on their island,
 ## or, with none clear, keeps them where they are.

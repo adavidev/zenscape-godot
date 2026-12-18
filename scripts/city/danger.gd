@@ -29,6 +29,7 @@ var spots: Array = []       ## {p: Vector3, r: float, until: float}
 var clock := 0.0
 var version := 0            ## bumped when a war zone starts or ends
 var stamps := 0             ## for checks
+var usec := 0               ## time in _process, for the log
 var _poll_t := 0.0
 var _was_hot := false
 
@@ -41,6 +42,7 @@ func setup(army: Node, guns: Node = null) -> void:
 ## Marks the ground within `radius` of `at` as a war zone from now for HOLD s.
 func stamp(at: Vector3, radius: float, hold := HOLD) -> void:
 	stamps += 1
+	_dirty = true
 	var until := clock + hold
 	for s: Dictionary in spots:
 		if Vector2(at.x - s.p.x, at.z - s.p.z).length() < MERGE:
@@ -56,13 +58,30 @@ func stamp(at: Vector3, radius: float, hold := HOLD) -> void:
 	spots.append({"p": at, "r": radius, "until": until})
 	if spots.size() == 1: version += 1
 
-## Whether `p` is in a war zone (within `margin` m of one).
+## Whether `p` is in a war zone (within `margin` m of one). Reads packed
+## copies of the spots (_pack), as villagers ask it hundreds of times a step.
 func hot(p: Vector3, margin := 0.0) -> bool:
-	for s: Dictionary in spots:
-		var r := float(s.r) + margin
-		if absf(p.x - s.p.x) > r or absf(p.z - s.p.z) > r: continue
-		if Vector2(p.x - s.p.x, p.z - s.p.z).length() < r: return true
+	if _dirty: _pack()
+	for k in _px.size():
+		var r := _pr[k] + margin
+		var dx := p.x - _px[k]
+		var dz := p.z - _pz[k]
+		if dx * dx + dz * dz < r * r: return true
 	return false
+
+var _px := PackedFloat32Array()
+var _pz := PackedFloat32Array()
+var _pr := PackedFloat32Array()
+var _dirty := true
+func _pack() -> void:
+	_dirty = false
+	_px.resize(spots.size())
+	_pz.resize(spots.size())
+	_pr.resize(spots.size())
+	for k in spots.size():
+		_px[k] = spots[k].p.x
+		_pz[k] = spots[k].p.z
+		_pr[k] = spots[k].r
 
 func any() -> bool:
 	return not spots.is_empty()
@@ -97,6 +116,7 @@ func extent() -> Rect2:
 
 func _process(delta: float) -> void:
 	delta = minf(delta, 0.1)
+	var t0 := Time.get_ticks_usec()
 	clock += delta
 	_poll_t -= delta
 	if _poll_t <= 0.0:
@@ -104,7 +124,9 @@ func _process(delta: float) -> void:
 		_poll()
 	# Settled areas drop out.
 	for k in range(spots.size() - 1, -1, -1):
-		if float(spots[k].until) < clock: spots.remove_at(k)
+		if float(spots[k].until) < clock:
+			spots.remove_at(k)
+			_dirty = true
 	var now := not spots.is_empty()
 	if now != _was_hot:
 		_was_hot = now
@@ -112,6 +134,7 @@ func _process(delta: float) -> void:
 		var t := "Fighting: the townsfolk, airships and shipping keep clear of it" if now else "All quiet: the townsfolk and the shipping come back"
 		print("war: ", t)
 		said.emit(t)
+	usec += Time.get_ticks_usec() - t0
 
 ## The armies and the fleets as they stand: units in action, enemy columns,
 ## men-of-war in a sea fight.
