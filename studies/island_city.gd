@@ -446,6 +446,15 @@ func _build_walkers(args: PackedStringArray) -> void:
 	print("island city: a squad of %d, a front of %d m planned" % [squad.size(), roundi((front.get("segs", []) as Array).size() * 1.6)])
 	# --battle: two AI armies fight it out (F2 starts or stops one), and the
 	# camera follows the fighting (F3 lets go or follows again).
+	# The air arm (scripts/walkers/air_wing.gd): a seaplane station on the
+	# town's shore with its service seaplanes (--no-air-wing; --no-air-auto:
+	# only your orders send them up).
+	if seaplane_view != null: walkers.air.sea = seaplane_view.water
+	walkers.air.auto = not "--no-air-auto" in args
+	if not "--no-air-wing" in args:
+		var t0 := Time.get_ticks_msec()
+		var ok: bool = walkers.air.find_station(walkers.home)
+		print("island city: seaplane station %s (%d ms)" % [str(walkers.air.station.get("top", "none")) if ok else "none (no shore)", Time.get_ticks_msec() - t0])
 	if "--battle" in args: walkers.start_battle()
 	# The army's troop-carrier airship at her mast by the town (--no-troopship);
 	# --carrier-demo runs her through an island hop on her own, the camera after her.
@@ -1145,6 +1154,7 @@ func _air_step() -> void:
 	if walkers != null and walkers.get("carriers") != null:
 		for c: Dictionary in walkers.carriers.list:
 			fleet.obstacles.append([c.pos, 78.0, 28.0])
+	if walkers != null and walkers.get("air") != null: walkers.air.wind = Vector3(fleet.wind.x, 0.0, fleet.wind.y)
 
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
@@ -1763,7 +1773,7 @@ func _update_hud() -> void:
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:
-		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, F2 AI battle, F3 battle camera" % walkers.summary()
+		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, Shift+P service seaplanes, F2 AI battle, F3 battle camera" % walkers.summary()
 	if nations != null: _hud.text += "\n" + nations.summary()
 	if danger != null and (danger.any() or (villagers != null and not villagers.fled_from.is_empty())):
 		var held := 0
