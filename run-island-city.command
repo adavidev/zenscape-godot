@@ -18,6 +18,27 @@ fi
 # Either takes a layout after the seed: --adriatic=7:dalmatian, --archipelago=:ring.
 # --world-map[=SEED[:NATIONS]]: a world map of rival island nations (worldgen.js,
 # 4 nations by default) baked into assets/islands/world/; wars between them.
+# A bake is kept and reused when the seed, the layout and tools/islandgen are
+# all unchanged since it was made (DIR/.bake-key); --rebake always bakes anew.
+# A random seed (none given) always bakes.
+rebake=0
+for a in "$@"; do [[ "$a" == --rebake ]] && rebake=1; done
+# bake SEED DIR SHAPE: run.mjs into DIR unless DIR's bake matches; prints its stats.
+bake() {
+  local seed="$1" dir="$2" shape="$3" key
+  key="$seed|$shape|$(/bin/cat "$PROJECT_DIR"/tools/islandgen/*.js "$PROJECT_DIR"/tools/islandgen/*.mjs | /usr/bin/shasum | /usr/bin/cut -d' ' -f1)"
+  if (( ! rebake )) && [[ -f "$dir/island.json" && -f "$dir/.bake-key" && -f "$dir/.bake-stats" && "$(<"$dir/.bake-key")" == "$key" ]]; then
+    print -u2 -r -- "Same seed and generator as the last bake: reusing $dir (--rebake to bake anew)"
+    /bin/cat "$dir/.bake-stats"
+    return 0
+  fi
+  /bin/rm -f "$dir/.bake-key"
+  local out
+  out=$("$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$dir" "$shape") || return 1
+  print -r -- "$out" > "$dir/.bake-stats"
+  print -r -- "$key" > "$dir/.bake-key"
+  print -r -- "$out"
+}
 args=()
 for a in "$@"; do
   if [[ "$a" == --world-map || "$a" == --world-map=* ]]; then
@@ -32,7 +53,7 @@ for a in "$@"; do
       exit 1
     fi
     print -r -- "Baking a world map, seed $seed"
-    "$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/world" "world${count:+:$count}" || exit 1
+    bake "$seed" "$PROJECT_DIR/assets/islands/world" "world${count:+:$count}" || exit 1
     args+=("--island=world")
   elif [[ "$a" == --archipelago || "$a" == --archipelago=* || "$a" == --adriatic || "$a" == --adriatic=* ]]; then
     kind="${a%%=*}"; kind="${kind#--}"
@@ -48,11 +69,11 @@ for a in "$@"; do
       exit 1
     fi
     print -r -- "Baking an archipelago ($kind), seed $seed"
-    bake_out=$("$NODE_BIN" "$PROJECT_DIR/tools/islandgen/run.mjs" "$seed" "$PROJECT_DIR/assets/islands/archipelago" "$kind$want") || exit 1
+    bake_out=$(bake "$seed" "$PROJECT_DIR/assets/islands/archipelago" "$kind$want") || exit 1
     layout=$(print -r -- "$bake_out" | /usr/bin/sed -n 's/.*"layout": *"\([a-z]*\)".*/\1/p' | head -1)
     print -r -- "Archipelago ($kind) seed $seed, layout ${layout:-unknown}"
     args+=("--island=archipelago")
-  else
+  elif [[ "$a" != --rebake ]]; then
     args+=("$a")
   fi
 done
