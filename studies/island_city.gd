@@ -492,6 +492,29 @@ func _build_danger() -> void:
 	sim.set_meta("danger", danger)
 	if navy != null: navy.danger = danger
 
+## The war line (HUD, and the log every 10 s while it lasts): "" in peace.
+func _war_line() -> String:
+	if danger == null or not (danger.any() or (villagers != null and not villagers.fled_from.is_empty())): return ""
+	var held := 0
+	for f: RefCounted in [fleet, seaplanes]:
+		if f == null: continue
+		for sp: Dictionary in f.ships:
+			if sp.has("hold_for") or String(sp.get("job", "")) == "refuge": held += 1
+	var out := 0
+	if navy != null:
+		for sp: Dictionary in navy.ships:
+			if sp.has("war_home"): out += 1
+	return "War zones %d   Townsfolk sheltering %d   Air craft holding off %d   Shipping put out %d" % [
+		danger.spots.size(), villagers.fleeing() if villagers != null else 0, held, out]
+
+var _war_log_t := 0.0
+func _war_log(delta: float) -> void:
+	_war_log_t -= delta
+	if _war_log_t > 0.0: return
+	_war_log_t = 10.0
+	var l := _war_line()
+	if l != "": print("war: ", l)
+
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
 	sim.villagers = villagers
@@ -1180,6 +1203,7 @@ func _process(delta: float) -> void:
 		for a: String in LaunchArgs.user_args():
 			if a.begins_with("--day-seconds="): DAY_SECONDS = maxf(a.get_slice("=", 1).to_float(), 1.0)
 	_air_step()
+	if danger != null: _war_log(delta)
 	sim.step(delta * speed / DAY_SECONDS)
 	# The rival towns (counted people) step one a frame, every RIVAL_EVERY
 	# frames, with the days they're owed: all three every frame was ~1 ms.
@@ -1803,18 +1827,8 @@ func _update_hud() -> void:
 	if walkers != null:
 		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, Shift+P service seaplanes, F2 AI battle, F3 battle camera" % walkers.summary()
 	if nations != null: _hud.text += "\n" + nations.summary()
-	if danger != null and (danger.any() or (villagers != null and not villagers.fled_from.is_empty())):
-		var held := 0
-		for f: RefCounted in [fleet, seaplanes]:
-			if f == null: continue
-			for sp: Dictionary in f.ships:
-				if sp.has("hold_for") or String(sp.get("job", "")) == "refuge": held += 1
-		var out := 0
-		if navy != null:
-			for sp: Dictionary in navy.ships:
-				if sp.has("war_home"): out += 1
-		_hud.text += "\nWar zones %d   Townsfolk sheltering %d   Air craft holding off %d   Shipping put out %d" % [
-			danger.spots.size(), villagers.fleeing() if villagers != null else 0, held, out]
+	var wl := _war_line()
+	if wl != "": _hud.text += "\n" + wl
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()

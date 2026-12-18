@@ -109,10 +109,9 @@ func _process(delta: float) -> void:
 	if now != _was_hot:
 		_was_hot = now
 		version += 1
-		if now:
-			said.emit("Fighting: the townsfolk, airships and shipping keep clear of it")
-		else:
-			said.emit("All quiet: the townsfolk and the shipping come back")
+		var t := "Fighting: the townsfolk, airships and shipping keep clear of it" if now else "All quiet: the townsfolk and the shipping come back"
+		print("war: ", t)
+		said.emit(t)
 
 ## The armies and the fleets as they stand: units in action, enemy columns,
 ## men-of-war in a sea fight.
