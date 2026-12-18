@@ -121,9 +121,9 @@ vec3 ep_wash(int k) {
 	if (k == 0) return vec3(0.815, 0.509, 0.018);   // buttercup
 	if (k == 1) return vec3(0.900, 0.880, 0.780);   // oxeye daisy
 	if (k == 2) return vec3(0.687, 0.064, 0.025);   // poppy
-	if (k == 3) return vec3(0.255, 0.140, 0.527);   // lupine
-	if (k == 4) return vec3(0.730, 0.188, 0.392);   // cosmos pink
-	if (k == 5) return vec3(0.480, 0.060, 0.250);   // cosmos magenta
+	if (k == 3) return vec3(0.254, 0.238, 0.413);   // lupine
+	if (k == 4) return vec3(0.610, 0.314, 0.279);   // cosmos pink
+	if (k == 5) return vec3(0.386, 0.145, 0.198);   // cosmos rose
 	return vec3(0.800, 0.480, 0.012);               // dandelion
 }
 
@@ -159,14 +159,62 @@ void ep_drift_layer(vec2 q, float cell, float chance, vec2 rad, int salt, inout 
 // the drift's kind (ep_wash). `amount` scales how many drifts there are (0:
 // none). Drifts (DRIFT m cells) and small patches (PATCH m), their edges
 // ragged by a warp.
-vec2 ep_bloom(vec2 p, float amount, vec2 off) {
+#ifdef EP_FLOWER_FIELDS
+// Table layout in EndlessGrass._field_uniforms. Each tile header stores
+// the first record and count for this warped world point.
+uniform int flower_field_count = 0;
+uniform vec4 flower_field_box = vec4(0.0);
+uniform vec4 flower_grid = vec4(0.0);
+uniform sampler2D flower_table : filter_nearest, repeat_disable;
+
+vec4 ep_flower_row(int i) {
+	int width = textureSize(flower_table,0).x;
+	return texelFetch(flower_table,ivec2(i%width,i/width),0);
+}
+#endif
+
+// ep_bloom, and `field` the strongest placed field's weight there (x, 0 none)
+// and its paint (y), for the paint to hold a field's colour from up high.
+vec2 ep_bloom_field(vec2 p, float amount, vec2 off, out vec2 field) {
 	vec2 best = vec2(0.0);
+	field = vec2(0.0, 1.0);
 	if (amount <= 0.0) return best;
 	vec2 q = p + off;
 	q += (vec2(ep_noise(q / 41.0 + vec2(4.2, -2.6)), ep_noise(q / 41.0 + vec2(-3.3, 7.9))) - 0.5) * 30.0;
 	ep_drift_layer(q, 46.0, 0.44 * amount, vec2(0.28, 0.5), 7151, best);
 	ep_drift_layer(q, 15.0, 0.16 * amount, vec2(0.2, 0.38), 9241, best);
 	// Clumps: a drift thick in places, thin in others.
-	best.x *= mix(0.45, 1.0, smoothstep(0.3, 0.68, ep_noise(q / 6.5 + vec2(2.9, -8.1))));
+	float clump = smoothstep(0.3, 0.68, ep_noise(q / 6.5 + vec2(2.9, -8.1)));
+	best.x *= mix(0.45, 1.0, clump);
+#ifdef EP_FLOWER_FIELDS
+	vec2 w = q - off;
+	if (flower_field_count > 0 && w.x > flower_field_box.x && w.y > flower_field_box.y && w.x < flower_field_box.z && w.y < flower_field_box.w) {
+		float thin = mix(0.7, 1.0, clump);
+		ivec2 tile = ivec2(floor(w*flower_grid.z)-flower_grid.xy);
+		ivec2 span = ivec2(ep_flower_row(tile.y*int(flower_grid.w)+tile.x).xy);
+		for (int s = 0; s < span.y; s++) {
+			int base = span.x + 3*s;
+			vec4 seg = ep_flower_row(base);
+			vec4 arg = ep_flower_row(base+1);
+			vec2 a = seg.xy;
+			vec2 ab = seg.zw - a;
+			if (any(greaterThan(abs(w - a), abs(ab) + vec2(max(arg.x, arg.y))))) continue;
+			float t = clamp(dot(w - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+			float d = length(w - (a + ab * t));
+			float r = mix(arg.x, arg.y, t);
+			float f = 1.0 - smoothstep(r - arg.z, r, d);
+			if (f <= 0.0) continue;
+			float fw = arg.w * f * mix(1.0, 0.65, smoothstep(0.0, r, d)) * thin;
+			vec2 style = ep_flower_row(base+2).xy;
+			if (fw > field.x) field = vec2(fw,style.y);
+			if (fw > best.x) best = vec2(fw,style.x);
+		}
+	}
+#endif
 	return best;
+}
+
+vec2 ep_bloom(vec2 p, float amount, vec2 off) {
+	vec2 field;
+	return ep_bloom_field(p, amount, off, field);
 }

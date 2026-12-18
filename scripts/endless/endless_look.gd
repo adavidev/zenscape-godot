@@ -32,9 +32,9 @@ extends Node3D
 ## The day cycle (scripts/endless/day_cycle.gd, day-cycle-handoff.md) runs
 ## by default from the opening hour: --day=0 stops it (--day or --day=1
 ## runs it from --hour=H too), --day-length=S (seconds a cycle, 900),
-## --day-at=dawn|noon|dusk|blue (where it starts), --night=1 (the full night
-## under the horizon instead of the blue hour). T sweeps to the next stop
-## (dawn, noon, dusk, blue hour), ] and [ speed time up and back, L steps
+## --day-at=dawn|noon|dusk|blue (where it starts), --night=0 (hold at blue
+## hour) or --night=1 (full night without the blue-hour transition).
+## T sweeps to the next stop (dawn, noon, dusk, midnight), ] and [ speed time up and back, L steps
 ## to the next mood.
 
 const LandscapeLighting = preload("res://scripts/landscape_lighting.gd")
@@ -148,6 +148,9 @@ var _land_seed := 0
 var ground: ShaderMaterial
 ## Copies of `ground` (the rocks' bare one) that take its haze each frame too.
 var ground_copies: Array[ShaderMaterial] = []
+## `ground` without the river's water (land_shader dry), for the land chunks
+## no river reaches (LandStream); kept in step by `_sync_dry`. Null with --dry-land=0.
+var ground_dry: ShaderMaterial
 ## The haze's aerial share by day (AERIAL, or DistanceRead's with --far-haze).
 var _aerial := AERIAL
 ## The haze's curve by day (FOG_CURVE, or DistanceRead's with --far-haze).
@@ -256,16 +259,42 @@ static func reset_season_globals() -> void:
 ## --land-paint=old (`old` true) the same file compiled with ZS_LAND_OLD: the
 ## paint before the noise lattices and its skipped work (per-pixel hashes,
 ## docs/design/endless-flight/handoff-land-paint.md), its own variant so the new path pays nothing.
-static func land_shader(old := "--land-paint=old" in LaunchArgs.user_args()) -> Shader:
+## `dry`: the same compiled with ZS_DRY_LAND, without the river's water (for
+## the chunks no river reaches: `ground_dry`).
+static func land_shader(old := "--land-paint=old" in LaunchArgs.user_args(), dry := false) -> Shader:
 	var base: Shader = preload("res://shaders/endless_ground.gdshader")
-	if not old: return base
-	if _old_land == null:
-		_old_land = Shader.new()
+	if not old and not dry: return base
+	var key := int(old)+2*int(dry)
+	if not _land_variants.has(key):
+		var sh := Shader.new()
 		var code := base.code
 		var at := code.find("\n")
-		_old_land.code = code.substr(0,at+1)+"#define ZS_LAND_OLD\n"+code.substr(at+1)
-	return _old_land
-static var _old_land: Shader
+		sh.code = code.substr(0,at+1)+("#define ZS_LAND_OLD\n" if old else "")+("#define ZS_DRY_LAND\n" if dry else "")+code.substr(at+1)
+		_land_variants[key] = sh
+	return _land_variants[key]
+static var _land_variants := {}
+
+## Whether the land splits off the chunks no river reaches onto `ground_dry`
+## (--dry-land=0 off: every chunk on `ground`, as before).
+static func dry_land_wanted() -> bool:
+	return not "--dry-land=0" in LaunchArgs.user_args()
+
+## `ground_dry` kept in step with `ground`: every one of its parameters as
+## `ground` has it, checked each frame just before drawing (after every
+## script's `ground.set_shader_parameter` that frame).
+func _sync_dry() -> void:
+	if ground_dry == null or ground == null: return
+	if _dry_names.is_empty():
+		for u: Dictionary in ground.shader.get_shader_uniform_list():
+			_dry_names.append(StringName(u.name))
+	for n: StringName in _dry_names:
+		var v: Variant = ground.get_shader_parameter(n)
+		var had: Variant = _dry_seen.get(n)
+		if typeof(v) == typeof(had) and v == had: continue
+		ground_dry.set_shader_parameter(n,v)
+		_dry_seen[n] = v
+var _dry_names: Array[StringName] = []
+var _dry_seen := {}
 
 ## Whether the full look runs (not --plain-look, not the Compatibility
 ## renderer).
@@ -320,6 +349,7 @@ func setup(land_seed: int) -> void:
 	# The world's mood and hour (its paint), then the flags over them.
 	var world: RefCounted = WorldProfile.current()
 	preload("res://scripts/endless/endless_patch.gd").alpine_lift = float(world.paint.get("alpine_lift",0.0))
+	preload("res://scripts/endless/endless_patch.gd").upland_from_x = float(world.flora_value("upland_from_x",0.0))
 	var world_mood := str(world.paint.get("mood",MOOD))
 	if world_mood in MOODS: mood = world_mood
 	var hour := -1.0
@@ -327,14 +357,16 @@ func setup(land_seed: int) -> void:
 	var day := -1
 	var day_length := DayCycle.LENGTH
 	var day_at := ""
-	var full_night := false
+	var bearing := INF
+	var night_mode := "auto"
 	for a: String in LaunchArgs.user_args():
 		if a.begins_with("--hour="): hour = clampf(a.get_slice("=",1).to_float(),0.0,24.0)
 		elif a == "--day": day = 1
 		elif a.begins_with("--day="): day = 0 if a.get_slice("=",1) == "0" else 1
 		elif a.begins_with("--day-length="): day_length = maxf(a.get_slice("=",1).to_float(),1.0)
+		elif a.begins_with("--sun-bearing="): bearing = deg_to_rad(a.get_slice("=",1).to_float())
 		elif a.begins_with("--day-at="): day_at = a.get_slice("=",1)
-		elif a.begins_with("--night="): full_night = a.get_slice("=",1) != "0"
+		elif a.begins_with("--night="): night_mode = a.get_slice("=",1)
 		elif a.begins_with("--key="): _key_arg = a.get_slice("=",1).to_float()
 		elif a.begins_with("--fill="): _fill_arg = a.get_slice("=",1).to_float()
 		elif a.begins_with("--mood=") and a.get_slice("=",1) in MOODS: mood = a.get_slice("=",1)
@@ -370,7 +402,8 @@ func setup(land_seed: int) -> void:
 	show_mood(mood,false)
 	# The cycle owns the phase (celestial's own 480 s loop stays off).
 	celestial.cycling = false
-	if not full_night: celestial.night_floor = DayCycle.FLOOR
+	if night_mode == "0": celestial.night_floor = DayCycle.FLOOR
+	celestial.flight_twilight = night_mode == "auto"
 	if hour >= 0.0: celestial.set_phase(hour/24.0)
 	cycle = DayCycle.new(day_length)
 	# A one-profile world whose paint says `still` holds its hour (the
@@ -383,6 +416,9 @@ func setup(land_seed: int) -> void:
 		elif day_at.is_valid_float():
 			celestial.set_phase(clampf(day_at.to_float(),0.0,24.0)/24.0)
 			cycle.set_phase(celestial.phase)
+	# Compass bearing at launch. Rotate the entire sky once so a running
+	# clock, shadows and water reflections continue to share one sun.
+	if bearing != INF: _aim_sun(celestial.phase,bearing)
 	_exposure()
 	# The sky's own cloud deck off; the cloud volume comes later as a pass.
 	RenderingServer.global_shader_parameter_set("zs_cloud",Vector4(0.0,0.0,20.0,12.0))
@@ -390,7 +426,14 @@ func setup(land_seed: int) -> void:
 	# colour, so from high up the far land's haze meets sky of its colour
 	# (shaders/reference_sky.gdshader ground_horizon).
 	if environment.sky != null and environment.sky.sky_material is ShaderMaterial:
-		(environment.sky.sky_material as ShaderMaterial).set_shader_parameter("ground_horizon",1.0)
+		var sky := environment.sky.sky_material as ShaderMaterial
+		sky.set_shader_parameter("ground_horizon",1.0)
+		sky.set_shader_parameter("flight_night",true)
+		sky.set_shader_parameter("far_side_sky",world.land.get("far_side",0.0) > 0.0)
+		sky.set_shader_parameter("sun_radius",lerpf(0.032,0.014,celestial.dawn_clarity))
+		if lighting.sky_objects != null:
+			var stars := lighting.sky_objects.stars.material_override as ShaderMaterial
+			stars.set_shader_parameter("flight_night",true)
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	# Depth fog's density scales its curve: 1 runs it to all sky.
@@ -403,17 +446,22 @@ func setup(land_seed: int) -> void:
 	environment.fog_depth_curve = _fog_curve
 	_aerial = DistanceRead.aerial(AERIAL)
 	environment.fog_aerial_perspective = _aerial
-	DistanceRead.publish()
+	DistanceRead.publish(world.paint.get("meadow_tint",DistanceRead.MEADOW_TINT))
 	environment.fog_sky_affect = 0.0
 	environment.fog_sun_scatter = SUN_SCATTER
 	environment.fog_light_energy = 1.0
 	_wind_angle = float(absi(hash(land_seed))%6283)/1000.0
 	ground = ShaderMaterial.new()
 	ground.shader = land_shader()
+	if dry_land_wanted():
+		ground_dry = ShaderMaterial.new()
+		ground_dry.shader = land_shader("--land-paint=old" in LaunchArgs.user_args(),true)
+		if not RenderingServer.frame_pre_draw.is_connected(_sync_dry): RenderingServer.frame_pre_draw.connect(_sync_dry)
 	# The paint's noise lattices (tools/bake_land_noise.py), read in place of
 	# per-pixel hashes (er_tnoise, zs_tnoise).
 	ground.set_shader_parameter("er_noise_tex",load("res://assets/textures/land_noise_3d.png"))
 	ground.set_shader_parameter("zs_noise_tex",load("res://assets/textures/land_noise_2d.png"))
+	ground.set_shader_parameter("terrain_trial",not "--no-terrain-materials" in LaunchArgs.user_args())
 	ground.set_shader_parameter("old_rock","--old-rock" in LaunchArgs.user_args())
 	# The land painted simpler from well above (endless_ground `far_simple`):
 	# --far-paint=full keeps the whole paint at every height, --far-paint=a,b
@@ -431,6 +479,8 @@ func setup(land_seed: int) -> void:
 	# tints what it skips).
 	for a in LaunchArgs.user_args():
 		if a.begins_with("--land-skip="): ground.set_shader_parameter("grass_skip",2 if a.get_slice("=",1) == "show" else clampi(int(a.get_slice("=",1)),0,1))
+	ground.set_shader_parameter("cliff_material","--split-coast" in LaunchArgs.user_args() and "--cliff-material" in LaunchArgs.user_args())
+	ground.set_shader_parameter("cliff_slate","--rock-light-a" in LaunchArgs.user_args())
 	ground.set_shader_parameter("rock_erosion_tex",load("res://assets/textures/endless_rock_erosion.png"))
 	# --rock-look=old: the rock before the rich and shape rounds
 	# (rock-polish-handoff.md); the land still bakes its shape unless --rock-shape=0.
@@ -466,6 +516,7 @@ func setup(land_seed: int) -> void:
 	if EndlessClouds.wanted():
 		clouds = EndlessClouds.new()
 		add_child(clouds)
+		if environment.sky != null: clouds.sky_material = environment.sky.sky_material as ShaderMaterial
 		clouds.setup(land_seed,celestial,Vector4(FOG_BEGIN,environment.fog_depth_end,FOG_CURVE,CLOUD_HAZE),SUN_SCATTER*0.5)
 		if sea != null and sea.material_override is ShaderMaterial and (sea.material_override as ShaderMaterial).shader == preload("res://shaders/endless_sea.gdshader"):
 			clouds.sea_material = sea.material_override
@@ -711,9 +762,26 @@ func _river_water(land_seed: int) -> void:
 	# current, a dimmer body and the banks darker in the mirror.
 	if EndlessSea.water_look() > 0:
 		for k: String in RIVER_LOOK: ground.set_shader_parameter(k,RIVER_LOOK[k])
+	# The rush (the ground shader's river_rush): the river drawn as the falls
+	# are, laid flat. On where the world's paint asks it (Nahanni);
+	# --river-look=rush on any map, --river-look=mirror (or =old) without.
+	ground.set_shader_parameter("river_rush",1.0 if river_rush_wanted() else 0.0)
+	var silt := float(WorldProfile.current().paint.get("river_silt",0.0)) > 0.0
+	for arg: String in LaunchArgs.user_args():
+		if arg == "--river-study": silt = true
+		elif arg in ["--no-river-study","--river-look=old","--river-look=mirror"]: silt = false
+	ground.set_shader_parameter("river_study",silt)
 	for arg: String in LaunchArgs.user_args():
 		if arg.begins_with("--river-knob="):
 			ground.set_shader_parameter(arg.get_slice("=",1),str_to_var(arg.get_slice("=",2)))
+
+## Whether the rivers rush (white streaks as the falls'): --river-look=rush
+## yes, =mirror or =old no, else the world's paint `river_rush`.
+static func river_rush_wanted() -> bool:
+	for a: String in LaunchArgs.user_args():
+		if a == "--river-look=rush": return true
+		if a == "--river-look=mirror" or a == "--river-look=old": return false
+	return float(WorldProfile.current().paint.get("river_rush",0.0)) > 0.0
 
 ## Rivers as moving water (unless --river-live=0, river-live-handoff.md): the
 ## ground shader's live path, which reads the channel frame the land's
@@ -803,6 +871,7 @@ func step(delta: float, eye: Vector3, facing := Vector3.FORWARD, view: Camera3D 
 
 func _publish(delta: float) -> void:
 	_time += delta
+	celestial.sample_sky_motion(_time,_land_seed)
 	# The wind wanders a little round its heading, its strength breathing.
 	var angle := _wind_angle+0.35*sin(_time*0.013)
 	var strength := _wind*(0.85+0.15*sin(_time*0.21)*sin(_time*0.077))
@@ -910,14 +979,16 @@ func set_collar_sky(centre: Vector3, radius: float, lo: float, hi: float, hour :
 func turn_ring_to(way: Vector2) -> void:
 	var off := PEAK_SUN
 	for a: String in LaunchArgs.user_args():
-		if a == "--peak-sun=off": return
+		if a == "--peak-sun=off" or a.begins_with("--sun-bearing="): return
 		if a.begins_with("--peak-sun="): off = a.get_slice("=",1).to_float()
 	var hour := float(WorldProfile.current().paint.get("hour",HOUR))
 	if hour < 0.0: hour = HOUR
-	var at: Vector3 = celestial.floored(celestial.ring_at(hour/24.0))
-	var want := atan2(way.x,-way.y)+deg_to_rad(off)
-	celestial.room_yaw = wrapf(atan2(at.x,-at.z)-want,-PI,PI)
+	_aim_sun(hour/24.0,atan2(way.x,-way.y)+deg_to_rad(off))
 	celestial.update_rig()
+
+func _aim_sun(phase: float, want: float) -> void:
+	var at: Vector3 = celestial.floored(celestial.ring_at(phase))
+	celestial.room_yaw = wrapf(atan2(at.x,-at.z)-want,-PI,PI)
 
 ## The phase the sky shows at `eye`: the land's, turned the short way round
 ## toward the collar's by the lift.
@@ -1010,7 +1081,7 @@ static func _scene_linear(display: Vector3, exposure: float) -> Color:
 	var lin := input.inverse()*x/(1.8*exposure)
 	return Color(maxf(lin.x,0.0),maxf(lin.y,0.0),maxf(lin.z,0.0))
 
-## The next stop of the day (dawn, noon, dusk, the blue hour), swept to
+## The next stop of the day (dawn, noon, dusk, midnight), swept to
 ## through the hours between.
 func next_hour() -> void:
 	_hour_taken = true
@@ -1034,6 +1105,7 @@ func hour() -> float:
 	return fposmod(land_phase(),1.0)*24.0
 
 func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_sync_dry): RenderingServer.frame_pre_draw.disconnect(_sync_dry)
 	if post != null: post.free_buffers()
 	if water != null: water.finish()
 	if wind != null:

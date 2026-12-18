@@ -1,0 +1,21 @@
+{
+ "id": "aqueduct_pier_ext_b",
+ "near_tris": 398,
+ "far_tris": 120,
+ "tex": 512,
+ "code_near": {
+  "ivy": 0,
+  "stone": 340
+ },
+ "code_coarse": {
+  "ivy": 356,
+  "stone": 340
+ },
+ "ivy_cards": {
+  "far": 0,
+  "near": 0
+ },
+ "seed": 23,
+ "weathered": 0.6,
+ "piece": "pier_ext"
+}

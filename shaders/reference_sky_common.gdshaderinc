@@ -39,6 +39,11 @@
       // As with the stars, the lower edge extends below the horizon: this
       // world's sky surrounds a floating diorama viewed from above.
       float foot = -0.28 + 0.115 * fold + layer * 0.085 + zs_aurora_shape.y;
+      // The elevated curtains over the flight terrain gather in small
+      // pleats along their lower edge. Keep the folds fixed to azimuth.
+      float pleat = sin(13.0 * a + 3.4 * fold - t * 0.19 + layer)
+        + 0.42 * sin(31.0 * a + 2.5 * fold + t * 0.14);
+      foot += zs_aurora_shape.y * 0.046 * pleat;
       float h = dir.y - foot;
       float height = (0.38 + 0.13 * sin(a * 3.0 + layer * 1.7 + t * 0.035)) * zs_aurora_shape.z;
       float u = max(0.0, h) / height;
@@ -58,6 +63,12 @@
       float rayB = mix(0.5, 0.5 + 0.5 * sin(phaseB),
         1.0 - smoothstep(0.5, 2.0, fwidth(phaseB)));
       float rays = 0.22 + 0.50 * rayA + 0.28 * rayB;
+      if (zs_aurora_shape.y > 0.0) {
+        float thread = ribbon * 347.0 + 6.0 * pleat + t * 0.23;
+        float silk = 0.5 + 0.5 * sin(thread) * (1.0 - smoothstep(0.8, 2.8, fwidth(thread)));
+        rays = (0.47 + 0.26 * rayA + 0.18 * rayB + 0.26 * silk) * (0.87 + 0.16 * pleat);
+        curtain *= 0.68 + 0.32 * exp(-u * 4.0);
+      }
       float gathering = 0.5 + 0.30 * sin(a * 4.0 + fold * 1.3 - t * 0.065 + layer * 2.1)
         + 0.20 * sin(a * 7.0 - fold + t * 0.04 + layer);
       float clusters = smoothstep(0.16, 0.78, gathering);

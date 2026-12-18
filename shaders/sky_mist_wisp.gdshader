@@ -14,6 +14,8 @@ render_mode unshaded, blend_mix, cull_disabled, shadows_disabled, depth_draw_nev
 uniform float strength = 0.8;
 // How far (m) a wisp wanders about its place.
 uniform float sway = 9.0;
+// Break the level streak into small billows over turbulent water.
+uniform bool rising_spray = false;
 // Within this many metres of the scene behind it, it thins away.
 uniform float soft_depth = 12.0;
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest, repeat_disable;
@@ -70,6 +72,15 @@ void fragment() {
 	float streak = wisp_noise(vec2(q.x * 2.5 + flow + seed * 13.0, q.y * 4.5 + seed * 7.0)) * 0.6
 		+ wisp_noise(vec2(q.x * 6.0 - flow * 1.7, q.y * 9.0 + seed * 3.0)) * 0.4;
 	float body = ends * sides * smoothstep(0.25, 0.75, streak + (1.0 - abs(q.y)) * 0.2);
+	if (rising_spray) {
+		vec2 uv = q * vec2(4.0, 1.5) + seed * 37.0;
+		float curl = wisp_noise(uv + vec2(flow, -flow)) - 0.5;
+		float tuft = wisp_noise(uv * 2.8 + vec2(-flow, 3.0 * flow) + curl);
+		float height = q.y + 0.65 * curl + 0.16 * (tuft - 0.5);
+		float fringe = 1.0 - smoothstep(0.08, 0.96, abs(height));
+		body = ends * sides * fringe * smoothstep(0.22, 0.78, 0.52 * streak + 0.48 * tuft + 0.1);
+		body *= smoothstep(9.0, 44.0, -VERTEX.z);
+	}
 	ALBEDO = shade;
 	ALPHA = clamp(body, 0.0, 1.0) * opacity;
 	if (soft_depth > 0.0) {

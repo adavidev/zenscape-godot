@@ -731,6 +731,8 @@ func _flock_step(f: Flock, delta: float, eye: Vector3, pp: Vector3, pv: Vector3,
 			var to := pp-f.a
 			if feet == Vector3.INF and to.length() < flush_reach() and to.dot(pv) < 0.0:
 				_flush(f,pp,fwd,right)
+			elif feet == Vector3.INF and not passers.is_empty() and _passer_flush(f):
+				pass
 			elif feet != Vector3.INF and _clock > f.calm and _him_near(f,feet):
 				_scatter(f,feet)
 			elif feet == Vector3.INF and (to.dot(fwd) > 60.0 or to.length() > AHEAD.y*1.6):
@@ -865,6 +867,34 @@ func _flush(f: Flock, pp: Vector3, fwd: Vector3, right: Vector3) -> void:
 	f.heading = fwd
 	f.spread = _rng.randf_range(0.9,1.3)
 	_startle(f,pp)
+
+## Others flying past (scripts/endless/passers.gd `list`, set by the game each
+## frame): they flush a perched flock as the plane does, but it doesn't ride
+## with them; it bursts off along their way and peels aside.
+var passers: Array = []
+
+func _passer_flush(f: Flock) -> bool:
+	for o: Dictionary in passers:
+		var op: Vector3 = o.position
+		var ov: Vector3 = o.velocity
+		var to := op-f.a
+		if to.length() >= flush_reach() or to.dot(ov) >= 0.0: continue
+		var flat := Vector3(ov.x,0.0,ov.z)
+		var fwd := flat.normalized() if flat.length() > 0.5 else f.heading
+		var right := fwd.cross(Vector3.UP)
+		f.state = PEEL
+		f.t = 0.0
+		stats.flushed += 1
+		var lat := (f.a-op).dot(right)
+		f.side = signf(lat) if absf(lat) > 0.5 else (1.0 if _rng.randf() < 0.5 else -1.0)
+		f.heading = fwd
+		f.peel_from = fwd
+		f.climb = _rng.randf_range(0.8,2.6)
+		f.av = Vector3.UP*4.0+fwd*4.0
+		f.spread = _rng.randf_range(0.9,1.3)
+		_startle(f,op)
+		return true
+	return false
 
 ## Flushed on foot: out all at once, round over the tree.
 func _scatter(f: Flock, feet: Vector3) -> void:

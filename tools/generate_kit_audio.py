@@ -247,6 +247,47 @@ def engine():
     write('engine-loop', seamless(x, int(fade * RATE)), 0.8, edge=False)
 
 
+def flight_exhaust():
+    """Load layer under the recorded prop. The recording has a strong 101 Hz
+    beat. Pulse broadband exhaust at half that rate, without another steady
+    tone competing with it. Four seconds holds exactly 202 beats."""
+    rng = random.Random('flight-exhaust')
+    n = int(4.25 * RATE)
+    body = bandpass(pink(rng, n), 270, 0.85)
+    rasp = bandpass(white(rng, n), 850, 0.65)
+    flutter = wander(rng, 4.25, 8, loop=4)
+    x = []
+    for i in range(n):
+        t = i / RATE
+        phase = TAU * (50.5 * t + 0.06 * flutter(t))
+        puff = (0.5 + 0.5 * math.sin(phase)) ** 3
+        x.append(body[i] * (0.4 + puff) + rasp[i] * (0.08 + 0.42 * puff))
+    write('flight-exhaust-loop', seamless(soft(x, 3), RATE // 4), 0.75, edge=False)
+
+
+def flight_rolls():
+    """Pressure and trailing air. One crest over a 0.55 s turn, two over
+    the 0.62 s surge, with a short low kick at the start of the lunge."""
+    for name, peaks in [('roll', [0.22]), ('surge', [0.15, 0.43])]:
+        for take in range(3):
+            rng = random.Random(name + str(take))
+            n = int(0.9 * RATE)
+            body = bandpass(pink(rng, n), 155, 0.65)
+            air = highpass(lowpass(pink(rng, n), 2800), 350)
+            gust = wander(rng, 0.9, 28)
+            x = []
+            for i in range(n):
+                t = i / RATE
+                swell = sum(math.exp(-((t - peak) / (0.09 if t < peak else 0.15)) ** 2)
+                            for peak in peaks)
+                tail = sum(math.exp(-((t - peak - 0.055) / 0.18) ** 2) for peak in peaks)
+                v = body[i] * swell + 0.34 * air[i] * tail * (1 + 0.28 * gust(t))
+                if name == 'surge':
+                    v += 0.38 * math.sin(TAU * (55*t + 0.8*(1-math.exp(-45*t)))) * math.exp(-14*t)
+                x.append(v * min(1, t / 0.016))
+            write('flight-%s-%d' % (name, take + 1), soft(x, 2.5))
+
+
 def engine_start():
     """The engine coughing awake: a few uneven catches, then running at idle."""
     rng = random.Random('engine-start')
@@ -1339,7 +1380,7 @@ TAKES = [air_rush, air_whistle, air_howl, engine, engine_start, wheel_rumble, sk
          chirps, twitters, wings, bird_chorus, insect_hum, fall_roar, fall_spill, rope_creaks, rope_whips, crickets, frog_croaks,
          dragon_wingbeats, dragon_upstrokes, dragon_calls, dragon_growl, stone_grind, rock_debris, dragon_slams, dragon_grip_rumbles,
          gale_howl, buffets, wind_slams, dragon_breaths, serpent_scales, serpent_hum, serpent_breaths,
-         race_cues]
+         race_cues, flight_exhaust, flight_rolls]
 
 if __name__ == '__main__':
     only = sys.argv[1] if len(sys.argv) > 1 else ''

@@ -71,6 +71,13 @@ uniform float stone_cap = 0.48;
 #include "res://shaders/craft_grime.gdshaderinc"
 #endif
 varying vec3 gleam_world;
+#ifdef ZS_STUCCO
+uniform float stucco_scale = 1.1;
+uniform float stucco_mottle = 0.06;
+uniform float stucco_bump = 0.03;
+uniform float stucco_near = 40.0;
+uniform float stucco_far = 220.0;
+#endif
 #ifdef ZS_NIGHT_STONE
 // The ruins at night (night light round 2, docs/design/night-light/
 // round2.md; set by scripts/kit_isle/kit_night_lights.gd, 0 elsewhere):
@@ -91,8 +98,58 @@ varying vec3 world_at;
 #ifdef ZS_PLANE_FLEX
 uniform float flex = 0.0;
 #endif
+#ifdef ZS_PALETTE
+// The island town's shared pieces (scripts/island_town/med_kit.gd
+// `shared`): a vertex's red and green bytes index a row of this palette,
+// one column a style; the instance's custom alpha names the style
+// ((style + 1) / 8).
+uniform sampler2D zs_palette : filter_nearest, repeat_disable;
+#endif
+#ifdef ZS_WINDOW_GLOW
+// The island town's lit rooms (scripts/city/building_lights.gd): a window's
+// pane (UV.x 1, scripts/island_town/med_kit.gd) glows by the instance's
+// light level, carried in its custom alpha beside the style: alpha * 8 =
+// (style + 1) + 0.2 * level, level 0 (dark) to 3 (bright), so it fits in
+// 0..1 at a byte's precision. window_glow is
+// the night's share of the glow (the game sets it from the sky's light).
+uniform float window_glow = 0.0;
+uniform vec3 window_colour : source_color = vec3(1.0, 0.66, 0.32);
+// Worked out a vertex (a pane is flat), so a fragment only adds it.
+varying vec3 v_glow_rgb;
+varying float v_glow_dim;
+#endif
+#ifdef ZS_BAKED_MAPS
+// The isle kit's baked stone (art/blender/isle_kit/isle_kit_bake.py): the
+// code stone's vertex colour (rgb its tones and occlusion, a its shelter)
+// and its faceted faces (a normal in the piece's own frame) on a few
+// triangles' UVs, read where the code stone reads COLOR and its NORMAL.
+uniform sampler2D baked_colour : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D baked_normal : filter_linear_mipmap_anisotropic, repeat_disable;
+#endif
 void vertex() {
 	local = VERTEX;
+#ifdef ZS_WINDOW_GLOW
+	float zs_x = INSTANCE_CUSTOM.a * 8.0;
+	// Oil lamps and candles: warm, a slow waver a window.
+	float zs_k = round((zs_x - floor(zs_x + 0.05)) * 5.0) / 3.0 * step(0.5, UV.x) * window_glow;
+	float zs_seed = fract(sin(dot(MODEL_MATRIX[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	float zs_waver = 0.9 + 0.1 * sin(TIME * (1.3 + zs_seed * 2.1) + zs_seed * 40.0);
+	v_glow_rgb = window_colour * vec3(1.0, 0.85 + 0.15 * zs_k, 0.7 + 0.3 * zs_k) * zs_k * zs_waver * 2.6;
+	v_glow_dim = 0.6 * min(zs_k * 3.0, 1.0);
+#endif
+#ifdef ZS_PALETTE
+	int zs_row = int(round(COLOR.r * 255.0)) + int(round(COLOR.g * 255.0)) * 256;
+	int zs_style = clamp(int(floor(INSTANCE_CUSTOM.a * 8.0 + 0.05)) - 1, 0, 7);
+	COLOR.rgb = texelFetch(zs_palette, ivec2(zs_style, zs_row), 0).rgb;
+#endif
+#ifdef ZS_INSTANCE_TINT
+	// The island town's walls (shaders/island_town.gdshader): where the
+	// vertex alpha says so, the instance's custom colour tints the piece.
+	// An instance with no custom colour (all zero) keeps the vertex's own.
+	if (INSTANCE_CUSTOM.a > 0.0) {
+		COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * INSTANCE_CUSTOM.rgb, COLOR.a);
+	}
+#endif
 #ifdef ZS_STONE_TILE
 	stone_tile_n = NORMAL;
 #endif
@@ -125,6 +182,13 @@ float wear_noise(vec3 p) {
 }
 
 void fragment() {
+#ifdef ZS_BAKED_MAPS
+	vec4 vcol = texture(baked_colour, UV);
+	vec3 baked_n = normalize(texture(baked_normal, UV).xyz * 2.0 - 1.0);
+	NORMAL = normalize((VIEW_MATRIX * vec4(MODEL_NORMAL_MATRIX * baked_n, 0.0)).xyz);
+#else
+	vec4 vcol = COLOR;
+#endif
 	vec3 base = albedo.rgb;
 	float dull = 0.0;
 	if (wear > 0.0) {
@@ -146,7 +210,26 @@ void fragment() {
 		dull = max(smoothstep(0.35, 0.75, m) * wear, dust);
 	}
 #ifdef ZS_FOLK_VERTEX_COLOR
-	base *= COLOR.rgb;
+	base *= vcol.rgb;
+#endif
+#ifdef ZS_STUCCO
+	// Hand-troweled plaster (the island town, shaders/island_town.gdshader):
+	// on what takes the building's colour (vertex alpha), a soft mottle in
+	// the colour and a low bump of trowel strokes, in world space so no two
+	// walls repeat. Fades out with distance, so a far town stays clean.
+	{
+		vec3 sp = gleam_world * stucco_scale;
+		float m = wear_noise(sp) * 0.6 + wear_noise(sp * 2.9 + 3.7) * 0.4;
+		float fade = (1.0 - smoothstep(stucco_near, stucco_far, length(VERTEX))) * clamp(COLOR.a, 0.0, 1.0);
+		base *= 1.0 + (m - 0.5) * stucco_mottle * 2.0 * fade;
+		vec3 q = gleam_world * stucco_scale * 4.0;
+		float e = 0.12;
+		float h0 = wear_noise(q);
+		vec3 grad = vec3(wear_noise(q + vec3(e, 0.0, 0.0)) - h0, wear_noise(q + vec3(0.0, e, 0.0)) - h0, wear_noise(q + vec3(0.0, 0.0, e)) - h0) / e;
+		vec3 g_view = (VIEW_MATRIX * vec4(grad, 0.0)).xyz;
+		g_view -= NORMAL * dot(g_view, NORMAL);
+		NORMAL = normalize(NORMAL - g_view * stucco_bump * fade);
+	}
 #endif
 	vec3 face_normal = NORMAL;
 #ifdef ZS_STONE_TILE
@@ -165,14 +248,14 @@ void fragment() {
 		// as a worn top.
 		vec3 wn = normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz);
 		vec3 bumped = NORMAL;
-		rough_add = kit_weather(base, bumped, wn, local, VERTEX, 1.0 - clamp(COLOR.a, 0.0, 1.0), stone_weather);
+		rough_add = kit_weather(base, bumped, wn, local, VERTEX, 1.0 - clamp(vcol.a, 0.0, 1.0), stone_weather);
 		NORMAL = bumped;
 	}
 #endif
 #ifdef ZS_STONE_MOSS
 	{
 		vec3 mn = NORMAL;
-		rough_add += stone_moss(base, mn, normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz), local, VERTEX, 1.0 - clamp(COLOR.a, 0.0, 1.0), COLOR.rgb, zs_key_direction);
+		rough_add += stone_moss(base, mn, normalize((INV_VIEW_MATRIX * vec4(face_normal, 0.0)).xyz), local, VERTEX, 1.0 - clamp(vcol.a, 0.0, 1.0), vcol.rgb, zs_key_direction);
 		NORMAL = mn;
 	}
 #endif
@@ -228,7 +311,7 @@ void fragment() {
 	// that falls in through the gaps and the sunlit floor bounce round the
 	// stone: a soft warm fill, strongest on faces that look down or across
 	// (the undersides of beams, the columns' sides), so the carving reads.
-	float shelter = 1.0 - COLOR.a;
+	float shelter = 1.0 - vcol.a;
 	float facing = 0.75 + 0.45 * clamp(-normal.y, 0.0, 1.0) - 0.3 * clamp(normal.y, 0.0, 1.0);
 	EMISSION += diffuse * mix(zs_hemi_sky, shelter_tint, 0.65) * zs_hemi_energy / PI * shelter_fill * facing * shelter;
 #endif
@@ -259,6 +342,10 @@ void fragment() {
 	// Under rock (shaders/tunnel_stone.gdshader): the sky's fill and the
 	// bounce dimmed, so the lights (the torches) carry the stone.
 	EMISSION *= dim_fill;
+#endif
+#ifdef ZS_WINDOW_GLOW
+	ALBEDO *= 1.0 - v_glow_dim;
+	EMISSION += v_glow_rgb;
 #endif
 }
 #endif

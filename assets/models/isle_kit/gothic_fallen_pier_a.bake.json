@@ -1,0 +1,21 @@
+{
+ "id": "gothic_fallen_pier_a",
+ "near_tris": 1100,
+ "far_tris": 450,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 582,
+  "stone": 1510
+ },
+ "code_coarse": {
+  "ivy": 582,
+  "stone": 1510
+ },
+ "ivy_cards": {
+  "far": 150,
+  "near": 670
+ },
+ "seed": 38,
+ "weathered": 0.6,
+ "piece": "fallen_pier"
+}

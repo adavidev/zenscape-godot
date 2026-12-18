@@ -116,6 +116,10 @@ const vec2 REGION_SCALE = vec2(0.3, 1.45);
 // No top over this far over the sea (m).
 const float TOP_MAX = 1250.0;
 
+// spare[2].y is the opt-in cumulus shape and light study.
+bool offset_towers() { return P.spare[2].z > 1.5; }
+bool sculpt_clouds() { return P.spare[2].y > 0.5; }
+
 // --- The shape ----------------------------------------------------------------------
 const float CEILING_BLOCK_F = 32.0;
 const int CEILING_BLOCK = 32;
@@ -443,6 +447,7 @@ const int KIND_TOWER = 2;
 const int KIND_ROW = 3;
 const int KIND_WISP = 4;
 const int KIND_PUFF = 5;
+const int KIND_SWEEP = 6;
 
 
 float value_noise(vec2 g, uint salt) {
@@ -527,7 +532,18 @@ bool recipe_shape(ivec2 c, bool big, float cover, out Cloud k) {
 	if (lifed && k.life < (big && wx_on() ? 1e-6 : 0.01)) return false;
 	vec3 h = hash3(c, salt);
 	k.middle = (vec2(c) + 0.5 + JIT * (h.xy * 2.0 - 1.0)) * cell;
+	vec3 s = hash3(c, salt + 1u);
 	float gate = cluster_gate(k.middle);
+	bool sweeps = P.spare[2].w > 0.5;
+	bool streams = P.spare[2].w > 1.5;
+	if (sweeps && big && s.y >= FAIR_SHARE + TOWER_SHARE2 + ROW_SHARE + WISP_SHARE) {
+		float band = 0.35;
+		if (streams) {
+			float crosswind = k.middle.y - 510.0 * sin(k.middle.x / 1450.0);
+			band = 0.18 + 0.68 * sstep(-0.52, 0.75, cos(crosswind / 405.0));
+		}
+		gate = mix(gate, 1.0, band);
+	}
 	if (!big) gate = mix(0.02, 1.0, gate * gate);
 	float region = region_cover(k.middle);
 	float here = region * cover * (big ? BIG_COVER2 : SMALL_COVER2) * gate * (lifed ? LIFE_COVER : 1.0);
@@ -545,7 +561,6 @@ bool recipe_shape(ivec2 c, bool big, float cover, out Cloud k) {
 		}
 	}
 	if (h.z >= here && !by_weather) return false;
-	vec3 s = hash3(c, salt + 1u);
 	vec3 m = hash3(c, salt + 2u);
 	vec2 rr = big ? BIG_R2 : SMALL_R2;
 	k.r = cell * mix(rr.x, rr.y, pow(s.x, SIZE_SKEW));
@@ -598,6 +613,70 @@ bool recipe_shape(ivec2 c, bool big, float cover, out Cloud k) {
 		nr = vec2(4.0, 8.0); k.L = 0.6; k.W = 0.45; k.main_r = 0.6; k.br = vec2(0.35, 0.62); k.hs = vec2(0.7, 1.15);
 		tall = vec2(0.6, 1.2); belly = vec2(0.35, 0.55); qb = vec2(0.5, 0.85);
 	}
+	// spare[2].z selects the formations in EndlessClouds._recipe.
+	// Keep the original low/high split used by the lattice admission test.
+	if (P.spare[2].z > 0.5 && big && !by_weather && !k.low) {
+		if (k.kind == KIND_MID) {
+			if (m.x < 0.34) k.kind = KIND_ROW;
+			else if (m.x > 0.66) k.kind = KIND_TOWER;
+		}
+		bool keep_tower = streams && k.kind == KIND_TOWER && t3 > 0.68;
+		bool bank = sweeps && k.kind != KIND_WISP && (k.kind != KIND_MID || m.z < 0.82);
+		if (streams && bank) {
+			float turn = 0.35 * cos(k.middle.x / 1450.0) + 0.30 * (m.z - 0.5);
+			k.axis = vec2(cos(turn), sin(turn));
+			k.base = mix(225.0 + 65.0 * s.z, k.base, wp);
+		}
+		if (bank && !keep_tower) {
+			float crest = k.kind == KIND_TOWER ? 1.32 : 1.0;
+			k.kind = KIND_SWEEP;
+			nr = vec2(9.0); qb = vec2(0.56, 0.83);
+			if (streams) {
+				k.L = 1.98; k.W = 0.36; k.main_r = 0.71;
+				k.br = vec2(0.54, 0.71); k.hs = vec2(0.52, 1.01);
+				tall = vec2(0.48, 0.86) * crest; belly = vec2(0.14, 0.22);
+				k.r *= 3.15;
+			} else {
+				float turn = 0.34 + 0.46 * sin(k.middle.y / 2300.0) + 0.58 * (m.z - 0.5);
+				k.axis = vec2(cos(turn), sin(turn));
+				k.base += (80.0 + 78.0 * s.z) * (1.0 - wp);
+				k.L = 1.53; k.W = 0.44; k.main_r = 0.72;
+				k.br = vec2(0.41, 0.71); k.hs = vec2(0.61, 1.08);
+				tall = vec2(0.55, 0.93) * crest; belly = vec2(0.15, 0.25);
+				k.r *= 2.65;
+			}
+		} else if (k.kind == KIND_ROW) {
+			float turn = 0.42 + 0.37 * sin(k.middle.y / 2600.0) + 0.35 * (m.z - 0.5);
+			k.axis = vec2(cos(turn), sin(turn));
+			nr = vec2(8.0, 9.0); k.L = 1.68; k.W = 0.22; k.main_r = 0.54;
+			k.br = vec2(0.38, 0.61); k.hs = vec2(0.56, 1.13);
+			tall = vec2(0.49, 0.86); belly = vec2(0.28, 0.43); qb = vec2(0.53, 0.78);
+			k.r *= 1.93;
+		} else if (k.kind == KIND_TOWER) {
+			nr = vec2(7.0, 9.0); k.L = 0.74; k.W = 0.53; k.main_r = 0.59;
+			k.br = vec2(0.36, 0.61); k.hs = vec2(0.35, 0.87);
+			tall = vec2(1.5, 2.18); belly = vec2(0.22, 0.34); qb = vec2(0.48, 0.73);
+			k.profile = 0.46;
+			k.r *= 1.43;
+		} else if (k.kind == KIND_MID) {
+			k.r *= 1.32;
+		}
+		if (offset_towers() && k.kind != KIND_WISP) {
+			float opening = sstep(0.1, 0.85, sin(k.middle.x / 850.0) * cos(k.middle.y / 1100.0)) * (1.0 - wp);
+			k.r *= 1.0 - 0.62 * opening;
+			if (k.kind == KIND_TOWER) {
+				nr = vec2(8.0, 9.0); k.L = 0.93; k.W = 0.69; k.main_r = 0.54;
+				k.br = vec2(0.36, 0.54); k.hs = vec2(0.48, 0.96);
+				tall = vec2(1.22, 1.78); belly = vec2(0.055, 0.11); qb = vec2(0.42, 0.65);
+				if (keep_tower) {
+					k.L = 1.24;
+					k.br = vec2(0.43, 0.58);
+				}
+				k.profile = 0.38;
+				k.r *= m.z > 0.74 ? 1.85 : 1.04;
+			}
+		}
+	}
 	// Stretched along its axis by up to half again.
 	k.L *= mix(0.8, 1.45, m.y);
 	// The weather: only the high layer grows (no scud at the plane's height),
@@ -619,6 +698,13 @@ bool recipe_shape(ivec2 c, bool big, float cover, out Cloud k) {
 	k.tall = mix(tall.x, tall.y, t2) * DOME;
 	k.belly = mix(belly.x, belly.y, fract(m.y * 5.13 + s.x));
 	k.qb = mix(qb.x, qb.y, fract(m.z * 3.71 + h.x));
+	// Keep in sync with EndlessClouds._recipe for cloud entry and clearance.
+	if (sculpt_clouds() && k.kind != KIND_SWEEP && k.kind != KIND_TOWER && k.kind != KIND_WISP) {
+		float growth = (1.0 - wp) * sstep(0.12, 0.94, h.y);
+		k.tall *= 1.0 + 0.57 * growth;
+		k.belly *= 1.0 - 0.3 * growth;
+		k.profile += 0.055 * growth;
+	}
 	if (wp > 0.0) {
 		// Wider far more than taller: its domes flatten as it spreads (a
 		// heaped mass, not a stack of towers).
@@ -643,6 +729,12 @@ void recipe_lift(inout Cloud k, ivec2 c, bool big) {
 	vec3 h = hash3(c, salt);
 	vec3 s = hash3(c, salt + 1u);
 	vec2 fl = cloud_floor(k.middle + g_drift, k.r * k.ext, k.low);
+	// A high pass can carry the free cloud layer above the inversion.
+	// Mirror _recipe_lift in endless_clouds.gd.
+	if (P.spare[4].w > 1.0) {
+		float d = length(k.middle + g_drift - P.spare[3].xy);
+		fl.x = max(fl.x,P.spare[4].w*(1.0-sstep(2350.0,3850.0,d)));
+	}
 	// Under weather a grown cloud is lifted less, by its push: lifted whole over
 	// the Peak's towers it lost its height under TOP_MAX (a thin flat sheet,
 	// combed into strands, or none: an open patch in a storm). Unlifted, the
@@ -653,7 +745,7 @@ void recipe_lift(inout Cloud k, ivec2 c, bool big) {
 	// Under weather a broad cloud's domes are held round under the slab's top
 	// (its tallest bubble stands base + H (LIFT + 1.2)): cut level there, a
 	// grown cloud showed a flat grey roof.
-	if (big && wx_on()) k.tall = min(k.tall, max(TOP_MAX - k.base, 0.0) / ((LIFT + 1.2) * k.r * k.main_r));
+	if (big && (wx_on() || sculpt_clouds())) k.tall = min(k.tall, max(TOP_MAX - k.base, 0.0) / ((LIFT + 1.2) * k.r * k.main_r));
 	k.H = min(k.r * k.main_r * k.tall, TOP_MAX - k.base);
 }
 
@@ -755,6 +847,36 @@ vec3 bubble_span(Cloud k, ivec2 c, uint salt, int i, vec2 f) {
 		lift = LIFT * fract(q.z * 9.17);
 	} else {
 		lift = LIFT * 0.3 * fract(q.z * 9.17);
+	}
+	// Mirror EndlessClouds._bubble_span. Keep every offset inside L and W.
+	if (k.kind == KIND_SWEEP) {
+		lift *= 0.21;
+		if (i == 0) {
+			off = vec2(0.22 * k.L, -0.32 * k.W);
+			hs = 1.16;
+		} else {
+			float t = (float(i - 1) + 0.2 + 0.6 * q.x) / 8.0;
+			float x = 2.0 * t - 1.0;
+			off = vec2(x * k.L, (1.12 * x*x - 0.48 + 0.64 * (q.y - 0.5)) * k.W);
+			br *= 0.72 + 0.28 * sstep(0.0, 0.38, t);
+			hs *= 0.52 + 0.64 * sstep(0.03, 0.63, t);
+		}
+	}
+	if (offset_towers() && k.kind == KIND_TOWER) {
+		lift *= 0.14;
+		if (i == 0) {
+			off.x = 0.29 * k.L;
+		} else if (i == 1) {
+			off = vec2(0.52 * k.L, (q.y - 0.5) * k.W);
+			br = 0.46;
+			hs = 1.36;
+			lift = 0.12;
+		} else {
+			float t = (float(i - 2) + q.x) / float(k.n - 2);
+			off.y = (i % 2 == 0 ? 1.0 : -1.0) * (0.38 + 0.54 * q.y) * k.W;
+			off.x = (1.86 * t - 1.0) * k.L;
+			hs *= 0.64 + 0.60 * t;
+		}
 	}
 	vec2 at = k.middle + (k.axis * off.x + vec2(-k.axis.y, k.axis.x) * off.y) * k.r;
 	vec2 d = f - at;
@@ -953,12 +1075,18 @@ float layer_inside(vec3 p, float top, float base, float slope, float slope_b, fl
 	float billow = mix(0.3, 1.0, hh) * sstep(0.0, 14.0, thick) * size;
 	float inside = (top - p.y) / sqrt(1.0 + slope * slope) + billow * LOBE * (n_lobe - 0.45) + (n_wisp - 0.5) * WISP;
 	inside += billow * MID_SWELL * (n_mid - 0.45);
+	if (sculpt_clouds() && g_new) {
+		// Carve into the rim so the march stays inside its existing bounds.
+		float fold = sstep(0.26, 0.68, n_mid * 0.64 + n_wisp * 0.36);
+		inside -= min(12.0, thick * 0.19) * (1.0 - fold);
+	}
 	inside += n_fine > 0.0 ? n_fine * sstep(-4.0, 1.0, inside) : n_fine;
 	if (g_new) {
 		// The underside: the map's rounded belly, carved up into lumps (only
 		// up, so the map's base stays the lowest any cloud reaches).
 		float lump = clamp(0.5 + (0.45 - n_lobe) * 1.2 + (0.45 - n_mid) * 1.6 + (0.5 - n_wisp) * 0.6, 0.0, 1.0);
 		float under = clamp(thick * 0.28, 2.0, 40.0) * lump;
+		if (sculpt_clouds()) under += min(thick * 0.16, 24.0) * lump * lump;
 		return min(inside, (p.y - base - under) / sqrt(1.0 + slope_b * slope_b) * 1.2 + 1.0);
 	}
 	// A flat base, a little ragged.
@@ -1011,20 +1139,46 @@ float collar_inside(vec3 p, bool fine, out float hh, out float wisp) {
 	float lo = P.spare[4].x;
 	float hi = P.spare[4].y;
 	if (r > outer + OVER || r < inner - OVER || p.y < lo - OVER || p.y > hi + OVER + COLLAR_SWELL) return -1e3;
+	// The enclosing ring still bounds the march. Each crown can only
+	// lower its ceiling. The flight queries use the same smooth surface.
+	bool bank = P.spare[9].x > 0.5;
+	if (bank) {
+		hi = -1e4;
+		for (int i = 0; i < int(P.spare[9].x); ++i) {
+			vec4 crown = P.spare[10+i];
+			vec2 d = rel-crown.xy;
+			hi = max(hi,P.spare[16+i/4][i%4]-dot(d*d,crown.zw));
+		}
+	}
 	float ca = cos(P.spare[4].z);
 	float sa = sin(P.spare[4].z);
 	vec3 q = vec3(c.x + ca * rel.x - sa * rel.y, p.y, c.y + sa * rel.x + ca * rel.y);
+	// Broader lobes in the standing wave, broken by the fine noise.
+	if (bank) q.xz *= vec2(0.56,0.66);
 	vec3 boil = BOIL * P.eye.w;
 	vec2 n = textureLod(cauliflower, (q + boil) / TILE_HIGH, 0.0).rg;
 	float nm = textureLod(cauliflower, (q + boil * 1.3 + 37.0) / MID, 0.0).r;
 	float nf = fine && P.quality.w > 0.5 ? FINE_SWELL * (textureLod(cauliflower, (q + boil * 1.6 + 71.0) / FINE, 0.0).r - 0.5) : 0.0;
 	float swell = textureLod(cauliflower, (q + boil * 0.4 + 17.0) / COLLAR_SWELL_TILE, 0.0).r;
+	if (bank) {
+		// Fewer detached wisps over the strath. Stretch the large
+		// folds across the wind and leave a fine edge on their crests.
+		n.r = mix(0.45,n.r,0.86);
+		nm = mix(0.45,nm,0.62);
+	}
 	float top = hi + COLLAR_SWELL * (swell - 0.5) * 2.0;
-	float inside = layer_inside(q, top, lo, 0.0, 0.0, n.r, n.g, nm, nf, hh);
+	float inside = layer_inside(q, top, lo, bank ? 0.85 : 0.0, 0.0, n.r, n.g, nm, nf, hh);
+	if (bank) {
+		// Round off the ends instead of leaving a thin horizontal skirt.
+		inside = min(inside,(hi-lo)*0.5-9.0);
+		// A parabola falls increasingly fast outside its footprint. Keep
+		// the march from leaping across an adjacent crown in clear air.
+		inside = max(inside, -82.0);
+	}
 	// The ring's walls, billowed as the top is.
 	float thick = hi - lo;
 	float billow = clamp(thick / 110.0, 0.45, 2.6) * LOBE * (n.r - 0.45) + MID_SWELL * (nm - 0.45);
-	float walls = min(outer - r, r - inner) + billow;
+	float walls = (inner > 0.0 ? min(outer - r, r - inner) : outer - r) + billow;
 	wisp = n.g;
 	return min(inside, walls);
 }
@@ -1126,7 +1280,14 @@ Sample cloud_at_layers(vec3 p, float t, float immersed, bool fine) {
 	float inside = max(in_l, in_h);
 	float hh = in_h > in_l ? hh_h : hh_l;
 	float soft = mix(SOFT.y, SOFT.x, hh) * mix(0.5, 1.0, sstep(40.0, 300.0, t));
+	if (sculpt_clouds() && g_new) soft *= 2.15;
 	float d = sstep(0.0, soft, inside) * mix(0.55, 1.0, sstep(0.3, 0.68, wisp));
+	if (sculpt_clouds() && g_new && d > 0.0) {
+		// Feather the first few metres with the same moving noise as the core.
+		// Avoid breaking up distant silhouettes or the in-cloud whiteout.
+		float fringe = (1.0 - sstep(0.0, 15.0, inside)) * (1.0 - immersed) * (1.0 - sstep(850.0, 2400.0, t));
+		d *= mix(1.0, mix(0.19, 0.88, sstep(0.26, 0.70, wisp)), fringe);
+	}
 	if (g_new) {
 		// Thin cloud in the high layer (the wisps, the mid cloud's very rims)
 		// frays into strands.
@@ -1174,13 +1335,14 @@ Sample cloud_at(vec3 p, float t, float immersed, bool fine) {
 	float inside = collar_inside(p, fine, hh, wisp);
 	if (inside <= -999.0) return s;
 	float soft = mix(SOFT.y, SOFT.x, hh) * mix(0.5, 1.0, sstep(40.0, 300.0, t));
+	if (P.spare[9].x > 0.5) soft *= 2.6;
 	float d = sstep(0.0, soft, inside) * mix(0.8, 1.0, sstep(0.3, 0.68, wisp));
 	s.inside = max(s.inside, inside);
 	if (d > s.density) {
 		s.density = d;
 		s.h = hh;
 		s.pocket = wisp;
-		s.sigma = mix(SIGMA, COLLAR_SIGMA_IN, immersed);
+		s.sigma = mix(P.spare[9].x > 0.5 ? 0.115 : SIGMA, COLLAR_SIGMA_IN, immersed);
 		s.collar = 1.0;
 	}
 	return s;
@@ -1671,6 +1833,23 @@ void march_pass() {
 			float beer = exp(-tau);
 			float ambient = SKY * sky_open * mix(mix(0.32, COLLAR_UNDER, s.collar), 1.0, s.h) * mix(1.0, DEEP, deep * (1.0 - COLLAR_DEEP_CUT * s.collar)) * mix(1.0, 0.45, beer) * mix(1.0, COLLAR_SKY, s.collar);
 			float bounce = BOUNCE * pow(1.0 - s.h, 2.0);
+			// Broad, overlapping rolls. Let the troughs fall into sky
+			// shadow and the windward crests take the low sun.
+			if (s.collar > 0.5 && P.spare[9].x > 0.5) {
+				ambient *= mix(0.62,0.96,sky_open);
+				float crest = sstep(0.37,0.98,s.h);
+				sun_light *= (0.39 + 0.72 * turned) * mix(0.54,1.0,crest);
+				bounce *= 0.45;
+			}
+			if (sculpt_clouds() && g_new && s.collar < 0.5) {
+				// Model the light falling into folds separately from the
+				// thin backlit edge. Leave the immersed whiteout unchanged.
+				float hollow = (1.0 - sky_open) * (1.0 - beer);
+				float rim = (1.0 - sstep(0.0, 15.0, s.inside)) * sstep(0.55, 0.98, c);
+				ambient *= 1.12 - 0.28 * hollow;
+				sun_light *= 0.86 + 0.32 * turned + 0.48 * rim;
+				bounce *= 0.78;
+			}
 			// The weather (weather_cloud.glslinc): dark low down, the tops lit.
 			if (wx_light_on() && s.collar < 0.5) {
 				// A cloud under the high layer's deck (a low cloud, the cloud you

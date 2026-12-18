@@ -521,7 +521,11 @@ func _draw_hint(k: float) -> void:
 	var m := _a*_menu_a
 	if m <= 0.003: return
 	var at := Vector2(28.0*k,size.y-50.0*k)
-	if _hint_a > 0.003: Kit.prompts(self,Kit.pick(HINTS),at,k,false,true,_hint_a*m)
+	if _hint_a > 0.003:
+		var cues := HINTS
+		if game.get("crossing") != null:
+			cues = HINTS.slice(0,5)+[["Z","A","roll"],["U","↓","mark line"],["I","←","retry"]]
+		Kit.prompts(self,Kit.pick(cues),at,k,false,true,_hint_a*m)
 	# Over the hint while it shows, in its place once it has gone.
 	at.y -= 30.0*k*smoothstep(0.0,1.0,_hint_a)
 	# A note (F2, F3): in the hint's place, over the hint and the stop cue
@@ -529,6 +533,13 @@ func _draw_hint(k: float) -> void:
 	var na := smoothstep(0.0,0.15,_note_age)*(1.0-smoothstep(NOTE_HOLD,NOTE_HOLD+0.4,_note_age))*m
 	if na > 0.003 and not _note.is_empty():
 		Kit.chip(self,[Kit.part(_note,Kit.MED,12.0,0.08,Kit.TOAST)],Vector2(at.x,size.y-50.0*k-30.0*k*(maxf(_note_row,smoothstep(0.0,1.0,_hint_a))+smoothstep(0.0,1.0,_stop_a))),k,24.0,12.0,20.0,false,na)
+	if game.get("crossing") != null and hints_on():
+		var challenge: String = game.crossing.needle.hint()
+		if not challenge.is_empty():
+			var row := at-Vector2(0,30.0*k*smoothstep(0.0,1.0,_stop_a))
+			if na > 0.003 and not _note.is_empty():
+				row.y = size.y-50.0*k-30.0*k*(1.0+maxf(_note_row,smoothstep(0.0,1.0,_hint_a))+smoothstep(0.0,1.0,_stop_a))
+			Kit.chip(self,[Kit.part("THE NEEDLE",Kit.MED,12.0,0.2,Kit.TOAST),Kit.part(challenge,Kit.MED,12.0,0.08,Kit.CREAM,14.0)],row,k,24.0,12.0,20.0,false,m)
 	var a := _stop_a*m
 	if a <= 0.003: return
 	var word := "STOPPED"

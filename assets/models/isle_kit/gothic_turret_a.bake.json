@@ -1,0 +1,21 @@
+{
+ "id": "gothic_turret_a",
+ "near_tris": 2000,
+ "far_tris": 697,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 14917,
+  "stone": 3331
+ },
+ "code_coarse": {
+  "ivy": 14917,
+  "stone": 3331
+ },
+ "ivy_cards": {
+  "far": 250,
+  "near": 2000
+ },
+ "seed": 24,
+ "weathered": 0.6,
+ "piece": "turret"
+}

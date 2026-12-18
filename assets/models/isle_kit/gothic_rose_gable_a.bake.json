@@ -1,0 +1,21 @@
+{
+ "id": "gothic_rose_gable_a",
+ "near_tris": 3485,
+ "far_tris": 1097,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 27167,
+  "stone": 12456
+ },
+ "code_coarse": {
+  "ivy": 27167,
+  "stone": 12456
+ },
+ "ivy_cards": {
+  "far": 350,
+  "near": 3000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "rose_gable"
+}

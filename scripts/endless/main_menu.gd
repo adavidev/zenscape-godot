@@ -2,7 +2,7 @@ extends Control
 ## Endless flight's main menu, over the plane parked in a meadow (studies/
 ## endless_flight.gd runs the plane, the camera and the handoff; this is the
 ## overlay). The old title's inscription (git tag archive/before-the-cut,
-## scripts/title_screen.gd): ZENSCAPE in Newsreader under the gilt (shaders/
+## scripts/title_screen.gd): STUNT PARK in Newsreader under the gilt (shaders/
 ## title_gilt.gdshader, cream to dark ochre top to bottom) between two gold
 ## hairlines, over a light scrim (shaders/menu_scrim.gdshader). One pick,
 ## Start, in Spectral, its stitch breathing on a BREATH s sine as the old
@@ -135,7 +135,7 @@ func _ready() -> void:
 	var inscription := FontVariation.new()
 	inscription.base_font = DISPLAY
 	inscription.variation_opentype = {"wght":500.0}
-	_mark.text = "ZENSCAPE"
+	_mark.text = "STUNT PARK"
 	_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_mark.add_theme_font_override("font",inscription)

@@ -14,8 +14,9 @@ render_mode cull_disabled, diffuse_lambert, specular_disabled;
 //               length (m), 0 for what does not sway
 //   UV2      x: its clump's phase (0..1), y: how much it flutters (0..1)
 //   CUSTOM1  a leaf card's place on its card (scripts/ruin_growth.gd
-//               `_leaf_card`): x u + 2 + 2 * its atlas cell, y v down from
-//               the stalk; 0 off a card
+//               `_leaf_card`): x u + 2 + 2 * its atlas cell (0..3
+//               ivy_cards, 4..7 ivy_strands), y v down from the stalk; 0 off
+//               a card
 //   CUSTOM0  xy: the face its strand lies on (x, z in the mesh's frame; 0
 //               for a strand hanging free), z: how free it hangs (0 pressed
 //               to stone, 1 in the air), w: its share of the root-to-tip
@@ -62,9 +63,24 @@ uniform vec3 shelter_tint : source_color = vec3(1.0, 0.82, 0.6);
 // The leaf cards' atlas (art/blender/ivy_cards/): R the light (0.5 the
 // mean), B 1 on a leaf, 0 on a stem, A coverage; four clusters, 2x2.
 uniform sampler2D ivy_cards : filter_linear_mipmap_anisotropic, repeat_disable;
+// The second atlas (--atlas=strands): cells 4..7, vines and a leaf mat, for
+// the baked isle kit's cards (tools/isle_kit/ivy_cards.gd).
+uniform sampler2D ivy_strands : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float card_cut = 0.45;
+// How much a card's coverage is held up per mip level (0 lets a far card
+// thin as its mips blur: the baked isle kit's far ivy, else blobs).
+uniform float card_hold = 0.3;
 uniform vec3 card_stem = vec3(0.42, 0.36, 0.3);
 uniform float card_floor = 0.4;
+// A card's leaves multiplied by this in the sun's light (ALBEDO: direct
+// light and the glow through), and by card_shade_tint in the sky's fill (1
+// leaves them as baked, the code kit's; the baked isle kit darkens and cools
+// them to the code ivy's in sun without darkening its shaded leaves).
+uniform vec3 card_tint = vec3(1.0);
+uniform vec3 card_shade_tint = vec3(1.0);
+// A card's leaves' own light above its mean, scaled (1 as baked): the
+// brightest leaves of a sunlit curtain toned down, the shaded ones kept.
+uniform float card_peak = 1.0;
 // A card's sky fill over a leaf's: a clump passes the light round inside it,
 // so one in shade reads as leaves, not a dark lump.
 uniform float card_fill = 1.9;
@@ -177,29 +193,36 @@ void fragment() {
 	base *= 1.0 + 0.22 * sheen;
 	ALPHA = 1.0;
 	ALPHA_SCISSOR_THRESHOLD = card_cut;
+	// What the sky's fill lights (base, but a strand leaf's own shade tint).
+	vec3 fill_base = base;
 	if (card.x >= 1.5) {
 		float k = card.x - 2.0;
-		float cell = floor(clamp(k, 0.0, 7.99) * 0.5);
+		float cell = floor(clamp(k, 0.0, 15.99) * 0.5);
 		vec2 uv = clamp(vec2(k - cell * 2.0, card.y), 0.004, 0.996);
-		vec2 at = (vec2(mod(cell, 2.0), floor(cell * 0.5)) + uv) * 0.5;
-		vec4 t = texture(ivy_cards, at);
+		float c4 = mod(cell, 4.0);
+		vec2 at = (vec2(mod(c4, 2.0), floor(c4 * 0.5)) + uv) * 0.5;
+		vec4 t = cell < 3.5 ? texture(ivy_cards, at) : texture(ivy_strands, at);
 		// The coverage held up as the mips blur it, so a far card keeps its
 		// leaves instead of thinning to nothing.
 		vec2 px = at * vec2(textureSize(ivy_cards, 0));
 		float lod = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
-		ALPHA = clamp(t.a * (1.0 + 0.3 * lod), 0.0, 1.0);
+		ALPHA = clamp(t.a * (1.0 + card_hold * lod), 0.0, 1.0);
 		// The leaves' own light (the bake's), its spread narrowed so a card in
 		// shade keeps its leaves instead of a dark lump.
-		base *= mix(card_stem, vec3(card_floor + (2.0 - 2.0 * card_floor) * t.r), t.b);
+		float leaf_light = card_floor + (2.0 - 2.0 * card_floor) * t.r;
+		leaf_light = 1.0 + min(leaf_light - 1.0, 0.0) + max(leaf_light - 1.0, 0.0) * card_peak;
+		base *= mix(card_stem, vec3(leaf_light), t.b);
+		fill_base = base * mix(vec3(1.0), card_shade_tint, t.b);
+		base *= mix(vec3(1.0), card_tint, t.b);
 	}
 	ALBEDO = base;
 	ROUGHNESS = 0.9;
 	NORMAL = normalize((VIEW_MATRIX * vec4(mass_normal, 0.0)).xyz);
 	vec3 hemi = mix(zs_hemi_ground, zs_hemi_sky, mass_normal.y * 0.5 + 0.5) * zs_hemi_energy / PI;
 	float edge = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
-	EMISSION = base * hemi * fill_here + base * zs_hemi_sky * zs_hemi_energy * edge * rim;
+	EMISSION = fill_base * hemi * fill_here + base * zs_hemi_sky * zs_hemi_energy * edge * rim;
 	float shelter = 1.0 - COLOR.a;
-	EMISSION += base * mix(zs_hemi_sky, shelter_tint, 0.65) * zs_hemi_energy / PI * shelter_fill * shelter;
+	EMISSION += fill_base * mix(zs_hemi_sky, shelter_tint, 0.65) * zs_hemi_energy / PI * shelter_fill * shelter;
 }
 
 void light() {

@@ -30,6 +30,25 @@ func _init() -> void:
 	# the swell's lean below); the wind by place and hour (scripts/endless/wind_field.gd; absent: the
 	# mood's one wind everywhere).
 	paint = {"mood":"alpine_morning","hour":8.6,"ground":{},"sea":{},"globals":{},"wind":"field"}
+	if "--split-coast" in LaunchArgs.user_args():
+		# Keep the elevated sea cliffs below the alpine grass and snow lines.
+		flora["flower_fields"] = [
+			{"kind":"pink","heart":1.18,"feather":5.0,"keep":0.54,"spine":[Vector3(1412,4131,8),Vector3(1440,4122,5)]},
+			{"kind":"lupine","heart":1.1,"feather":6.0,"keep":0.52,"spine":[Vector3(1414,4107,8),Vector3(1439,4112,6)]},
+			{"kind":"buttercup","heart":1.22,"feather":9.0,"keep":0.54,"spine":[Vector3(1395,4084,14),Vector3(1430,4097,12)]},
+			{"kind":"pink","heart":1.0,"feather":10.0,"spine":[Vector3(1340,4044,18),Vector3(1418,4060,9)]},
+			{"kind":"buttercup","heart":1.14,"feather":17.0,"spine":[Vector3(1312,3972,28),Vector3(1420,4015,15)]},
+		]
+		if "--last-meadow" in LaunchArgs.user_args():
+			paint.sea["shell_bay"] = Vector3(2060.0,6495.0,255.0)
+			flora["flower_fields"].append_array([
+				{"kind":"pink","heart":1.0,"keep":0.55,"feather":5.0,"spine":[Vector3(2095,6222,5),Vector3(2040,6226,6)]},
+				{"kind":"buttercup","heart":1.14,"keep":0.58,"feather":6.0,"spine":[Vector3(2071,6215,4),Vector3(2036,6217,7)]},
+			])
+		land["snow"] = 260.0
+		paint["alpine_lift"] = 120.0
+		(paint.ground as Dictionary).merge({"alpine_lift":120.0,"turf_high":Vector2(156,178),
+			"alpine_stone":Vector2(190,250),"summit_snow":Vector2(190,220)},true)
 	# Its grass blows as one where the field blows hard (the Amberlands'
 	# swell, GrassSheen; shaders/wind_field.gdshaderinc scales it by the wind
 	# at each spot): its own colours, the swell's motion and sheen. Not with

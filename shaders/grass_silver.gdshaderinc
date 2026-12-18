@@ -3,7 +3,7 @@
 // underside is a paler, silvery sage; where the breeze's waves and gusts
 // bow the blades they twist and show it, so bright bands run downwind with
 // the gusts. One field for every tier: the near tufts read it from their
-// own bow (reference_surface `grass_bow`, so anything that bows them shows
+// own bow (reference_surface `grass_bend.x`, so anything that bows them shows
 // it), the far tufts and the painted ground from zs_silver_bow, the same
 // lean with its finer parts faded to their mean as a pixel outgrows them,
 // so the bands carry on past the tufts with no ring. Include after
@@ -51,7 +51,7 @@ float zs_silver_drive(vec2 p, float fp) {
 }
 
 // A near tuft's: the same at its root, and more where something bows it
-// past the breeze's usual (`bow`, reference_surface `grass_bow`: a gust
+// past the breeze's usual (`bow`, reference_surface `grass_bend.x`: a gust
 // front, the wind tool, a wake), the extra capped at ZS_SILVER_BOW_MAX so
 // grass pressed flat (the plane's wash) turns part way, not to white.
 const float ZS_SILVER_BOW_MAX = 0.35;

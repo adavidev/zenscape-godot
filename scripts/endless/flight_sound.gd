@@ -9,10 +9,8 @@ extends Node
 ## It only reads the study (`plane`, `hand_landing`, `ground_scale`, `field`
 ## and its physics world); nothing here steers anything.
 ##
-## - Engine: a loop whose gain and pitch follow the throttle (Boost lifts
-##   both) and the speed; `engine-start` when the engine comes on while on
-##   the wheels (the game starts in the air and never switches it off, so it
-##   waits for a game that does).
+## - Engine: recorded prop and pulsing exhaust share shaft speed. Power
+##   changes the exhaust more quickly than the prop can change speed.
 ## - Air: a rush, a whistle and a hollow howl by airspeed (as a share of the
 ##   plane's cruise), more in a dive and in a hard pull (the wingtip
 ##   vapour's own turn rate), brighter the faster (a live low-pass on the
@@ -40,7 +38,7 @@ extends Node
 ##
 ## Buses (`ensure_buses`): Master > SFX (the Effects volume) > SFX Bore (the
 ## stone room) > SFX Air; Master > Ambience (the Ambience volume). Settings are user://sound.cfg's
-## ("sound", "ambience"; master and mute are genesis_audio's).
+## ("sound", "ambience", "music"; master and mute are genesis_audio's).
 ##
 ## Plays only in a windowed run: headless there are no buses and no players,
 ## but every layer's goal, gain and pitch still run (for a driver to read).
@@ -57,6 +55,9 @@ const AIR := &"SFX Air"
 const BORE := &"SFX Bore"
 const AMBIENCE := &"Ambience"
 const DEFAULT_AMBIENCE := 0.8
+const MUSIC := &"Music"
+const DEFAULT_MUSIC := 0.65
+const FlightMusic = preload("res://scripts/endless/flight_music.gd")
 const KIT := "res://assets/audio/kit/"
 const FOLEY := "res://assets/audio/foley/"
 const BURROWER := "res://assets/audio/burrower/"
@@ -111,14 +112,9 @@ const WHOOSH_AT := 0.4
 const WHOOSH_GAIN := 0.22
 const WHOOSH_GAP := 0.7
 const WHOOSH_SPEED := 9.0
-## The moves. A barrel roll (the plane's `rolling` coming on): a whoosh and a
-## light swish, and the rush swelling by ROLL_RUSH while it turns. A big fast
-## turn (`pull` rising past TURN_AT, `fast` past TURN_FAST, not in a roll):
-## a deep whoosh, no sooner than TURN_GAP s after the last; the howl leans in
-## by TURN_HOWL of the pull.
-const ROLL_WHOOSH := 0.2
-const ROLL_SWISH := 0.07
-const ROLL_PITCH := 1.12
+## The moves. One rush per roll, with two crests for the surge.
+## A big fast turn outside a roll adds a deep whoosh at most once per
+## TURN_GAP seconds. The howl rises with the pull.
 const ROLL_RUSH := 0.05
 const TURN_AT := 0.55
 const TURN_FAST := 0.3
@@ -136,41 +132,35 @@ const PROBE_RAYS := 3
 const PROBE_DOWN := 0.7
 const PROBE_MASK := 1
 const PROBE_DIRS := [Vector2(1,0),Vector2(-1,0),Vector2(0,1),Vector2(0,-1),Vector2(0.7,0.7),Vector2(-0.7,0.7),Vector2(0.7,-0.7),Vector2(-0.7,-0.7)]
-## The engine: its gain at a cruise, what full throttle adds (braking takes
-## ENGINE_BRAKE), what speed adds; its pitch idling, per cruise of speed,
-## and what the throttle adds.
-const ENGINE := 0.085
-const ENGINE_THROTTLE := 0.05
-const ENGINE_BRAKE := 0.025
-const ENGINE_FAST := 0.03
-const ENGINE_PITCH := 0.78
-const ENGINE_PER_CRUISE := 0.26
-const ENGINE_PITCH_THROTTLE := 0.16
+## Prop speed changes slowly, even when the throttle snaps closed.
+const ENGINE_IDLE := 0.77
+const ENGINE_CRUISE := 0.99
+const ENGINE_RPM_UP := 2.6
+const ENGINE_RPM_DOWN := 1.55
 const ENGINE_SPUN_DOWN := 0.45
-const ENGINE_START := 0.16
+const ENGINE_START := 0.09
 ## Strain: the wires' gain at a full knife edge, drift or pull.
 const WIRES := 0.07
 ## Wheels on the land: the rumble's and skid's gain at full, the ground speed
 ## (m/s) the rumble is full at, and the skid's floor while sliding.
-const RUMBLE := 0.2
-const SKID := 0.16
+const RUMBLE := 0.13
+const SKID := 0.11
 const RUMBLE_FULL := 12.0
 const SKID_SLIDING := 0.4
 ## A touch's thump: gain and pitch (a hard one lower, louder); a greaser's
 ## tap; a hop's, by its sink (m/s) over HOP_SINK; a hit's.
-const THUMP := Vector2(0.22,0.6)
+const THUMP := Vector2(0.13,0.39)
 const THUMP_PITCH := Vector2(1.05,0.93)
-const TAP := 0.12
+const TAP := 0.07
 const TAP_PITCH := 1.2
-const HOP := Vector2(0.3,0.7)
+const HOP := Vector2(0.17,0.43)
 const HOP_SINK := 9.0
 const HIT := 0.5
 ## Near the land (scripts/endless/near_miss.gd, flight_contact.gd): a scored
 ## moment's sharp swish and a whoosh over it, louder and higher by its
-## closeness (NEAR gain from k 0 to 1, NEAR_PITCH); a scrape's grind
-## (SCRAPE, with leaves off a tree, a splash off the water, debris off
-## stone); a crash's break and debris (CRASH).
-const NEAR := Vector2(0.14,0.32)
+## closeness (NEAR gain from k 0 to 1, NEAR_PITCH). Contact uses the
+## surface's own scrape or crash sounds.
+const NEAR := Vector2(0.10,0.23)
 const NEAR_PITCH := Vector2(1.05,1.35)
 ## The bells of the line's multiplier stepping up (`_near`).
 const LINE_SWITCH := 0.1
@@ -268,6 +258,7 @@ var rush: Bed
 var whistle: Bed
 var howl: Bed
 var engine: Bed
+var exhaust: Bed
 var wires: Bed
 var rumble: Bed
 var skid: Bed
@@ -283,6 +274,7 @@ var grass_cut := 0.0
 var rain: Bed
 ## The living ground's beds and calls (scripts/endless/ambient_sound.gd); null under --ambient-sound=0.
 var ambient: Node
+var music: FlightMusic
 
 # State read each frame (public for probes).
 ## How close stone is round the plane (0 open air, 1 skimming it), how
@@ -349,7 +341,7 @@ var mix: Dictionary = CALM
 
 # --- Buses and settings --------------------------------------------------------
 
-## SFX and Ambience under Master, SFX Air under SFX (a low-pass at index 0:
+## SFX, Music and Ambience under Master, SFX Air under SFX (a low-pass at index 0:
 ## the air's brightness), and a ceiling on Master so no pile-up can overload
 ## the output. The Genesis bus too (scripts/genesis_audio.gd).
 static func ensure_buses() -> void:
@@ -360,6 +352,7 @@ static func ensure_buses() -> void:
 		for i in range(2): AudioServer.set_bus_effect_enabled(AudioServer.get_bus_index(BORE),i,false)
 	_bus(AIR,BORE,[_lpf(2000.0)])
 	_bus(AMBIENCE,&"Master",[])
+	_bus(MUSIC,&"Master",[])
 	for i in range(AudioServer.get_bus_effect_count(0)):
 		if AudioServer.get_bus_effect(0,i) is AudioEffectHardLimiter: return
 	var limiter := AudioEffectHardLimiter.new()
@@ -398,14 +391,16 @@ static func apply_settings(settings: Dictionary) -> void:
 	ensure_buses()
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(SFX),linear_to_db(maxf(0.0001,float(settings.get("sound",0.8)))))
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(AMBIENCE),linear_to_db(maxf(0.0001,float(settings.get("ambience",DEFAULT_AMBIENCE)))))
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(MUSIC),linear_to_db(float(settings.get("music",DEFAULT_MUSIC))))
 
-## The kept settings (user://sound.cfg: master, sound, ambience, muted).
+## The kept settings (user://sound.cfg: master, sound, ambience, music, muted).
 static func load_settings(path := Audio.SETTINGS_PATH) -> Dictionary:
 	var settings := Audio.DEFAULTS.duplicate()
 	settings["ambience"] = DEFAULT_AMBIENCE
+	settings["music"] = DEFAULT_MUSIC
 	var file := ConfigFile.new()
 	if file.load(path) == OK:
-		for key: String in ["master","sound","ambience"]:
+		for key: String in ["master","sound","ambience","music"]:
 			settings[key] = clampf(float(file.get_value("sound",key,settings[key])),0.0,1.0)
 		settings.muted = bool(file.get_value("sound","muted",settings.muted))
 	return settings
@@ -448,9 +443,14 @@ func _ready() -> void:
 	howl = _bed(KIT+"air-howl-loop.wav" if kit else FOLEY+"wind-howl-loop.wav",AIR)
 	engine = _bed(KIT+"engine-loop.wav" if kit else FOLEY+"prop-engine-loop.wav",BORE)
 	engine.attack = 3.0
-	engine.release = 1.2
+	engine.release = 2.2
+	exhaust = _bed(KIT+"flight-exhaust-loop.wav",BORE)
+	exhaust.attack = 7.0
+	exhaust.release = 4.0
 	wires = _bed(KIT+"wire-sing-loop.wav",BORE)
 	rumble = _bed(KIT+"wheel-rumble-loop.wav",SFX)
+	rumble.attack = 10.0
+	rumble.release = 8.0
 	skid = _bed(KIT+"skid-loop.wav",SFX)
 	breeze = _bed(OLD+"wind-bed.wav",AMBIENCE)
 	thin = _bed(KIT+"thin-wind-loop.wav",AMBIENCE)
@@ -466,6 +466,9 @@ func _ready() -> void:
 		ambient = AmbientSound.new()
 		add_child(ambient)
 	if not audible: return
+	music = FlightMusic.new()
+	music.bus = MUSIC
+	add_child(music)
 	for i in range(8):
 		var p := AudioStreamPlayer.new()
 		p.bus = SFX
@@ -492,10 +495,10 @@ func _ready() -> void:
 		"wood-crack":_takes(FOLEY+"wood-crack-%d.wav",6),"tree-creak":_takes(FOLEY+"tree-creak-%d.wav",4),
 		"tree-fall":_takes(FOLEY+"tree-fall-%d.wav",4),"wood-thud":_takes(FOLEY+"wood-thud-%d.wav",4),
 		"leaf-burst":_takes(FOLEY+"leaf-burst-%d.wav",6),
-		# The barrel roll keeps the kit's whoosh and swish (the recordings read worse on it).
-		"roll-whoosh":_takes(KIT+"whoosh-%d.wav",4),"roll-swish":_takes(KIT+"swish-%d.wav",4),
+		"roll":_takes(KIT+"flight-roll-%d.wav",3),"surge":_takes(KIT+"flight-surge-%d.wav",3),
 		# The living things: a flock passing close (scripts/endless/endless_birds.gd),
 		# the whale's song, blow and flukes (scripts/endless/whale.gd).
+		"hoof":_takes("res://assets/audio/footstep-%d.wav",4),"duck-splash":_takes(FOLEY+"fish-splash-%d.wav",4),
 		"bird-wings":_takes(FOLEY+"bird-wings-%d.wav",6),"bird-chirp":_takes(FOLEY+"bird-chirp-%d.wav",8),"whale-call":_takes(FOLEY+"whale-call-%d.wav",3),
 		"whale-blow":_takes(FOLEY+"whale-blow-%d.wav",2),"whale-splash":_takes(FOLEY+"whale-splash-%d.wav",3),
 		# The rival race's beats (scripts/endless/rival_race.gd).
@@ -655,7 +658,7 @@ func step(delta: float, game: Node3D, events: Dictionary, boost: float) -> void:
 	_bore(delta,game)
 	_moves(delta,plane,on_wheels)
 	_air(boost,not on_wheels)
-	_engine(plane,landing,boost,speed,cruise,on_wheels)
+	_engine(delta,plane,landing,boost,speed,cruise,on_wheels)
 	_wheels(landing,speed,on_wheels)
 	_landing(events)
 	var look = game.get("look")
@@ -670,6 +673,7 @@ func step(delta: float, game: Node3D, events: Dictionary, boost: float) -> void:
 	_grass(game,speed)
 	for bed in _beds: bed.step(delta)
 	if ambient != null: ambient.step(delta,game,self)
+	if music != null: music.step(delta,game.get("stage") == null and landing.flying(),in_bore,agl,water)
 
 ## The pull and the dive: the flight path's turn rate and its sink.
 func _flight(delta: float, velocity: Vector3, speed: float, on_wheels: bool) -> void:
@@ -688,9 +692,9 @@ func _flight(delta: float, velocity: Vector3, speed: float, on_wheels: bool) -> 
 ## The barrel roll's whoosh and the big turn's.
 func _moves(delta: float, plane, on_wheels: bool) -> void:
 	rolling = bool(plane.get("rolling")) and not on_wheels
-	if rolling and not _was_rolling:
-		shot("roll-whoosh",ROLL_WHOOSH*(0.7+0.3*fast),ROLL_PITCH+0.1*fast,Vector3.INF,AIR)
-		shot("roll-swish",ROLL_SWISH,1.0,Vector3.INF,AIR)
+	# SurgeSmash plays its own double turn, even if it interrupts a roll.
+	if rolling and not _was_rolling and plane.roll_turns == 1.0:
+		shot("roll",0.13+0.07*fast,0.98+0.04*fast,Vector3.INF,AIR)
 	_was_rolling = rolling
 	_turn_wait -= delta
 	if not rolling and _was_pull < TURN_AT and pull >= TURN_AT and fast >= TURN_FAST and _turn_wait <= 0.0:
@@ -732,7 +736,7 @@ func _bore_k() -> float:
 
 ## The engine: the throttle and the speed; wires on the knife edge, a drift
 ## and a hard pull.
-func _engine(plane, landing, boost: float, speed: float, cruise: float, on_wheels: bool) -> void:
+func _engine(delta: float, plane, landing, boost: float, speed: float, cruise: float, on_wheels: bool) -> void:
 	var running := clampf(float(plane.engine),0.0,1.0)
 	var throttle := float(landing.throttle) if on_wheels else float(plane.throttle)
 	if throttle >= 0.0: throttle = maxf(throttle,boost)
@@ -740,8 +744,18 @@ func _engine(plane, landing, boost: float, speed: float, cruise: float, on_wheel
 	# learns whether it was already running.
 	if _engine_was >= 0.0 and running > 0.02 and _engine_was <= 0.02 and on_wheels: shot("start",ENGINE_START)
 	_engine_was = running
-	engine.goal = running*(ENGINE+ENGINE_THROTTLE*maxf(throttle,0.0)-ENGINE_BRAKE*maxf(-throttle,0.0)+ENGINE_FAST*fast)*float(mix.engine)
-	engine.pitch_goal = clampf(ENGINE_PITCH+ENGINE_PER_CRUISE*speed/cruise+ENGINE_PITCH_THROTTLE*throttle,0.6,1.7)*lerpf(ENGINE_SPUN_DOWN,1.0,running)
+	var power := maxf(throttle,0.0)
+	var brake := maxf(-throttle,0.0)
+	var pace := speed/cruise
+	var rpm := lerpf(ENGINE_IDLE,ENGINE_CRUISE,minf(1.0,pace))
+	rpm += 0.07*clampf(pace-1.0,0.0,1.0) + 0.13*power - 0.045*brake
+	rpm *= lerpf(ENGINE_SPUN_DOWN,1.0,running)
+	var rate := ENGINE_RPM_UP if rpm > engine.pitch_goal else ENGINE_RPM_DOWN
+	engine.pitch_goal = lerpf(engine.pitch_goal,rpm,1.0-exp(-rate*delta))
+	exhaust.pitch_goal = engine.pitch_goal
+	var level := running*float(mix.engine)
+	engine.goal = level*(0.068+0.018*fast+0.018*power-0.012*brake)
+	exhaust.goal = level*(0.026+0.022*fast+0.075*power)*(1.0-0.8*brake)
 	var strain := 0.0
 	if not on_wheels: strain = maxf(maxf(absf(float(plane.knife)),clampf(float(plane.drift),0.0,1.0)),pull)
 	wires.goal = WIRES*strain*(0.4+0.6*fast)*float(mix.wires)
@@ -763,17 +777,20 @@ func _landing(events: Dictionary) -> void:
 	if events.is_empty(): return
 	if events.has("hit"):
 		shot("thump",HIT,0.8)
+		shot("wood-thud",0.24,0.88)
 		shot("creak",0.1,0.8)
 	elif events.has("bounce"):
 		var hop: Dictionary = events.bounce
 		var k := clampf(float(hop.get("sink",0.0))/HOP_SINK,0.0,1.0)
 		shot("thump",lerpf(HOP.x,HOP.y,k),lerpf(THUMP_PITCH.x,THUMP_PITCH.y,k))
+		shot("thud",0.09+0.12*k,0.95)
 		if k > 0.4: shot("creak",0.05+0.08*k,0.9)
 	elif events.has("greaser"):
-		shot("thump",TAP,TAP_PITCH)
+		shot("thud",TAP,TAP_PITCH)
 	elif events.has("settled"):
 		var k := clampf(float((events.settled as Dictionary).get("k",0.0)),0.0,1.0)
 		shot("thump",lerpf(THUMP.x,THUMP.y,k),lerpf(THUMP_PITCH.x,THUMP_PITCH.y,k))
+		shot("thud",0.08+0.15*k,1.05-0.17*k)
 		if k > 0.45: shot("creak",0.06+0.08*k,0.9)
 	if events.has("slide"): shot("creak",0.05,1.1)
 	_near(events)
@@ -784,8 +801,10 @@ func _near(events: Dictionary) -> void:
 	var m: Variant = events.get("near")
 	if m is Dictionary:
 		var k := clampf(float((m as Dictionary).get("k",0.0)),0.0,1.0)
-		shot("swish",lerpf(NEAR.x,NEAR.y,k)*float(mix.swish),lerpf(NEAR_PITCH.x,NEAR_PITCH.y,k),Vector3.INF,AIR)
-		shot("whoosh",lerpf(NEAR.x,NEAR.y,k)*0.8*float(mix.whoosh),lerpf(NEAR_PITCH.x,NEAR_PITCH.y,k)+0.1,Vector3.INF,AIR)
+		# The score reports each turn as a pass. The roll already has its air.
+		if m.get("kind","") != "barrel roll":
+			shot("swish",lerpf(NEAR.x,NEAR.y,k)*float(mix.swish),lerpf(NEAR_PITCH.x,NEAR_PITCH.y,k),Vector3.INF,AIR)
+			shot("whoosh",lerpf(NEAR.x,NEAR.y,k)*0.8*float(mix.whoosh),lerpf(NEAR_PITCH.x,NEAR_PITCH.y,k)+0.1,Vector3.INF,AIR)
 		if float((m as Dictionary).get("line_step",0.0)) > 0.0:
 			if bool((m as Dictionary).get("flourish",false)): shot("line-flourish",LINE_FLOURISH,1.0)
 			else: shot("line-switch",LINE_SWITCH,1.3)
@@ -802,18 +821,20 @@ func _near(events: Dictionary) -> void:
 		if not h is Dictionary: continue
 		var hard := key == "crash"
 		var what := str((h as Dictionary).get("what","land"))
+		if what == "water":
+			shot("splash",SCRAPE*(1.6 if hard else 1.0),0.85 if hard else 1.08)
+			continue
+		if what == "tree":
+			shot("leaf-burst",SCRAPE*(1.4 if hard else 1.0),1.0)
+			if hard:
+				shot("wood-crack",CRASH*0.7,0.9)
+				shot("wood-thud",CRASH*0.7,0.8)
+			continue
 		if hard:
 			shot("crash",CRASH,0.85)
 			shot("debris",CRASH*0.6,0.9)
 		else: shot("grind",SCRAPE,1.0)
-		match what:
-			"tree":
-				shot("leaf-burst",SCRAPE*(1.4 if hard else 1.0),1.0)
-				if hard: shot("wood-crack",CRASH*0.7,0.9)
-			"water": shot("splash",SCRAPE*(1.6 if hard else 1.0),0.9)
-			"stone": shot("debris",SCRAPE*0.7,1.1)
-
-# --- The probes ---------------------------------------------------------------------
+		if not hard and what == "stone": shot("debris",SCRAPE*0.7,1.1)
 
 ## The ring of rays round the plane's path: how close stone is, how many
 ## sides it closes in from, which side is nearer; a whoosh as it comes close.
@@ -941,7 +962,7 @@ func rain_to(amount: float, air: float) -> void:
 ## driver or a debug line).
 func layers() -> Dictionary:
 	var out := {}
-	for pair in [["rush",rush],["whistle",whistle],["howl",howl],["engine",engine],["wires",wires],["rumble",rumble],["skid",skid],["breeze",breeze],["thin",thin],["shore",shore]]:
+	for pair in [["rush",rush],["whistle",whistle],["howl",howl],["engine",engine],["exhaust",exhaust],["wires",wires],["rumble",rumble],["skid",skid],["breeze",breeze],["thin",thin],["shore",shore]]:
 		var bed: Bed = pair[1]
 		out[pair[0]] = [bed.goal,bed.gain,bed.pitch]
 	return out

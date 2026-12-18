@@ -33,6 +33,14 @@ extends RefCounted
 ##   drifting landward with it.
 ## - stack orbit: round one rock pillar (a sea stack) within ORBIT_REACH
 ##   spans of its face, ORBIT_TURN of a turn about its middle.
+## - loop / immelmann (`--loops`, docs/design/endless-flight/spec-loops.md):
+##   the plane's own loop flown over to the end (SkyPlane `loops_flown`), or
+##   let go near its top and rolled out (`immelmanns_flown`); held while the
+##   plane's `loop_mode` is over or rolling out, paid once on completion, its
+##   pace the speed it went in at. A fall-out pays nothing. While one is under
+##   way the carve, climb, surf, barrel roll and the dive (for a late pull)
+##   are not read off the plane: its pitch past the vertical, its heading's
+##   half turn and the roll-out's half roll are the loop's, not theirs.
 ## While a held move is under way (`holding`), the chain does not bank.
 ## - smash: a surge broke a burrower's spur or plug (`smash`, from scripts/
 ##   endless/surge_smash.gd), queued as a held move is; its worth is line_tune.
@@ -48,7 +56,7 @@ const SEA_Y: float = preload("res://scripts/endless/land_field.gd").SEA_Y
 
 ## Base points of the held moves, and the renamed moments' gain on theirs.
 const BASE := {"carve":150.0,"canopy run":220.0,"canyon run":320.0,"climb":220.0,"surf":200.0,
-	"crest run":240.0,"slalom":110.0,"stack orbit":420.0,"smash":400.0}
+	"crest run":240.0,"slalom":110.0,"stack orbit":420.0,"smash":400.0,"loop":400.0,"immelmann":250.0}
 const GAIN := {"knife edge":1.5,"inverted":2.0}
 ## Held moves: least seconds held.
 const HELD_MIN := {"carve":1.0,"canopy run":1.2,"canyon run":1.2,"climb":1.0,"surf":1.0,"crest run":0.8}
@@ -59,7 +67,7 @@ const GRACE := 0.35
 ## the surf's and the rock's (near_glyphs.gd OLD_ID).
 const GLYPH := {"late pull":"dive","knife edge":"knife","inverted":"inverted","carve":"carve",
 	"canopy run":"canopy","canyon run":"canyon","climb":"climb","surf":"surf","crest run":"crest","slalom":"slalom",
-	"stack orbit":"orbit","smash":"smash","balloon bounce":"balloon"}
+	"stack orbit":"orbit","smash":"smash","balloon bounce":"balloon","loop":"orbit","immelmann":"climb"}
 
 const KNIFE := deg_to_rad(60.0)
 const INVERTED := deg_to_rad(120.0)
@@ -199,6 +207,9 @@ var _roll_last := 0.0
 var _roll_sum := 0.0
 var _roll_t := 0.0
 var _roll_low := INF
+## The plane's loops and Immelmanns counted so far (SkyPlane `loops_flown`).
+var _loops_seen := -1
+var _immels_seen := -1
 
 func _init() -> void:
 	for name: String in HELD_MIN: _holds[name] = Hold.new()
@@ -233,6 +244,19 @@ func turn_rate() -> float:
 func step(delta: float, game: Node3D, near: RefCounted) -> void:
 	_clock += delta
 	var plane = game.plane
+	# Loops and Immelmanns done since last frame (counted always, paid flying).
+	var mode: Variant = plane.get("loop_mode")
+	var looping := mode != null and int(mode) != 0
+	var loops_new := 0
+	var immels_new := 0
+	if mode != null:
+		var n := int(plane.loops_flown)
+		var m := int(plane.immelmanns_flown)
+		if _loops_seen >= 0:
+			loops_new = n-_loops_seen
+			immels_new = m-_immels_seen
+		_loops_seen = n
+		_immels_seen = m
 	# A frame a hit-stop froze (Engine.time_scale 0, e.g. the HUD's after a
 	# scrape): nothing moved, so nothing under way is dropped.
 	if delta <= 0.0 and bool(game.hand_landing.flying()): return
@@ -244,7 +268,8 @@ func step(delta: float, game: Node3D, near: RefCounted) -> void:
 	var h := float(plane.heading)
 	if _last_p != Vector3.INF:
 		_vel = _vel.lerp((p-_last_p)/delta,1.0-exp(-delta/0.1))
-		_turn = lerpf(_turn,wrapf(h-_last_h,-PI,PI)/delta,1.0-exp(-delta/0.15))
+		# In a loop the heading is held, then turns about at an Immelmann's swap.
+		_turn = lerpf(_turn,0.0 if looping else wrapf(h-_last_h,-PI,PI)/delta,1.0-exp(-delta/0.15))
 	_last_p = p
 	_last_h = h
 	var span := WorldScale.span
@@ -257,7 +282,7 @@ func step(delta: float, game: Node3D, near: RefCounted) -> void:
 	var surface := str(near.ground_surface)
 	var field = game.field
 	# Carve: rolled hard, turning, low over open land or water.
-	var carving := fast and roll > CARVE_ROLL and roll < INVERTED and clear < CARVE_LOW*span \
+	var carving := not looping and fast and roll > CARVE_ROLL and roll < INVERTED and clear < CARVE_LOW*span \
 		and surface in ["land","water"] and absf(_turn) > CARVE_TURN
 	_held("carve",carving,clear,pace,roll,p,surface,delta,game,CARVE_LOW*span)
 	# Canopy run: low over the crowns.
@@ -270,7 +295,7 @@ func step(delta: float, game: Node3D, near: RefCounted) -> void:
 	# Climb and surf: along the fall line of a steep face, hugging it.
 	var climbing := false
 	var surfing := false
-	if fast and clear < HUG*span and surface in ["land","stone"]:
+	if not looping and fast and clear < HUG*span and surface in ["land","stone"]:
 		var e := 2.0
 		var grad := Vector2(float(field.height(p.x+e,p.z))-float(field.height(p.x-e,p.z)),
 			float(field.height(p.x,p.z+e))-float(field.height(p.x,p.z-e)))/(2.0*e)
@@ -286,7 +311,10 @@ func step(delta: float, game: Node3D, near: RefCounted) -> void:
 	_held("crest run",cresting,clear,pace,roll,p,"water",delta,game,CREST_LOW*span)
 	# The dive, for a late pull: a descent (past DESCEND of the speed) from
 	# its top, and its time steeper than DIVE_SHARE.
-	if _vel.y < -DESCEND*speed:
+	if looping:
+		_dive_t = 0.0
+		_dive_since = INF
+	elif _vel.y < -DESCEND*speed:
 		if _dive_since > DIVE_KEEP:
 			_dive_top = p.y
 			_dive_t = 0.0
@@ -297,9 +325,15 @@ func step(delta: float, game: Node3D, near: RefCounted) -> void:
 		_dive_since += delta
 	_slalom(game,p,h,span,pace,fast)
 	_gap(game,p,h,span,pace,fast,roll_of(plane))
-	_barrel(game,p,span,pace,fast,roll_of(plane),clear,delta)
+	if looping:
+		_roll_sum = 0.0
+		_roll_last = roll_of(plane)
+	else: _barrel(game,p,span,pace,fast,roll_of(plane),clear,delta)
 	_orbit(game,p,span,pace,fast,delta)
-	holding = _run >= 2 or (_orbit_id != "" and absf(_orbit_sum) > 0.5*PI)
+	for i in loops_new: _loop_move("loop",game,p,clear,cruise)
+	for i in immels_new: _loop_move("immelmann",game,p,clear,cruise)
+	holding = _run >= 2 or (_orbit_id != "" and absf(_orbit_sum) > 0.5*PI) \
+		or (looping and int(mode) != 2)
 	for h2: Hold in _holds.values():
 		if h2.t > 0.3: holding = true
 
@@ -508,6 +542,14 @@ func _gap_score(game: Node3D, span: float) -> void:
 ## trees' own grazes are the gap's (NearMiss `score`).
 func gap_live() -> bool:
 	return _gap_on or _clock-_gap_end <= GAP_QUIET
+
+## A loop or an Immelmann flown to the end: its base, paced by the speed it
+## went in at (SkyPlane `loop_entry_speed`), queued as a held move is.
+func _loop_move(kind: String, game: Node3D, p: Vector3, clear: float, cruise: float) -> void:
+	var pace := float(game.plane.loop_entry_speed)/cruise
+	_finish({"kind":kind,"of":kind,"band":"near","points":float(BASE[kind])*clampf(pace,0.5,2.0)/1.5,"k":0.0,
+		"clear":maxf(clear,0.0),"at":p,"surface":"air","pace":pace,"speed":float(game.plane.loop_entry_speed),
+		"roll":0.0,"attitude":"","under":false,"id":hash(Vector2i(floori(p.x/30.0),floori(p.z/30.0)))},game)
 
 ## A barrel roll: the roll taken ROLL_TURN round one way within ROLL_TIME s,
 ## fast. Closer (`k`) the lower it was flown, from ROLL_LOW spans over the

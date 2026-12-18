@@ -35,8 +35,8 @@ extends Node3D
 ## `--no-title` it opens on the plane parked in a meadow near the start
 ## (scripts/endless/menu_spot.gd), idling, the eye circling it, the ZENSCAPE
 ## inscription and Start over it (scripts/endless/main_menu.gd); Start
-## swings the eye round behind it, runs it up and rolls it off into the
-## flight (scripts/endless/menu_stage.gd). `--no-title` (the harness's, the
+## swings the eye behind it and gives the pilot control on the wheels
+## (scripts/endless/menu_stage.gd). `--no-title` (the harness's, the
 ## captures') starts in the air as ever.
 ##
 ## The world: this script is the engine's (the plane and flight,
@@ -139,6 +139,10 @@ const EndlessGrass = preload("res://scripts/endless/endless_grass.gd")
 const GrassReact = preload("res://scripts/endless/grass_react.gd")
 const EndlessEddies = preload("res://scripts/endless/endless_eddies.gd")
 const EndlessMotes = preload("res://scripts/endless/endless_motes.gd")
+const FlowerPollen = preload("res://scripts/endless/flower_pollen.gd")
+const ClockSeeds = preload("res://scripts/endless/clock_seeds.gd")
+const WeedRule = preload("res://scripts/endless/endless_patch.gd")
+const ValleyMist = preload("res://scripts/endless/valley_mist.gd")
 const LandArches = preload("res://scripts/endless/land_arches.gd")
 const LandRocks = preload("res://scripts/endless/land_rocks.gd")
 const PeakTowers = preload("res://scripts/endless/rocks/peak_towers.gd")
@@ -159,6 +163,7 @@ const EndlessBalloons = preload("res://scripts/endless/endless_balloons.gd")
 const EndlessTraffic = preload("res://scripts/endless/endless_traffic.gd")
 ## The rival race against one of them (Tab / R3 held on a bracketed plane).
 const RivalRace = preload("res://scripts/endless/rival_race.gd")
+const GhostLines = preload("res://scripts/endless/ghost_lines.gd")
 ## The shops beside their strips (scripts/endless/shop_sites.gd; --shops=0 none).
 const ShopSites = preload("res://scripts/endless/shop_sites.gd")
 const RegionDoors = preload("res://scripts/endless/region_doors.gd")
@@ -173,6 +178,8 @@ const PlaceLines = preload("res://scripts/endless/place_lines.gd")
 const Finds = preload("res://scripts/endless/finds.gd")
 const BurrowerFlight = preload("res://scripts/endless/burrower_flight.gd")
 const Whale = preload("res://scripts/endless/whale.gd")
+## Erupting ruin gates (scripts/endless/eruptions.gd; --eruptions on).
+const Eruptions = preload("res://scripts/endless/eruptions.gd")
 const SurgeSmash = preload("res://scripts/endless/surge_smash.gd")
 const GoldenTrees = preload("res://scripts/endless/golden_trees.gd")
 const Parry = preload("res://scripts/endless/parry.gd")
@@ -295,6 +302,12 @@ var plane: RefCounted
 var plane_figure: Node3D
 var chase: RefCounted
 var hand_landing := ManualLanding.new()
+## --touch-log=FILE: what the wheels did, frame by frame (scripts/endless/touch_log.gd).
+var touch_log: RefCounted
+var bush_plane := true
+var _stunt_crossing := false
+var crossing: Node3D
+var _start_parked := false
 ## Lift (scripts/endless/air_lift.gd): rising air along the paths places
 ## add to it, still air elsewhere; `air` is the plane's air callable.
 ## `--lift=0`: none, and the plane gets no air callable, as before.
@@ -314,6 +327,8 @@ var lightning: Node3D
 ## The weather's rain and wet (scripts/endless/weather_rain.gd), with weather.
 var weather_rain: Node3D
 ## The 3D's scale following the frame rate (scripts/endless/dynamic_resolution.gd).
+## Dawn mist in the valleys (--valley-mist; scripts/endless/valley_mist.gd).
+var valley_mist: Node3D
 var dynamic_res := preload("res://scripts/endless/dynamic_resolution.gd").new()
 ## The grass carpet round the eye (off at the start under --no-grass), or
 ## null under --plain-look.
@@ -321,10 +336,13 @@ var grass: Node3D
 ## The grass reacting to the wash and the gusts (scripts/endless/
 ## grass_react.gd), or null under --no-grass-react or --plain-look.
 var react: Node
-## The gusts as sweeping breeze ribbons (scripts/endless/endless_eddies.gd), or null under --gusts=rings.
+## The gusts as sweeping breeze ribbons (scripts/endless/endless_eddies.gd), only under --gusts=eddies or both.
 var eddies: Node3D
 ## The pollen and the grass the wash kicks up (scripts/endless/endless_motes.gd).
 var motes: Node3D
+## Seeds off the seed clocks the wash blows (scripts/endless/clock_seeds.gd),
+## or null (--clock-seeds=0, --dandelions=0, no grass react).
+var clock_seeds: Node3D
 var snow: Node
 ## The arches over the land (scripts/endless/land_arches.gd).
 var arches: Node3D
@@ -347,18 +365,28 @@ var placed: Node3D
 var trees: Node3D
 ## The birds flushed from the trees and the far flocks.
 var birds: Node3D
+var elk: Node3D
+var ducks: Node3D
+var wildlife: Node3D
 var fish: Node3D
 var balloons: Node3D
 ## Other planes in the sky, or null under --traffic=0.
 var traffic: Node
 ## The rival race (scripts/endless/rival_race.gd), or null with no traffic.
 var race: Node
+## Ghost lines (on unless --ghost-lines=0; scripts/endless/ghost_lines.gd), or null.
+var ghost_lines: Node
+var freestyle: Control
+## Others flying past that the grass, trees, water and birds react to for the
+## look only (scripts/endless/passers.gd; the ghost line's ghost puts itself).
+var passers := preload("res://scripts/endless/passers.gd").new()
 ## The shops (scripts/endless/shop_sites.gd).
 var shops: Node
 ## The lighthouse and the pirate ships on the coast (scripts/endless/coast_sites.gd).
 var coast: Node3D
 ## The whale of the open sea, a rare moment (scripts/endless/whale.gd).
 var whale: Node3D
+var eruptions: Node3D
 ## Beat routes: starters in the land, the pan, one beat at a time (beat_routes.gd).
 var beats: Node
 ## The place lines (scripts/endless/place_lines.gd); null unless --lines=1.
@@ -422,9 +450,10 @@ var _region_id := ""
 var _region_shown := -100000
 ## The caption shows for REGION_HOLD ms, then fades over REGION_FADE.
 const REGION_HOLD := 3500
-## The plane's weight preset (scripts/flight_weight.gd; `--weight=`, else
-## medium), cycled with V or the pad's d-pad up (`fly_weight`); the note
-## that names it, held WEIGHT_HOLD ms and faded over WEIGHT_FADE ms.
+## The plane's weight preset (scripts/flight_weight.gd): always medium for
+## the player. `--weight=` stays a dev-only flag (tools/movie.py replays a
+## tape's weight with it). The note (score, pace) is held WEIGHT_HOLD ms
+## and faded over WEIGHT_FADE ms.
 var weight := FlightWeight.flag(FlightWeight.DEFAULT)
 var _weight_note: Label
 var _weight_shown := -100000
@@ -572,6 +601,11 @@ var pause_menu: Control
 const NATIVE_3D := 0.75
 
 func _ready() -> void:
+	# Under the loading screen the build is cut into steps with a frame drawn
+	# between them (scripts/endless/boot_steps.gd); null headless, from a
+	# driver or a scene opened by path: straight through as before.
+	var boot := BootSteps.begin(self)
+	get_window().title = "Stunt Park"
 	# Which hands are on it, the pad's or the keyboard's (Pad `note`): the
 	# rumble and the prompts follow it.
 	get_tree().root.window_input.connect(Pad.note)
@@ -582,6 +616,24 @@ func _ready() -> void:
 	# The graphics preset first: its flags lie under the command line's for
 	# everything below, its height under the render resolution.
 	GraphicsPreset.begin()
+	if WorldProfile.wanted_id() == "stunt_park":
+		const Args = preload("res://scripts/launch_args.gd")
+		Args.defaults.append_array(PackedStringArray([
+			"--split-coast","--cliff-geometry","--cliff-material","--coast-shelves",
+			"--coast-kit","--last-meadow","--drums","--no-ship","--bridge=0"]))
+		# The reduced basalt kit is the island default. Preserve the original
+		# geometry and lighting studies when an explicit comparison is requested.
+		var rock_args := Args.own_args()
+		var light_study := "--rock-light-original" in rock_args or "--rock-light-a" in rock_args or "--rock-light-b" in rock_args
+		var crag_study := "--crag-a" in rock_args or "--crag-b" in rock_args or "--crag-c" in rock_args or "--crag-d" in rock_args
+		if "--drums-e" in rock_args:
+			Args.defaults.append_array(PackedStringArray(["--crag-d","--drums-sculpt","--drums-bake"]))
+		elif "--drums-lite" in rock_args:
+			Args.defaults.append_array(PackedStringArray(["--crag-d","--drums-cut","--drums-transfer"]))
+		elif not light_study and not crag_study:
+			Args.defaults.append_array(PackedStringArray(["--crag-d","--crag-cut"]))
+		if not light_study:
+			Args.defaults.append_array(PackedStringArray(["--rock-light-a","--rock-light-b"]))
 	Engine.max_fps = GameSettings.frame_cap(GraphicsPreset.fps())
 	var rr := preload("res://scripts/render_resolution.gd")
 	rr.native_scale = NATIVE_3D
@@ -625,6 +677,13 @@ func _ready() -> void:
 		elif arg == "--old-land": _ceiling_over = SkyPlane.CEILING-Field.SEA_Y
 		elif arg == "--climb=old": _climb_old = true
 		elif arg == "--no-title": _no_title = true
+		elif arg == "--bush-plane":
+			bush_plane = true
+			_stunt_crossing = true
+		elif arg == "--no-bush-plane":
+			bush_plane = false
+			_stunt_crossing = false
+		elif arg == "--start-parked": _start_parked = true
 		elif arg == "--uncapped":
 			# No vsync and no cap, so the numbers' fps is the frame's cost.
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -651,6 +710,7 @@ func _ready() -> void:
 		_no_title = true
 	else: FlightTape.begin(preload("res://scripts/launch_args.gd").user_args())
 	FrameLog.begin(preload("res://scripts/launch_args.gd").user_args())
+	touch_log = preload("res://scripts/endless/touch_log.gd").open(preload("res://scripts/launch_args.gd").user_args())
 	StreamLog.begin(preload("res://scripts/launch_args.gd").user_args())
 	if FrameLog.on and not GroundTally.on and "--ground-tally" in preload("res://scripts/launch_args.gd").user_args(): GroundTally.start()
 	LineLog.begin(preload("res://scripts/launch_args.gd").user_args())
@@ -660,6 +720,7 @@ func _ready() -> void:
 	# The placed sites' clears after it (moved with their sites), made here
 	# on the main thread before the land's workers ask (placed_list.gd).
 	PlacedSites.PlacedList.clears(world)
+	if boot != null: await boot.step("the land's shape")
 	field = Field.new(seed,world)
 	# --split-near-start: the start moved out of the nearest split
 	# mountain's lower mouth, heading in (scripts/endless/split_sites.gd).
@@ -710,10 +771,12 @@ func _ready() -> void:
 	if face_peak:
 		var to: Vector3 = peak.summit()
 		_heading = atan2(-(to.x-_start.x),-(to.z-_start.y))
-	var spots: Array = [] if _no_title or own_start else _menu_spots(face_peak)
+	var park_here := _start_parked and _has_arg("--at=") and replay == null and not own_start
+	var spots: Array = [] if park_here or (_no_title and not _start_parked) or own_start else _menu_spots(face_peak)
 	if not spots.is_empty():
 		_start = spots[0].at
 		_heading = float(spots[0].heading)
+	if boot != null: await boot.step("the sky and the sea")
 	if EndlessLook.wanted():
 		look = EndlessLook.new()
 		add_child(look)
@@ -755,10 +818,11 @@ func _ready() -> void:
 	else:
 		_build_light()
 		_build_sea()
+	if boot != null: await boot.step("the land")
 	land = LandStream.new()
 	land.name = "Land"
 	add_child(land)
-	land.setup(seed,look.ground if look != null else null)
+	land.setup(seed,look.ground if look != null else null,look.ground_dry if look != null else null)
 	arches = LandArches.new()
 	arches.name = "Arches"
 	add_child(arches)
@@ -790,7 +854,7 @@ func _ready() -> void:
 		tunnels.clouds = look.clouds
 		if look.water != null:
 			tunnels.sea = look.water.material
-			look.water.set_edge(field.edge())
+			look.water.set_edge(field.edge(),field.isles())
 			if look.water._surge_edge.z > 0.0 and SurgeSpray.wanted():
 				spray = SurgeSpray.new()
 				add_child(spray)
@@ -804,6 +868,7 @@ func _ready() -> void:
 	add_child(placed)
 	placed.setup(field,world)
 	placed.ground_material = look.ground if look != null else null
+	if look != null: placed.wind_direction = look.wind_direction
 	trees = LandTrees.new()
 	trees.name = "Trees"
 	add_child(trees)
@@ -834,18 +899,27 @@ func _ready() -> void:
 			race = RivalRace.new()
 			add_child(race)
 			race.setup(seed)
+	if GhostLines.wanted():
+		ghost_lines = GhostLines.new()
+		add_child(ghost_lines)
+		ghost_lines.setup(self)
+	if boot != null: await boot.step("the grass")
 	if look != null:
 		grass = EndlessGrass.new()
 		grass.setup(seed,look.ground)
 		add_child(grass)
 		grass.set_enabled(EndlessGrass.wanted())
+		if ValleyMist.wanted():
+			valley_mist = ValleyMist.new()
+			add_child(valley_mist)
+			valley_mist.setup(seed,world,self)
 		if GrassReact.wanted():
 			react = GrassReact.new()
 			add_child(react)
 			react.setup(seed)
 			var gust_mode := EndlessEddies.mode()
-			react.rings_on = gust_mode != "eddies"
-			if gust_mode != "rings":
+			react.rings_on = gust_mode in ["rings", "both"]
+			if gust_mode in ["eddies", "both"]:
 				eddies = EndlessEddies.new()
 				add_child(eddies)
 				eddies.setup(seed,Callable(field,"height"),react)
@@ -853,6 +927,14 @@ func _ready() -> void:
 				motes = EndlessMotes.new()
 				add_child(motes)
 				motes.setup(seed,Callable(field,"height"))
+			if FlowerPollen.wanted():
+				var fp := FlowerPollen.new()
+				add_child(fp)
+				fp.setup(seed,look,camera,Callable(self,"_grass_at"))
+			if ClockSeeds.wanted() and WeedRule.weed_amount > 0.0:
+				clock_seeds = ClockSeeds.new()
+				add_child(clock_seeds)
+				clock_seeds.setup(seed,look,grass)
 			if peak != null and PeakSnow.wanted() and not ("--peak-paint=0" in preload("res://scripts/launch_args.gd").user_args()):
 				snow = PeakSnow.new()
 				add_child(snow)
@@ -866,15 +948,21 @@ func _ready() -> void:
 	# The land round the start first, so it starts over ground that stands.
 	var eye := Vector3(_start.x,_start_height(),_start.y)
 	camera.global_position = eye
+	if boot != null: await boot.step("the ground round you")
 	var took: float = land.prime(eye)
+	if boot != null: await boot.step("the arches")
 	arches.prime(eye)
+	if boot != null: await boot.step("the rocks")
 	rocks.prime(eye)
 	if towers != null: towers.prime(eye)
+	if boot != null: await boot.step("the ruins")
 	halls.prime(eye)
 	tunnels.prime(eye)
 	ice.prime(eye)
 	placed.prime(eye)
-	trees.prime(eye)
+	if boot != null: await boot.step("the trees")
+	if boot != null: await trees.prime_drawn(eye)
+	else: trees.prime(eye)
 	debris = FlightDebris.new()
 	debris.name = "Debris"
 	add_child(debris)
@@ -921,7 +1009,12 @@ func _ready() -> void:
 	parry = Parry.new()
 	add_child(parry)
 	parry.setup(self)
-	if spots.is_empty(): _launch(Vector3(_start.x,_start_height(),_start.y),_heading)
+	if boot != null: await boot.step("the plane")
+	if _stunt_crossing and world.id == "three_regions" and field.pieces() != null:
+		crossing = preload("res://scripts/endless/stunt_crossing.gd").new()
+		add_child(crossing)
+		crossing.setup(self)
+	if spots.is_empty(): _launch(Vector3(_start.x,_start_height(),_start.y),_heading,park_here)
 	else: _park_for_menu(spots)
 	if race != null and RivalRace.near_start_wanted(): race.place_near_start(self)
 	shops = ShopSites.new()
@@ -932,9 +1025,11 @@ func _ready() -> void:
 	coast.name = "Coast"
 	add_child(coast)
 	coast.setup(self)
-	# The world's greybox pieces' dressing (scripts/endless/piece_dress.gd).
-	if field.pieces() != null:
-		var dress: Node3D = preload("res://scripts/endless/piece_dress.gd").new()
+	# The world's greybox pieces' dressing and its fins' waterfalls
+	# (scripts/endless/piece_dress.gd).
+	const PieceDress = preload("res://scripts/endless/piece_dress.gd")
+	if field.pieces() != null or PieceDress.has_fin_falls(field):
+		var dress: Node3D = PieceDress.new()
 		dress.name = "PieceDress"
 		add_child(dress)
 		dress.setup(self)
@@ -943,9 +1038,48 @@ func _ready() -> void:
 		whale.name = "Whale"
 		add_child(whale)
 		whale.setup(self,seed)
+	if Eruptions.wanted():
+		eruptions = Eruptions.new()
+		eruptions.name = "Eruptions"
+		add_child(eruptions)
+		eruptions.setup(self,seed)
 	# The ground queries' broad phase over the arches, rocks and stair (scripts/endless/ground_native.gd).
 	ground_native = GroundNative.new()
 	ground_native.setup(arches,rocks,towers,stair,ice)
+	for arg in preload("res://scripts/launch_args.gd").user_args():
+		if not (arg.begins_with("--elk=") or arg.begins_with("--ducks=")): continue
+		var at := arg.get_slice("=",1).split(",")
+		if at.size() != 2 or not at[0].is_valid_float() or not at[1].is_valid_float(): continue
+		if arg.begins_with("--ducks="):
+			if ducks != null: continue
+			ducks = preload("res://scripts/endless/river_ducks.gd").new()
+			ducks.name = "Ducks"
+			add_child(ducks)
+			if not ducks.setup(field,Vector2(float(at[0]),float(at[1]))):
+				push_warning("Ducks need an open stretch of river or pond at " + arg)
+				ducks.queue_free()
+				ducks = null
+			continue
+		if elk != null: continue
+		elk = preload("res://scripts/endless/meadow_elk.gd").new()
+		elk.name = "Elk"
+		add_child(elk)
+		if not elk.setup(self,Vector2(float(at[0]),float(at[1]))):
+			elk.queue_free()
+			elk = null
+	# Fixed art-study positions keep their isolated encounter.
+	if world.id in ["wilderness","three_regions"] and not (_has_arg("--elk=") or _has_arg("--ducks=") or _has_arg("--no-wildlife")):
+		wildlife = preload("res://scripts/endless/wilderness_wildlife.gd").new()
+		wildlife.name = "Wildlife"
+		add_child(wildlife)
+	if "--low-flight" in preload("res://scripts/launch_args.gd").user_args():
+		var low_flight := preload("res://scripts/endless/low_flight.gd").new()
+		add_child(low_flight)
+		low_flight.setup(self)
+	if "--windfish" in preload("res://scripts/launch_args.gd").user_args() or _has_arg("--windfish="):
+		var festival := preload("res://scripts/endless/windfish.gd").new()
+		add_child(festival)
+		festival.setup(plane)
 	# --full-meter: a surge roll ready at once; again whenever the ship's plates
 	# come back (pirate_ship.gd `refill`).
 	if "--full-meter" in preload("res://scripts/launch_args.gd").user_args(): near.meter = 1.0
@@ -953,6 +1087,7 @@ func _ready() -> void:
 		doors = HallDoors.new()
 		add_child(doors)
 		doors.setup(self,_start,_heading,seed)
+	if boot != null: await boot.step("the finds")
 	if Finds.wanted(seed):
 		way = preload("res://scripts/endless/way_towers.gd").new()
 		way.name = "WayTowers"
@@ -979,7 +1114,9 @@ func _ready() -> void:
 		spindrift = PeakSpindrift.new()
 		add_child(spindrift)
 		spindrift.setup(self,peak,Callable(field,"height"),towers,seed,Field.SEA_Y)
+	if boot != null: await boot.step("the meadow")
 	if grass != null and grass.enabled: grass.prime(camera.global_position,-camera.global_basis.z)
+	if boot != null: boot.finish()
 	walk_ready = true
 	print("endless flight: seed %d, the land stood in %.2f s (%d chunks)%s" % [seed,took,int(land.counts().standing),"" if world.id == WorldProfile.PLAYS else ", world "+str(world.id)])
 	if stage == null and get_tree().current_scene == self and DisplayServer.get_name() != "headless": Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -1026,6 +1163,7 @@ func _park_for_menu(spots: Array) -> void:
 	_heading = float(spot.heading)
 	if look != null and look.clouds != null and spot != spots[0]: look.clouds.clear_fog_at(_start)
 	_launch(Vector3(_start.x,field.height(_start.x,_start.y),_start.y),_heading,true)
+	if _start_parked: return
 	menu = MainMenu.new() if _has_arg("--menus=old") or ui_old() else TitleMenu.new(self)
 	menu.name = "MainMenu"
 	_hint.get_parent().add_child(menu)
@@ -1034,7 +1172,7 @@ func _park_for_menu(spots: Array) -> void:
 	stage.begin(_heading,menu)
 	_hint.visible = false
 
-## The menu's pick: Start hands off into the takeoff, Quit quits.
+## Start swings the camera into chase view. Quit closes the game.
 func _menu_picked(what: String) -> void:
 	if what == "quit":
 		get_tree().quit()
@@ -1128,7 +1266,11 @@ func _build_ui() -> void:
 	_hint.offset_left = 16.0
 	_hint.add_theme_color_override("font_outline_color",Color(0,0,0,0.8))
 	_hint.add_theme_constant_override("outline_size",4)
-	_hint.text = "A D bank  ·  W S pitch  ·  mouse steers  ·  Space boost  ·  Shift brake  ·  Z roll (full meter: surge roll)  ·  Q E knife edge  ·  F flaps  ·  J logbook  ·  M map  ·  O photo  ·  R up again  ·  B surge  ·  Tab (hold) race a plane  ·  V weight  ·  P pace  ·  C clouds  ·  G grass  ·  H score  ·  F1 numbers  ·  F2 3D scale  ·  F3 graphics"
+	_hint.text = "A D bank  ·  W S pitch  ·  mouse steers  ·  Space boost  ·  Shift brake  ·  Z roll (full meter: surge roll)  ·  Q E knife edge  ·  F flaps  ·  J logbook  ·  M map  ·  O photo  ·  R up again  ·  B surge  ·  Tab (hold) race a plane  ·  P pace  ·  C clouds  ·  G grass  ·  H score  ·  F1 numbers  ·  F2 3D scale  ·  F3 graphics"
+	if bush_plane:
+		_hint.text = _hint.text.replace("Space boost  ·  Shift brake","Space throttle  ·  Shift drift  ·  V cruise")
+	if _stunt_crossing and world.id == "three_regions":
+		_hint.text = "STUNT PARK   ·   U mark line   ·   I retry   ·   Z roll through cracked stone   ·   Shift brake   ·   Space boost"
 	layer.add_child(_hint)
 	_hint.visible = GameSettings.hud_hints()
 	_stop_cue = Label.new()
@@ -1171,6 +1313,9 @@ func _build_ui() -> void:
 	if ui_old() or _has_arg("--landing=old"): summary = preload("res://scripts/endless/landing_summary.gd").new(self)
 	else: summary = preload("res://scripts/endless/ui/landing_slip.gd").new(self)
 	layer.add_child(summary)
+	if ghost_lines != null:
+		freestyle = preload("res://scripts/endless/freestyle.gd").new(self)
+		layer.add_child(freestyle)
 	if ui_old() or _has_arg("--logbook=old"): logbook = preload("res://scripts/endless/logbook_view.gd").new(self)
 	else: logbook = preload("res://scripts/endless/ui/logbook_book.gd").new(self)
 	layer.add_child(logbook)
@@ -1235,6 +1380,7 @@ func _build_ui() -> void:
 ## or, `parked`, stood still on its wheels on the land at `at` (the main
 ## menu's), the engine off.
 func _launch(at: Vector3, heading: float, parked := false) -> void:
+	if crossing != null: crossing.reset()
 	plane = SkyPlane.new()
 	plane.use_flight_speed()
 	plane.use_pace(FlightPace.speed(pace))
@@ -1268,6 +1414,8 @@ func _launch(at: Vector3, heading: float, parked := false) -> void:
 	else:
 		plane.launch(at,heading,plane.cruise(),false)
 		if stage != null: _menu_done()
+	plane.free_pitch = bush_plane
+	hand_landing.bush = bush_plane
 	hand_landing.begin(plane,parked)
 	hand_landing.land_most = FlightContact.LAND_MOST if plane.weighted else INF
 	near.reset()
@@ -1348,6 +1496,7 @@ func bore_keep(p: Vector3) -> Vector3:
 ## In the way of the rolling plane: an arch's leg or pier, a rock, a tree.
 func _blocked(p: Vector3) -> bool:
 	if GroundTally.on: GroundTally.tick(&"_blocked")
+	if crossing != null and crossing.wall.visible and crossing.PANEL.has_point(p): return true
 	if doors != null and doors.holds(p): return false
 	var m := _stone_near(p)
 	return (m & GroundNative.ARCHES and arches.inside(p)) or (m & GroundNative.ROCKS and rocks.inside(p)) or trees.inside(p) or halls.inside(p) or tunnels.inside(p) or ice.inside(p) or (coast != null and coast.inside(p)) or placed.inside(p)
@@ -1356,6 +1505,9 @@ func _blocked(p: Vector3) -> bool:
 ## river's water (the land field's `last_river`, from the same sample).
 func floor_at(p: Vector2) -> float:
 	if GroundTally.on: GroundTally.tick(&"floor_at")
+	if crossing != null and plane != null:
+		var deck: float = crossing.floor_y(p,plane.position.y)
+		if not is_nan(deck): return deck
 	if doors != null and plane != null and doors.holds(Vector3(p.x,plane.position.y,p.y)): return doors.hall_floor()
 	var h: float = field.height(p.x,p.y)
 	if (h < Field.SEA_Y+0.2 and not tunnels.dry(Vector3(p.x,h,p.y))) or _on_river(): return NAN
@@ -1525,6 +1677,7 @@ func tick(delta: float) -> void:
 	# A beat route's preview pan holds the flight (beat_routes.gd).
 	var held: bool = beats != null and beats.holding()
 	# A replay sets the plane and the landing from its tape in the step's place.
+	var before_move: Vector3 = plane.position
 	var events: Dictionary = replay.step(delta,self) if replay != null else ({} if held else hand_landing.step(delta,input,Callable(self,"plane_ground"),Callable(self,"floor_at"),air,Callable(self,"_blocked")))
 	FrameLog.mark(&"landing")
 	if events.has("lifted"): book.new_flight()
@@ -1532,11 +1685,21 @@ func tick(delta: float) -> void:
 	book.step(delta)
 	FrameLog.mark(&"book")
 	if not knocked.is_empty(): _knocked(events,knocked)
-	plane.engine = hand_landing.engine*float(plane.sputter)*(float(stage.engine) if stage != null else 1.0)
+	var motor := float(stage.engine) if stage != null and stage.holding() else hand_landing.engine
+	plane.engine = motor*float(plane.sputter)
 	# The roll's parry window, before the shots fly and meet the plane.
 	if parry != null: parry.step(delta)
 	if coast != null: coast.after(delta,events)
-	_near_misses(delta,events)
+	var impact := {}
+	if crossing != null and replay == null:
+		impact = crossing.step(delta,before_move,events)
+		if events.has("touch") and hand_landing.on_ground() and not is_nan(crossing.floor_y(Vector2(plane.position.x,plane.position.z),plane.position.y)):
+			near.deck_landing(self,events)
+		if events.has("stopped") and not near.freestyle and near.chain_points > 0.0:
+			var line: Dictionary = near.finish_combo(self)
+			events["banked"] = {"points":line.points,"line":line}
+			events["line"] = line
+	_near_misses(delta,events,impact)
 	FrameLog.mark(&"near")
 	if water != null: water.step(delta,events)
 	FrameLog.mark(&"water")
@@ -1544,10 +1707,17 @@ func tick(delta: float) -> void:
 	_pull = _pull_of(delta)
 	if smash != null: _pull = maxf(_pull,smash.vapour)
 	if bool(plane.rolling) and not hand_landing.on_ground(): _pull = maxf(_pull,ROLL_VAPOUR)
+	if bush_plane and stage == null:
+		if plane_figure.suspension == null:
+			plane_figure.suspension = preload("res://scripts/endless/bush_suspension.gd").new()
+		plane_figure.suspension.step(delta,plane,hand_landing,input,events)
 	plane_figure.update(delta,plane,0.0,ground,hand_landing.would_grease(Callable(self,"floor_at")),_pull,float(plane.bank))
 	FrameLog.mark(&"figure")
 	_events = events
 	tallies.step(delta,self,events)
+	if crossing != null and replay == null:
+		crossing.needle.step(delta,plane.position,events,tallies.landed)
+	if freestyle != null and freestyle.active: freestyle.step(delta,events)
 	FrameLog.mark(&"tallies")
 	summary.step(delta)
 	FrameLog.mark(&"summary")
@@ -1564,7 +1734,10 @@ func tick(delta: float) -> void:
 	_size_chase()
 	# On the wheels the chase stands off to the side, but not on the menu's
 	# takeoff: it comes round behind the plane and stays there.
-	chase.cine = Vector3(-1.25,0.0,0.3) if hand_landing.on_ground() and stage == null else Vector3.ZERO
+	chase.cine = Vector3.ZERO
+	if hand_landing.on_ground() and stage == null:
+		# Look over the grass and down the line of travel when steering.
+		chase.cine = Vector3(-0.28,-0.32,-0.12) if bush_plane else Vector3(-1.25,0.0,0.3)
 	chase.ground = hand_landing.on_ground()
 	_stop_note()
 	FrameLog.mark(&"ground_scale")
@@ -1606,7 +1779,11 @@ func tick(delta: float) -> void:
 	FrameLog.mark(&"trees")
 	knock.step(delta,self)
 	FrameLog.mark(&"knock")
+	birds.passers = passers.list()
 	birds.step(delta,camera.global_position,plane)
+	if elk != null: elk.step(delta,self)
+	if ducks != null: ducks.step(delta,self)
+	if wildlife != null: wildlife.step(delta,self)
 	FrameLog.mark(&"birds")
 	if fish != null: fish.step(delta,camera.global_position,plane.position,plane.velocity,false)
 	if fish != null and fish.wake != null: fish.wake.step(delta,camera.global_position,plane)
@@ -1617,6 +1794,8 @@ func tick(delta: float) -> void:
 	FrameLog.mark(&"traffic")
 	if race != null: race.step(delta,self)
 	FrameLog.mark(&"race")
+	if ghost_lines != null: ghost_lines.step(delta,self)
+	FrameLog.mark(&"ghost_lines")
 	if shops != null: shops.step(delta,self)
 	FrameLog.mark(&"shops")
 	if finds != null: finds.step(delta,self)
@@ -1625,6 +1804,8 @@ func tick(delta: float) -> void:
 	FrameLog.mark(&"coast")
 	if whale != null: whale.step(delta,self)
 	FrameLog.mark(&"whale")
+	if eruptions != null: eruptions.step(delta)
+	FrameLog.mark(&"eruptions")
 	if way != null: way.step(camera.global_position)
 	FrameLog.mark(&"way")
 	if grass != null:
@@ -1634,6 +1815,10 @@ func tick(delta: float) -> void:
 		grass.step(eye.global_position,-eye.global_basis.z)
 		FrameLog.mark(&"grass")
 	if look != null: look.plane_at = plane.position
+	# Another passer's wake on the sea (scripts/endless/passers.gd): the first one flying.
+	if look != null and look.water != null and "passer_at" in look.water:
+		var others := passers.list()
+		look.water.passer_at = (others[0].position as Vector3) if not others.is_empty() else Vector3.INF
 	# The day's clock waits while the menu holds the flight: a flight starts
 	# at its opening hour.
 	if look != null: look.cycle.held = stage != null and stage.holding()
@@ -1651,6 +1836,7 @@ func tick(delta: float) -> void:
 	if FrameLog.on and GroundTally.on: _tally_row()
 	if FrameLog.on: FrameLog.end((Time.get_ticks_usec()-tick_from)/1000.0,plane.position,float(plane.speed))
 	if FlightTape.on and stage == null: FlightTape.frame(self,delta,input,events)
+	if touch_log != null and stage == null: touch_log.frame(self,delta,input,events)
 
 ## How hard the vapour pulls off the wingtips (0 to 1): the flight path's
 ## turn rate over VAPOUR_TURN, more past cruise.
@@ -1686,19 +1872,25 @@ func _rumble(delta: float, events: Dictionary, boost: float) -> void:
 ## frame's `events` get "near", "banked", "scrape", "crash", "lost", "surge"
 ## for the rumble, the sound and the HUD, and the punch, shake and debris
 ## fire off them.
-func _near_misses(delta: float, events: Dictionary) -> void:
+func _near_misses(delta: float, events: Dictionary, impact := {}) -> void:
 	_fade_left = maxf(0.0,_fade_left-delta)
-	if not plane.weighted or not hand_landing.flying():
+	if impact.is_empty() and (not plane.weighted or not hand_landing.flying()):
 		plane.surge = 0.0
 		near.surge = 0.0
 		debris.spray(false,Vector3.ZERO,Vector3.ZERO)
 		return
 	near.measure(delta,self)
 	if smash != null: smash.touch(near)
-	var hit := contact.step(delta,self,near.touching)
+	var hit := impact if not impact.is_empty() else contact.step(delta,self,near.touching)
 	if hit.is_empty() and not _glanced.is_empty(): hit = _glanced
 	_glanced = {}
 	if hit.has("knock"): _knocked(events,hit.knock)
+	if bush_plane and hit.has("crash"):
+		var normal: Vector3 = hit.crash.normal
+		hand_landing.jump_y = NAN
+		plane.position = hit.crash.at+normal*0.2
+		plane.scrape(normal,0.7,7.0,0.45)
+		hit = {}
 	if hit.has("crash"):
 		var c: Dictionary = hit.crash
 		events["crash"] = c
@@ -1707,7 +1899,7 @@ func _near_misses(delta: float, events: Dictionary) -> void:
 		else: debris.hit(str(c.what),c.at,c.normal,true)
 		crash(c)
 		return
-	if hit.has("scrape"):
+	if not bush_plane and hit.has("scrape"):
 		var s: Dictionary = hit.scrape
 		events["scrape"] = s
 		# A wave of the swell come up under it (FlightContact "rose") keeps the line.
@@ -1827,17 +2019,6 @@ func _feel_sink(events: Dictionary) -> void:
 		_sink_felt = true
 		events["sink"] = {"k":clampf((aoa-SINK_AOA)/0.25,0.0,1.0)}
 
-## The next weight preset (V, the pad's d-pad up), mid-flight, named on
-## screen.
-func _next_weight() -> void:
-	weight = FlightWeight.next(weight)
-	plane.use_weight(weight)
-	chase.use_weight(FlightWeight.knobs(weight))
-	hand_landing.land_most = FlightContact.LAND_MOST if plane.weighted else INF
-	if not plane.weighted: near.reset()
-	_weight_note.text = "Weight: %s" % weight
-	_weight_shown = Time.get_ticks_msec()
-
 ## H: the near misses' HUD in the tag by the plane or at the top, kept.
 func _next_near_layout() -> void:
 	if not _near_hud.has_method("set_tag"): return
@@ -1875,11 +2056,23 @@ func _react(delta: float) -> void:
 		{"position": p, "forward": plane.forward(), "over": over, "thrust": thrust, "size": ground_scale.size()},
 		{"way": look.wind_direction, "travel": look._gust, "facing": Vector2(facing.x,facing.z)},
 		Callable(self,"_grass_at"))
+	# Others flying past (scripts/endless/passers.gd): their washes on the same
+	# terms, and what they kick up.
+	var kicks := []
+	for o: Dictionary in passers.list():
+		var q: Vector3 = o.position
+		var qh: float = field.height(q.x,q.z)
+		var q_over := q.y-qh if qh > Field.SEA_Y+0.2 and not _on_river() else NAN
+		var spot: Dictionary = react.pass_wash(o.id,{"position": q, "forward": o.forward, "over": q_over,
+			"thrust": float(o.engine)*0.85, "size": o.size})
+		if not spot.is_empty(): kicks.append(spot.merged({"vel": o.velocity}))
+	react.pass_done()
+	if motes != null: motes.extra_washes = kicks
 	FrameLog.mark(&"r_grass")
 	# Parked in the menu, the grass lies parted round the wheels.
 	# And round the eye circling it, so the blades at its feet lean out of
 	# its way rather than across the view.
-	if stage != null and stage.holding():
+	if (stage != null and stage.holding()) or (bush_plane and hand_landing.on_ground()):
 		var span := WorldScale.TOY_SPAN*ground_scale.size()
 		var at := Vector2(p.x,p.z)
 		react.part(at,span*PART_SPANS,PART_PUSH)
@@ -1898,6 +2091,7 @@ func _react(delta: float) -> void:
 		var skims: Array = eddies.ribbons.ribbons if eddies != null else []
 		if snow != null: skims = snow.off_snow(skims)
 		motes.step(delta,camera.global_position,look.wind_direction,look.plant_drift,wash,skims,Callable(self,"_grass_at"))
+	if clock_seeds != null: clock_seeds.step(delta,wash)
 
 ## The land's height where grass grows (open turf over the beach), else NAN.
 func _grass_at(x: float, z: float) -> float:
@@ -1911,8 +2105,19 @@ func _grass_at(x: float, z: float) -> float:
 ## (its tag says hold still).
 func _stop_note() -> void:
 	var words := ""
-	if hand_landing.phase == ManualLanding.STOPPED: words = "stopped  ·  Space boost to roll  ·  Shift again to back up"
+	if hand_landing.phase == ManualLanding.STOPPED:
+		words = "stopped  ·  Space boost to roll  ·  Shift again to back up"
+		if bush_plane and hand_landing.roll_metres > 0.0:
+			words = "rollout %.1f m" % hand_landing.roll_metres
+			if hand_landing.room < ManualLanding.MARGIN_REACH:
+				words += "  ·  %.1f m to edge" % hand_landing.room
 	elif hand_landing.phase == ManualLanding.ROLL and hand_landing.reversing: words = "backing up  ·  let go of Shift to stop"
+	elif bush_plane and hand_landing.gliding:
+		words = "gliding  ·  RT engine" if Pad.using_pad() else "gliding  ·  Space engine"
+	elif bush_plane and hand_landing.phase == ManualLanding.ROLL:
+		words = "drifting" if hand_landing.sliding else "rolling"
+		words += "  ·  %.0f km/h" % (hand_landing.roll_speed()*3.6)
+		words += "  ·  RT + pull to lift  ·  LT drift" if Pad.using_pad() else "  ·  Space + pull to lift  ·  Shift + turn to drift"
 	if race != null and race.phase == "count": words = ""
 	_stop_cue.text = words
 	_stop_cue.visible = words != "" and _hint.visible and stage == null
@@ -2136,8 +2341,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		else: _roll_asked = -1.0 if float(plane.bank) < -0.05 else 1.0
+	elif freestyle != null and event.is_action_pressed(&"fly_freestyle"): freestyle.toggle()
+	elif freestyle != null and event.is_action_pressed(&"fly_retry"): freestyle.retry()
+	elif bush_plane and event.is_action_pressed(&"fly_glide") and hand_landing.flying():
+		hand_landing.cruise_latched = not hand_landing.cruise_latched
 	elif Pad.pressed(event,&"fly_land"): _land_key()
-	elif Pad.pressed(event,&"fly_weight"): _next_weight()
 	elif Pad.pressed(event,&"fly_pace"): _next_pace()
 	elif Pad.pressed(event,&"map"): map_page.open_map()
 	elif event.is_action_pressed(&"fly_roll") and not event.is_echo(): roll_button()
@@ -2147,8 +2355,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F1: _hud.visible = not _hud.visible
 			KEY_F2: _next_scale()
 			KEY_F3: _next_preset()
-			KEY_R: respawn()
-			KEY_V: _next_weight()
+			KEY_R:
+				if freestyle != null and freestyle.active: freestyle.retry()
+				else: respawn()
 			KEY_P: _next_pace()
 			KEY_T:
 				if look != null: look.next_hour()

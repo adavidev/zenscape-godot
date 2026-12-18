@@ -29,6 +29,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/endless_ring.gdshaderinc"
 #include "res://shaders/reference_wind.gdshaderinc"
 #include "res://shaders/grass_silver.gdshaderinc"
+#include "res://shaders/terrain_trial.gdshaderinc"
 #include "res://shaders/grass_sheen.gdshaderinc"
 #include "res://shaders/grass_react.gdshaderinc"
 #include "res://shaders/region_paint.gdshaderinc"
@@ -130,6 +131,11 @@ void vertex() {
 		rp_silver = zs_region_mix3(rw, grass_silver_colour_r);
 		swell = zs_region_mix3(rw, grass_swell_r);
 	}
+	if (terrain_trial && ring_keep > 0.0) {
+		vec3 variation = trial_turf(root.xz);
+		rp_root *= variation;
+		rp_tip *= variation;
+	}
 	// The wind by place (wind_field), read once at the root and only for a
 	// tuft that shows: windy grass rolls, calm grass stands.
 	vec2 wind_h = vec2(0.0);
@@ -142,6 +148,7 @@ void vertex() {
 	vec2 size = mix(grow_near, grass_ring_grow.zw, smoothstep(grass_ring_grow.x, grass_ring_grow.y, ring_d));
 	VERTEX.xz *= ring_keep * size.x;
 	VERTEX.y *= ring_keep * size.y;
+	if (far_side_turf) VERTEX.y *= saddle_growth(root.xz);
 	// The grass reacting: bent and laid over by the wash, the walker, a gust.
 	react = 0.0;
 	if (zs_react_live() && ring_keep > 0.0) {
@@ -156,6 +163,9 @@ void vertex() {
 		float sheen_fp = sheen_seen * 0.0016 * (0.6 + 0.4 / sheen_rise);
 		swell_s = zs_sheen_field_here(root.xz, sheen_fp, swell.x, wind_h);
 		if (grass_sheen.x > 0.0) sheen = mix(vec3(1.0), zs_sheen_tone(swell_s * swell.z, root.xz, CAMERA_POSITION_WORLD, ring_d, zs_key_irradiance), smoothstep(grass_sheen.y, grass_sheen.z, ring_d));
+	}
+	if (grass_wind_study && swell.x > 0.0 && ring_keep > 0.0) {
+		sheen *= zs_wind_study_tone(swell_s * swell.x, root - CAMERA_POSITION_WORLD);
 	}
 	// Grass that blows as one (grass_swell): the tuft itself bends over on the
 	// swell the colour rides, with a slow sway of its own round that lean, so

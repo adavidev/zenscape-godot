@@ -18,6 +18,58 @@ render_mode use_half_res_pass;
         
         
         
+#include "res://shaders/flight_night.gdshaderinc"
+        float lunar_crater(vec2 p, vec2 center, float radius, float blur) {
+          float rim = length(p - center) / radius - 1.0;
+          float edge = 0.22 + blur / radius;
+          float relief = exp(-rim * rim / (edge * edge)) - 0.8 * (1.0 - smoothstep(-0.6, 0.0, rim));
+          return relief * (1.0 - smoothstep(0.25, 1.0, blur / radius));
+        }
+
+        // Broad basalt plains with irregular edges. The smaller crater rims
+        // fade with the angular footprint so they hold up in a banked turn.
+        float lunar_surface(vec2 p, float blur) {
+          vec3 q = vec3(p, 0.73);
+          float coast = zs_night_fbm(q * 5.2, 4, blur * 5.2);
+          float west = length((p - vec2(-0.39, 0.24)) * vec2(0.84, 1.05)) - 0.40;
+          float east = length((p - vec2(0.29, 0.14)) * vec2(1.0, 1.18)) - 0.27;
+          float north = length(p - vec2(0.09, 0.50)) - 0.18;
+          float basin = min(min(west, east), min(north, length(p - vec2(0.62, 0.35)) - 0.105));
+          float sea = 1.0 - smoothstep(-0.07, 0.06, basin + (coast - 0.5) * 0.94);
+          float grain = zs_night_fbm(q * 13.0, 4, blur * 13.0);
+          float rock = 0.88 - sea * 0.26 + (coast - 0.5) * 0.32 + (grain - 0.5) * 0.52;
+          vec2 surface = p + (grain - 0.5) * vec2(0.028, -0.023);
+          float relief = lunar_crater(surface, vec2(-0.21, -0.57), 0.089, blur)
+            + lunar_crater(surface, vec2(0.49, -0.34), 0.052, blur)
+            + lunar_crater(surface, vec2(-0.44, 0.09), 0.063, blur)
+            + lunar_crater(surface, vec2(-0.58, -0.36), 0.036, blur)
+            + lunar_crater(surface, vec2(0.56, 0.45), 0.043, blur);
+          rock += relief * 0.135;
+          return clamp(rock, 0.39, 1.0);
+        }
+
+        // Same galactic plane as SkyObjects. A broken dust lane crosses
+        // cold outer wisps and a denser, warmer knot of starlight.
+        vec3 flight_galaxy(vec3 room, float pixel) {
+          vec3 pole = normalize(vec3(0.6, 0.25, 0.75));
+          float d = dot(room, pole);
+          if (abs(d) > 0.54) return vec3(0.0);
+          float core = smoothstep(-0.45, 0.94, dot(room, normalize(cross(pole, vec3(0.0,1.0,0.0)))));
+          vec3 p = room + pole * d * 1.65;
+          float warp = zs_night_noise(p * 3.2) * 0.08;
+          float width = mix(0.116, 0.195, core);
+          float x = (d + warp) / width;
+          float band = exp(-x*x);
+          float glow = zs_night_fbm(p * 6.0, 5, pixel * 11.0);
+          float knots = zs_night_fbm(p * 28.0 + 7.3, 4, pixel * 48.0);
+          float dust = d + warp * 0.5 + (glow - 0.5) * 0.32 + (knots - 0.5) * 0.13;
+          float lane = 1.0 - smoothstep(0.002, 0.049, abs(dust));
+          float light = smoothstep(0.28, 0.82, glow * 0.62 + knots * 0.38);
+          vec3 tint = mix(vec3(0.37,0.56,1.0), vec3(1.0,0.72,0.56), core * light);
+          vec3 fringe = vec3(0.045,0.042,0.12) * exp(-0.45*x*x);
+          return (fringe + tint * band * (0.06 + 0.52 * light * light)) * (1.0 - 0.67 * lane);
+        }
+
         float hash(vec3 p) {
           return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
         }
@@ -56,6 +108,8 @@ render_mode use_half_res_pass;
         // meets sky of its own colour rather than the darker sky under the
         // horizon. The radiance map keeps the dome as it was.
         uniform float ground_horizon = 0.0;
+        uniform bool far_side_sky = false;
+        uniform float sun_radius = 0.032;
         // Star colour by temperature, t in 0..1: hot blue-white through white
         // and yellow to orange and a rare ember red. Weighted toward white.
         vec3 star_tint(float t) {
@@ -166,6 +220,21 @@ render_mode use_half_res_pass;
           if (sea.a > 0.001 && zs_bow > 0.001) sea.rgb = zsApplyBow(sea.rgb / sea.a, dir) * sea.a;
           return sea;
         }
+        // Thin high ice above the flight volume. The wind shears long
+        // filaments within a much broader broken veil.
+        uniform bool high_cirrus = false;
+        float cirrus(vec2 at) {
+          vec2 q = vec2(dot(at, vec2(0.92, 0.39)), dot(at, vec2(-0.39, 0.92)));
+          float curl = wxNoise(vec3(q * 0.82, 6.5));
+          q.y += 0.36 * curl + 0.17 * sin(q.x * 1.6 + q.y * 0.6);
+          float veil = wxNoise(vec3(q * vec2(0.64, 1.32), 12.2));
+          q.y += 0.055 * wxNoise(vec3(q * vec2(4.2, 7.5), 0.8));
+          float wisps = wxNoise(vec3(q * vec2(2.9, 7.4), 3.5));
+          float fibres = wxNoise(vec3(q * vec2(8.3, 29.0), 8.3));
+          float threads = wxNoise(vec3(q * vec2(19.7, 63.0), 9.1));
+          return smoothstep(0.43, 0.80, veil) * smoothstep(0.33, 0.84, wisps * 0.54 + fibres * 0.31 + threads * 0.15);
+        }
+
         void sky() {
           // Re-normalize per fragment: the dome's facets span ~15 degrees, and
           // the interpolated varying shrinks to ~0.991 mid-facet — under the
@@ -190,6 +259,24 @@ render_mode use_half_res_pass;
           // of it like anything else that has to know what colour the sky is.
           // The bow is laid on after the horizon hills, so it crosses them.
           vec3 col = zsSkyBase(ground_horizon > 0.0 && !AT_CUBEMAP_PASS && dir.y < 0.0 ? normalize(vec3(dir.x, dir.y * (1.0 - ground_horizon), dir.z)) : dir);
+
+          // Low sun seen from the pass. A belt of warm air below the
+          // cirrus fades away as the eye descends into either valley.
+          if (far_side_sky && !AT_CUBEMAP_PASS) {
+            float pass = 1.0 - smoothstep(550.0,2400.0,length(POSITION.xz - vec2(8550.0,-465.0)));
+            float low = smoothstep(-0.055,0.07,zs_sun_direction.y) * (1.0-smoothstep(0.23,0.46,zs_sun_direction.y));
+            float belt = pass * smoothstep(180.0,650.0,POSITION.y) * low * zs_celestial_clear;
+            vec3 rose = mix(vec3(1.0,0.74,0.69),vec3(0.53,0.55,0.81),smoothstep(0.025,0.245,y));
+            col = mix(col,rose,0.71 * belt * (1.0-smoothstep(0.19,0.59,y)));
+          }
+
+          if (high_cirrus && y > 0.035 && zs_daylight > 0.0 && POSITION.y < 3600.0) {
+            vec2 at = (POSITION.xz + dir.xz * (3600.0 - POSITION.y) / y - zs_wind_offset * 1.6) / 2600.0;
+            float high = far_side_sky ? (1.0-smoothstep(550.0,2400.0,length(POSITION.xz - vec2(8550.0,-465.0)))) * smoothstep(180.0,650.0,POSITION.y) : 0.0;
+            float haze = cirrus(at) * mix(smoothstep(0.05, 0.27, y),2.1*smoothstep(0.04,0.18,y),high) * zs_daylight * zs_celestial_clear * (1.0 - smoothstep(2400.0, 3600.0, POSITION.y));
+            vec3 ice = mix(vec3(1.0, 0.74, 0.61), vec3(0.95, 0.97, 1.0), smoothstep(0.05, 0.48, zs_sun_direction.y));
+            col = mix(col, ice, 0.33 * haze);
+          }
 
           // Stars: candidates on 3D lattices the dome slices through — round
           // dots, per-star brightness and a slow twinkle. Two lattices: a
@@ -228,7 +315,8 @@ render_mode use_half_res_pass;
             // The Milky Way and the style's veils.
             // Only well into the night: at dusk and in the blue hour the
             // stars come out first (scripts/shared/celestial.gd BLUE_NIGHT).
-            col += zs_night_light(room, pixel) * starK * smoothstep(0.4, 0.8, zs_night);
+            vec3 galaxy = flight_night ? flight_galaxy(room, pixel) : zs_night_light(room, pixel);
+            col += galaxy * starK * smoothstep(0.4, 0.8, zs_night);
           }
           if (starK > 0.001) {
             float veil = 1.0;
@@ -299,16 +387,16 @@ render_mode use_half_res_pass;
               // the trail is wide, which blanked the middle of the trail.
               vec3 cp = normalize(mTail + seg * u);
               float dd = length(dir - cp);
-              float width = max(mix(0.0006, 0.0024, u), pixel * 0.9);
+              float width = max(mix(0.0003, 0.00145, u), pixel * 0.52);
               float streak = exp(-dd * dd / (2.0 * width * width));
               float env = zs_meteor_head.w;
-              float flicker = 0.75 + 0.25 * sin(u * 110.0 - zs_motion_time * 45.0);
-              vec3 trail = mix(vec3(0.25, 0.9, 0.55), vec3(0.85, 0.95, 1.0), smoothstep(0.6, 1.0, u));
+              float flicker = 0.9 + 0.1 * sin(u * 110.0 - zs_motion_time * 45.0);
+              vec3 trail = mix(vec3(0.36, 0.73, 0.86), vec3(0.94, 0.98, 1.0), smoothstep(0.6, 1.0, u));
               float along = smoothstep(0.0, 0.5, u) * (0.4 + 0.6 * u) * flicker * env * starK;
               col += trail * streak * along * 0.7;
               skyHdr += trail * streak * along * 2.2;
               float headAway = length(dir - mHead);
-              float headSig = max(pixel * 1.4, 0.0009);
+              float headSig = max(pixel * 1.05, 0.0009);
               skyHdr += vec3(0.9, 0.97, 1.0) * (exp(-headAway * headAway / (2.0 * headSig * headSig)) * 6.0
                 + exp(-headAway / 0.005) * 0.5) * env * starK;
             }
@@ -323,14 +411,13 @@ render_mode use_half_res_pass;
           float sunVis = zs_celestial_clear * smoothstep(-0.06, 0.01, sE);
           float high = smoothstep(0.02, 0.4, sE);
           float sunAng = sqrt(max(2.0 * (1.0 - sd), 0.0));
-          const float SUN_R = 0.032;
-          float disc = 1.0 - smoothstep(SUN_R - pixel, SUN_R + pixel, sunAng);
-          float mu = sqrt(max(1.0 - (sunAng / SUN_R) * (sunAng / SUN_R), 0.0));
+          float disc = 1.0 - smoothstep(sun_radius - pixel, sun_radius + pixel, sunAng);
+          float mu = sqrt(max(1.0 - (sunAng / sun_radius) * (sunAng / sun_radius), 0.0));
           vec3 coreCol = mix(vec3(1.0, 0.92, 0.72), vec3(1.0, 0.98, 0.92), high);
           vec3 limbCol = mix(vec3(1.0, 0.66, 0.32), vec3(1.0, 0.9, 0.72), high);
           vec3 discCol = mix(limbCol, coreCol, pow(mu, 0.55)) * 0.98;
           vec3 glowCol = mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.8, 0.52), high);
-          float beyond = max(sunAng - SUN_R, 0.0);
+          float beyond = max(sunAng - sun_radius, 0.0);
           float corona = exp(-beyond / 0.006) * 0.9 + exp(-beyond / 0.035) * 0.3;
           float aureole = exp(-sunAng / 0.16) * mix(0.16, 0.07, high);
           col += glowCol * (corona + aureole) * (1.0 - disc) * sunVis;
@@ -352,16 +439,20 @@ render_mode use_half_res_pass;
           float moonAng = sqrt(max(2.0 * (1.0 - md), 0.0));
           float moonVis = zs_celestial_clear * smoothstep(-0.04, 0.03, zs_moon_direction.y) * mix(0.15, 1.0, zs_night);
           float moonLit = 0.5 - 0.5 * dot(zs_moon_direction, zs_sun_direction);
-          const float MOON_R = 0.024;
-          float moonEdge = max(pixel * 1.5, 0.002);
-          float moon = 1.0 - smoothstep(MOON_R - moonEdge, MOON_R + moonEdge, moonAng);
+          float moon_radius = zs_moon_radius();
+          float moonEdge = flight_night ? pixel * 0.75 : max(pixel * 1.5, 0.002);
+          float moon = 1.0 - smoothstep(moon_radius - moonEdge, moon_radius + moonEdge, moonAng);
           if (moon > 0.0 && moonVis > 0.0) {
             vec3 mSide = normalize(cross(zs_moon_direction, vec3(0.0, 1.0, 0.0)));
             vec3 mUp = cross(mSide, zs_moon_direction);
-            vec2 mo = vec2(dot(dir, mSide), dot(dir, mUp)) / MOON_R;
+            vec2 mo = vec2(dot(dir, mSide), dot(dir, mUp)) / moon_radius;
             vec3 mN = mSide * mo.x + mUp * mo.y - zs_moon_direction * sqrt(max(1.0 - dot(mo, mo), 0.0));
             float lit = smoothstep(-0.06, 0.1, dot(mN, zs_sun_direction));
             float seas = 1.0 - 0.3 * smoothstep(0.45, 0.75, vnoise(vec3(mo * 2.6, 3.7)));
+            if (flight_night) {
+              seas = lunar_surface(mo, pixel / moon_radius);
+              col *= 1.0 - moon * moonVis * zs_night;
+            }
             float face = mix(0.035, seas, lit);
             // Kept under the display ceiling so the seas survive; only a
             // breath of HDR on the lit part, for the glow.
@@ -370,7 +461,7 @@ render_mode use_half_res_pass;
           }
           col += vec3(0.5, 0.6, 0.8) * 0.06 * pow(max(md, 0.0), 160.0) * moonVis * zs_night * moonLit;
           // A thin silver corona hugging the disc.
-          col += vec3(0.7, 0.8, 1.0) * exp(-max(moonAng - 0.019, 0.0) / 0.006) * 0.22 * (1.0 - moon) * moonVis * zs_night * moonLit;
+          col += vec3(0.7, 0.8, 1.0) * exp(-max(moonAng - (moon_radius - 0.005), 0.0) / 0.006) * 0.22 * (1.0 - moon) * moonVis * zs_night * moonLit;
           // With the real stars, a wide soft glow, faintly rose, that the
           // moon lights round itself in the air.
           if (real_stars)

@@ -1,0 +1,21 @@
+{
+ "id": "gwall_edge_f_a",
+ "near_tris": 3993,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 52387,
+  "stone": 2952
+ },
+ "code_coarse": {
+  "ivy": 52387,
+  "stone": 2952
+ },
+ "ivy_cards": {
+  "far": 400,
+  "near": 1998
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "edge_f"
+}

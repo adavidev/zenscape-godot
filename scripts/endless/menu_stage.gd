@@ -20,8 +20,8 @@ extends RefCounted
 ##            plane into the chase over SWING s (eased, round the plane, the
 ##            depth of field going); from SPOOL_AT s it runs up on the brakes
 ##            (ManualLanding's Brake and Boost held: the engine revs, the
-##            plane strains).
-##   TAKEOFF  the brakes let go and it rolls off and lifts off on its own:
+##            plane strains). By default control passes to the pilot here.
+##   TAKEOFF  With --no-bush-plane only, the plane lifts off on its own:
 ##            Boost held, the stick pulled back PULL (the wheels let go at
 ##            the lift speed), the player's stick steering; held LIFT_HOLD s
 ##            more once it flies, then it is the player's. Brake on the
@@ -136,6 +136,10 @@ func input(delta: float, player: Dictionary, landing: RefCounted, figure: Node3D
 			figure.hum = 1.0
 			figure.rev = float(landing.strain)
 			if time >= SWING:
+				# Hand over on the wheels. The pilot chooses when to pull.
+				if landing.bush:
+					finish(figure)
+					return player
 				_enter(TAKEOFF)
 			elif time >= SPOOL_AT:
 				none.boost = 1.0

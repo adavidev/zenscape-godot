@@ -1,0 +1,21 @@
+{
+ "id": "span_col25_snapt_a",
+ "near_tris": 2399,
+ "far_tris": 700,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 2181,
+  "stone": 1142
+ },
+ "code_coarse": {
+  "ivy": 2181,
+  "stone": 1142
+ },
+ "ivy_cards": {
+  "far": 300,
+  "near": 1598
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "col25_snapt"
+}

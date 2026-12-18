@@ -1,0 +1,21 @@
+{
+ "id": "cath_tower_base_a",
+ "near_tris": 3995,
+ "far_tris": 1100,
+ "tex": 1024,
+ "code_near": {
+  "ivy": 42165,
+  "stone": 10492
+ },
+ "code_coarse": {
+  "ivy": 42165,
+  "stone": 10492
+ },
+ "ivy_cards": {
+  "far": 400,
+  "near": 2000
+ },
+ "seed": 11,
+ "weathered": 0.6,
+ "piece": "tower_base"
+}

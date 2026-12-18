@@ -48,6 +48,9 @@ const ROWS := [["trees","trees"],["grass_m","grass"],["clouds","clouds"],["flock
 var game: Node
 ## Up (wanted).
 var shown := false
+## Held back (a ghost line's window is up in its place, ghost_offer_window.gd):
+## not drawn, and it slides in afresh when let go.
+var held := false
 var _a := 0.0
 ## Seconds since it showed.
 var _t := 0.0
@@ -75,7 +78,7 @@ func _device_changed(_pad: bool) -> void:
 	queue_redraw()
 
 func _process(_delta: float) -> void:
-	if game != null: visible = _a > 0.0 and game.overlay == null
+	if game != null: visible = _a > 0.0 and game.overlay == null and not held
 
 ## One frame (from the main scene's tick, after the tallies).
 func step(delta: float) -> void:
@@ -89,9 +92,9 @@ func step(delta: float) -> void:
 	if bool(game.hand_landing.flying()) or t.lifted: shown = false
 	if shown:
 		_a = 1.0
-		_t += delta
+		_t = 0.0 if held else _t+delta
 	else: _a = maxf(_a-delta/FADE_OUT,0.0)
-	visible = _a > 0.0 and game.overlay == null
+	visible = _a > 0.0 and game.overlay == null and not held
 	if not visible: return
 	_read -= delta
 	if _read <= 0.0:

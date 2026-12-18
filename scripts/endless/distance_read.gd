@@ -105,10 +105,12 @@ static func tree_tint(c: Color, day: float) -> Vector4:
 	v = v.lerp(Vector3(l,l,l),TREE_TINT.x)*TREE_TINT.y
 	return Vector4(v.x,v.y,v.z,day)
 
+const MEADOW_TINT := Vector3(MEADOW_SAT,MEADOW_YELLOW,MEADOW_VALUE)
+
 ## The globals the shaders read (but zs_haze_tint, which goes each frame).
-static func publish() -> void:
+static func publish(tint := MEADOW_TINT) -> void:
 	var tone := meadow_tone()
-	RenderingServer.global_shader_parameter_set(&"zs_meadow",Vector4(minf(tone,1.0),_arg("meadow-sat",MEADOW_SAT),_arg("meadow-yellow",MEADOW_YELLOW),_arg("meadow-value",MEADOW_VALUE)))
+	RenderingServer.global_shader_parameter_set(&"zs_meadow",Vector4(minf(tone,1.0),_arg("meadow-sat",tint.x),_arg("meadow-yellow",tint.y),_arg("meadow-value",tint.z)))
 	var wood := wood_floor()
 	RenderingServer.global_shader_parameter_set(&"zs_dread",Vector4(
 		_arg("tree-haze",TREE_HAZE)*far_haze(),

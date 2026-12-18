@@ -33,8 +33,8 @@ var border_start := false
 ## Where the --region-border start's border lies (NAN when none was found).
 var border_at := Vector2(NAN,NAN)
 
-func _init() -> void:
-	id = "regions"
+func _init(profile_id := "regions", fixed_layout := false) -> void:
+	id = profile_id
 	title = "Regions"
 	uniform = false
 	var size := Registry.SIZE
@@ -49,7 +49,7 @@ func _init() -> void:
 			layout_seed = a.get_slice("=",1).to_int()
 			seed_given = true
 		elif a.begins_with("--seed=") and not seed_given: layout_seed = a.get_slice("=",1).to_int()
-		elif a.begins_with("--regions="): list = _parse_list(a.get_slice("=",1))
+		elif not fixed_layout and a.begins_with("--regions="): list = _parse_list(a.get_slice("=",1))
 		elif a == "--region-border": border_start = true
 	var shares := PackedFloat32Array()
 	for e: Dictionary in list:

@@ -527,6 +527,8 @@ static func _plant_material(key: String) -> Material:
 	if material is ShaderMaterial:
 		for flag in ["instance_birth_enabled","instance_fire_enabled","tree_tread","plant_growth","flower_cycle","cozy_prop_growth"]:
 			(material as ShaderMaterial).set_shader_parameter(flag,false)
+		if key.begins_with("grass") and not "--no-grass-study" in preload("res://scripts/launch_args.gd").user_args():
+			(material as ShaderMaterial).set_shader_parameter("grass_study",true)
 		# Its switches are set: folded into its shader (scripts/shader_fold.gd).
 		# Its leaf fall is steady where its season never drops leaves (the
 		# only seasons it is given are scene_look's and the underground's 0).
