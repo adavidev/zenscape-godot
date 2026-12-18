@@ -308,8 +308,14 @@ func release(s: Dictionary) -> void:
 
 # --- the step -------------------------------------------------------------------
 
+var phys_usec := 0            ## time in the fleet's physics, for the log
 func _physics_process(step_dt: float) -> void:
 	if not water.is_valid(): return
+	var t_phys := Time.get_ticks_usec()
+	_physics(step_dt)
+	phys_usec += Time.get_ticks_usec() - t_phys
+
+func _physics(step_dt: float) -> void:
 	_tick += 1
 	var dt := _paced(step_dt)
 	clock += dt
@@ -394,6 +400,7 @@ func _lod() -> void:
 		var still := k == "anchor" or k == "fish" or (k == "berth" and String(s.order.get("phase", "")) == "moored")
 		if k == "helm" or d < 350.0: ev = 1
 		elif still: ev = 3 if d < 2200.0 else 6
+		elif s.has("war_home") and k == "go": ev = 2 if d < 2200.0 else 4   # keeping clear of a fight: a slow passage, coarser steps
 		elif d < 900.0: ev = 1
 		elif d < 2200.0: ev = 2
 		else: ev = 4
@@ -1213,6 +1220,9 @@ const WAR_MARGIN := 120.0     ## m of sea the shipping keeps off them
 var war_fled := 0             ## for checks
 var war_back := 0
 var _war_t := 0.0
+var war_usec := 0
+## m round her anchorage that must be quiet before she goes back to it.
+const WAR_BACK_CLEAR := 900.0
 
 ## Merchantmen, yachts, fishing boats and the liner: not the men-of-war, not
 ## a ship at the helm, not one in a fight or going down.
@@ -1228,6 +1238,11 @@ func _war_tick(dt: float) -> void:
 	_war_t -= dt
 	if _war_t > 0.0: return
 	_war_t = WAR_EVERY
+	var t0 := Time.get_ticks_usec()
+	_war_scan()
+	war_usec += Time.get_ticks_usec() - t0
+
+func _war_scan() -> void:
 	var hot_now: bool = danger.any()
 	for s in ships:
 		if not hot_now and not s.has("war_home"): continue
@@ -1238,7 +1253,9 @@ func _war_tick(dt: float) -> void:
 		var k := String(o.get("kind", ""))
 		if s.has("war_home"):
 			var h: Vector3 = s.war_home
-			if not hot_now or (not danger.hot(h, WAR_MARGIN) and not danger.hot(p, WAR_MARGIN)):
+			# Back only once her anchorage is well clear (not to sail back in
+			# through the fighting and straight out again).
+			if not hot_now or (not danger.hot(h, WAR_BACK_CLEAR) and not danger.hot(p, WAR_MARGIN)):
 				s.home = h
 				s.erase("war_home")
 				war_back += 1
@@ -1246,6 +1263,12 @@ func _war_tick(dt: float) -> void:
 				_go(s, h, "anchor", b.has_engine())
 			elif danger.hot(p, WAR_MARGIN * 0.5) and (k == "anchor" or k == "fish"):
 				_war_flee(s)
+			elif k == "go" and not danger.hot(p, WAR_MARGIN * 1.5) and depth_at(p.x, p.z) > float(b.hull.draught) + 2.0:
+				# Well clear already: she lets go here (a ship under way costs
+				# the fleet's physics several times one at anchor).
+				s.home = Vector3(p.x, sea_y, p.z)
+				_let_go(s)
+				s.t_next = 1.0e9
 			continue
 		var dest: Variant = null
 		if k == "go": dest = o.to
@@ -1262,7 +1285,8 @@ func _war_flee(s: Dictionary) -> void:
 	var to := _war_refuge(s)
 	s.home = to
 	s.erase("anchor")
-	_go(s, to, "anchor", b.has_engine())
+	# A straight run where there is one (no water routing: that's dear).
+	_go(s, to, "anchor", b.has_engine() and not _line_clear(p, to, float(b.hull.draught) + 3.0))
 
 ## Quiet water for `s`: away from the nearest war zone, past its edge, deep
 ## enough and reachable in a straight run where that can be had (a steamer
@@ -1276,7 +1300,14 @@ func _war_refuge(s: Dictionary) -> Vector3:
 	if away.length() < 1.0: away = Vector3(1, 0, 0)
 	var base := atan2(away.z, away.x)
 	var fallback := Vector3.INF
-	for dist: float in [700.0, 1000.0, 1400.0, 1900.0]:
+	# Only as far as clears it: a ship under way costs the fleet's physics
+	# several times one at anchor, so the sooner she lets go again the better.
+	var r := 0.0
+	if c != null:
+		for sp: Dictionary in danger.spots:
+			if (sp.p as Vector3).distance_to(c) < 1.0: r = float(sp.r)
+	var out := maxf(r + WAR_MARGIN * 2.0 - away.length(), 0.0) + 150.0
+	for dist: float in [out, out + 250.0, out + 600.0, out + 1100.0]:
 		for k in 9:
 			var a := base + (k - 4) * 0.3 * (1.0 if k % 2 == 0 else -1.0)
 			var q := p + Vector3(cos(a), 0.0, sin(a)) * dist

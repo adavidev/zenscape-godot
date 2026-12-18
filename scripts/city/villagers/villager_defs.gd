@@ -251,8 +251,9 @@ const FLEE_RUN := 1.6
 const REFUGE_CLEAR := 90.0
 ## Refuges picked per walk island (few: each is a route field).
 const REFUGES := 3
-## Days between looks at the war zones.
-const WAR_EVERY := 0.004
+## Villagers looked over per step while there's fighting (a sweep of a
+## town of 350 every few steps).
+const WAR_SLICE := 48
 
 ## --- Goals -------------------------------------------------------------
 ## The bits a goal wants. Which goal a villager takes is a utility score in

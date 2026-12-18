@@ -513,7 +513,19 @@ func _war_log(delta: float) -> void:
 	if _war_log_t > 0.0: return
 	_war_log_t = 10.0
 	var l := _war_line()
-	if l != "": print("war: ", l)
+	if l == "": return
+	# What it costs: ms a frame over the last 10 s (villagers per sim step).
+	var frames := maxf(Engine.get_frames_per_second() * 10.0, 1.0)
+	var vm := 0.0
+	if villagers != null and int(villagers.war_steps) > 0: vm = float(villagers.war_usec) / float(villagers.war_steps) / 1000.0
+	var nm := float(navy.war_usec) / frames / 1000.0 if navy != null else 0.0
+	var dm := float(danger.usec) / frames / 1000.0
+	if villagers != null:
+		villagers.war_usec = 0
+		villagers.war_steps = 0
+	if navy != null: navy.war_usec = 0
+	danger.usec = 0
+	print("war: %s   (ms: villagers %.2f/step, shipping %.2f/frame, zones %.2f/frame)" % [l, vm, nm, dm])
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
