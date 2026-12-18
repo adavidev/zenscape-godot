@@ -253,6 +253,10 @@ const REFUGE_CLEAR := 90.0
 ## left must be, before they go back (no in-and-out as the fighting shifts).
 const SHELTER_MIN := 0.05
 const CALM_CLEAR := 120.0
+## Days over which a sheltering town drifts home once it's quiet, and how
+## many go a step at most (a war's end re-planned 300 at once on the Air).
+const RETURN_SPREAD := 0.04
+const CALMS_PER_STEP := 6
 ## Refuges picked per walk island (few: each is a route field).
 const REFUGES := 3
 ## Villagers looked over per step while there's fighting (a sweep of a

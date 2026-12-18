@@ -122,6 +122,7 @@ var fled_from: Dictionary = {}          # slot -> Vector3 they ran from
 var flees := 0
 var returns := 0
 var _war_cursor := 0
+var _leaving: Dictionary = {}           # slot -> going home soon (RETURN_SPREAD)
 var _refuge_graph := -1
 var war_usec := 0                       # time in _war, for the log
 var war_steps := 0
@@ -1359,6 +1360,7 @@ func _remove(i: int, why: String) -> void:
 	if alive[i] == 0: return
 	_drop(i)
 	fled_from.erase(i)
+	_leaving.erase(i)
 	var fleet := _fleet()
 	if fleet != null: fleet.forget(i)
 	if home[i] != 0: _occupants[home[i]] = maxi(int(_occupants.get(home[i], 1)) - 1, 0)
@@ -1632,6 +1634,7 @@ func _war(day: float) -> void:
 	var n_all := alive.size()
 	var fleet := _fleet()
 	var todo := mini(Defs.WAR_SLICE, n_all)
+	var calms := 0
 	for k in todo:
 		var i := (_war_cursor + k) % n_all
 		if alive[i] == 0: continue
@@ -1642,11 +1645,21 @@ func _war(day: float) -> void:
 		var p: Vector3 = pv
 		if a == Defs.SHELTER:
 			if dz.hot(p): _flee(i, dz, p)
-			elif float(sim.day) >= act_t[i] and not dz.hot(fled_from.get(i, p), Defs.CALM_CLEAR): _calm(i)
+			elif float(sim.day) >= act_t[i] and not dz.hot(fled_from.get(i, p), Defs.CALM_CLEAR):
+				# Quiet: home again, but not the whole town in one step (each
+				# a think and a walk home): a moment apart, a few a step.
+				if not _leaving.has(i):
+					_leaving[i] = true
+					act_t[i] = float(sim.day) + rng.randf() * Defs.RETURN_SPREAD
+				elif calms < Defs.CALMS_PER_STEP:
+					calms += 1
+					_calm(i)
 			continue
 		if a == Defs.FLEE:
 			if not dz.hot(fled_from.get(i, p), Defs.CALM_CLEAR) and not dz.hot(p):
-				_calm(i)    # quiet again before they got there: back they go
+				if calms < Defs.CALMS_PER_STEP:
+					calms += 1
+					_calm(i)    # quiet again before they got there: back they go
 			elif target[i] < 0 or dz.hot(map.world_at(graph.cell_of(target[i])), 30.0): _flee(i, dz, p)
 			continue
 		if not dz.any():
@@ -1664,6 +1677,7 @@ func _war(day: float) -> void:
 ## Sends villager `i` (at `p`) running to the nearest refuge on their island,
 ## or, with none clear, keeps them where they are.
 func _flee(i: int, dz: Object, p: Vector3) -> void:
+	_leaving.erase(i)
 	var isl := island_here(i)
 	if not _refuges.has(isl): _refuges[isl] = _pick_refuges(isl, p, dz)
 	var best := -1
@@ -1709,6 +1723,7 @@ func _shelter(i: int, from: Vector3) -> void:
 ## Quiet again where `i` fled from: back to their own life (home first).
 func _calm(i: int) -> void:
 	fled_from.erase(i)
+	_leaving.erase(i)
 	returns += 1
 	act[i] = -1
 	plans[i] = PackedInt32Array()
