@@ -135,6 +135,48 @@ const STOREY_COST := {"wood": 6, "stone": 6}
 const FOOD_PER_RESIDENT := 1.0
 ## Goods the island starts with.
 const START := {"food": 60.0, "wood": 60.0, "stone": 40.0, "olives": 0.0, "oil": 0.0, "coin": 20.0, "cement": 0.0}
+## What the store holds once the starter town stands (studies/island_city.gd
+## pays for it from a builder's purse, then leaves the town this much): a
+## few houses' worth, so the town lives on what it makes, not a hoard.
+const START_AFTER_TOWN := {"wood": 160.0, "stone": 100.0, "coin": 60.0}
+
+## --- The store and the market ----------------------------------------------
+## How much of each good the town can keep: STORE_BASE plus STORE_PER_HOUSE
+## for each finished house. A workplace whose goods fill the store stops
+## making them (its crew idle) until some are used or sold. Coin is not
+## kept in a store and has no cap.
+const STORE_BASE := {"food": 300.0, "wood": 200.0, "stone": 200.0, "olives": 60.0, "oil": 60.0, "cement": 80.0}
+const STORE_PER_HOUSE := {"food": 70.0, "wood": 5.0, "stone": 5.0, "olives": 2.0, "oil": 2.0, "cement": 1.5}
+## What the town wants on hand before it stops building more of a good's
+## makers: RESERVE_BASE plus RESERVE_PER_HEAD a villager (at most
+## RESERVE_MAX of the store). Food's is past the villagers' own FOOD_DAYS_SPARE
+## (villager_defs.gd), under which couples stop having children and settlers
+## stop coming, so the farms are built before the town stops growing.
+const RESERVE_BASE := {"food": 60.0, "wood": 60.0, "stone": 40.0, "oil": 10.0, "cement": 10.0}
+const RESERVE_PER_HEAD := {"food": 6.0, "wood": 0.6, "stone": 0.4, "oil": 0.12, "cement": 0.05}
+## The market's prices in coin a unit: it sells what fills past SELL_AT of
+## the store and buys in what runs under BUY_UNDER of the reserve (up to
+## that much: the council builds makers first), while the town keeps
+## COIN_KEEP coin. Buying costs BUY_MARKUP times the price and selling
+## fetches SELL_SHARE of it (the traders' cut), so a town can't grow rich
+## trading its own goods back and forth, and a hoard sells cheap.
+const PRICE := {"food": 0.4, "wood": 1.0, "stone": 0.7, "olives": 0.6, "oil": 3.0, "cement": 2.0}
+const SELL_AT := 0.8
+const RESERVE_MAX := 0.85
+const BUY_UNDER := 0.5
+const BUY_MARKUP := 1.6
+const SELL_SHARE := 0.6
+const COIN_KEEP := 20.0
+## Past COIN_RICH coin the market buys up to the whole reserve, not just
+## BUY_UNDER of it: a rich town turns its coin into the goods it lacks.
+const COIN_RICH := 300.0
+## Coin a worker is paid for a full day's work (builders too), from the
+## store while there is any: the town's coin pays its own people, so it
+## doesn't pile up with nothing to spend it on.
+const WAGE := 0.7
+## Units a fully staffed market trades a sim day, of all goods together.
+const MARKET_TRADE := 40.0
+
 ## Settlers on the first day; they need houses or they leave.
 const START_PEOPLE := 10
 

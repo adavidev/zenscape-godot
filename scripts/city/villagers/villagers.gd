@@ -486,6 +486,7 @@ func _begin(i: int) -> void:
 			# long walk or a long shift doesn't send them back home to eat.
 			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
 				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				sim.book("food", "meals", -Defs.MEAL_FOOD)
 				carry[i] |= Defs.HAS_MEAL
 			_go(i, _door(job[i]), job[i])
 		Defs.GO_FUEL:
@@ -501,6 +502,7 @@ func _begin(i: int) -> void:
 			task[i] = t
 			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
 				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				sim.book("food", "meals", -Defs.MEAL_FOOD)
 				carry[i] |= Defs.HAS_MEAL
 			_go(i, n, job[i])
 		Defs.FIELDWORK:
@@ -514,7 +516,9 @@ func _begin(i: int) -> void:
 					if float(sim.goods.get(g, 0.0)) < float(cost[g]):
 						_fail(i)
 						return
-				for g: String in cost: sim.goods[g] = float(sim.goods[g]) - float(cost[g])
+				for g: String in cost:
+					sim.goods[g] = float(sim.goods[g]) - float(cost[g])
+					sim.book(g, "fences", -float(cost[g]))
 			act_t[i] = fields.duration(t)
 		Defs.GO_HARBOUR:
 			var hb := _harbours()
@@ -528,6 +532,7 @@ func _begin(i: int) -> void:
 			task[i] = t
 			if carry[i] & Defs.HAS_MEAL == 0 and _food_ok:
 				sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+				sim.book("food", "meals", -Defs.MEAL_FOOD)
 				carry[i] |= Defs.HAS_MEAL
 			_go(i, n, job[i])
 		Defs.HARBOURWORK:
@@ -546,6 +551,7 @@ func _begin(i: int) -> void:
 				_fail(i)
 				return
 			sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+			sim.book("food", "meals", -Defs.MEAL_FOOD)
 		Defs.SLEEP, Defs.SLEEP_ROUGH:
 			var h := Defs.hour(day)
 			if Defs.is_night(day):
@@ -638,6 +644,7 @@ func _tick_action(i: int, a: int, days: float, _day: float) -> void:
 		# Docks and ships keep stores: a hungry rider eats while they wait or fly.
 		if hunger[i] >= Defs.RIDE_EAT_AT and float(sim.goods.get("food", 0.0)) >= Defs.MEAL_FOOD:
 			sim.goods.food = float(sim.goods.food) - Defs.MEAL_FOOD
+			sim.book("food", "meals", -Defs.MEAL_FOOD)
 			hunger[i] = maxf(hunger[i] - Defs.MEAL_HUNGER, 0.0)
 		if fleet != null and fleet.is_aboard(i): return
 		act_t[i] -= days
@@ -1038,9 +1045,11 @@ func land(i: int, dock: int) -> void:
 func _take_fuel() -> bool:
 	if float(sim.goods.get("oil", 0.0)) >= Defs.LAMP_OIL:
 		sim.goods.oil = float(sim.goods.oil) - Defs.LAMP_OIL
+		sim.book("oil", "lamps", -Defs.LAMP_OIL)
 		return true
 	if float(sim.goods.get("wood", 0.0)) >= Defs.LAMP_WOOD:
 		sim.goods.wood = float(sim.goods.wood) - Defs.LAMP_WOOD
+		sim.book("wood", "lamps", -Defs.LAMP_WOOD)
 		return true
 	return false
 

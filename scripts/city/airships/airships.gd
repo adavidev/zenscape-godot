@@ -330,7 +330,9 @@ func _build(days: float, scale: float) -> void:
 			if int(s.dock) == d: own += 1
 			if int(s.dock) == d and s.state == "hull": hull = s
 		if hull.is_empty() and own < SHIPS_PER_DOCK + int(orders.get(d, 0)) and _afford():
-			for g: String in ship_cost: sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(ship_cost[g])
+			for g: String in ship_cost:
+				sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(ship_cost[g])
+				sim.book(g, "build " + dock_kind, -float(ship_cost[g]))
 			if own >= SHIPS_PER_DOCK: orders[d] = maxi(int(orders.get(d, 0)) - 1, 0)
 			hull = _new_ship(d)
 		if hull.is_empty(): continue
@@ -428,7 +430,9 @@ func _decide() -> void:
 		if load.is_empty(): continue
 		if crew >= 0 and not crew_aboard: _board_crew(s, crew)
 		elif crew == -1: s.crew = -1
-		for g: String in load: sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(load[g])
+		for g: String in load:
+			sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(load[g])
+			sim.book(g, "exports", -float(load[g]))
 		s.cargo = load
 		s.trade_day = float(sim.day)
 		var market := _market_for(here)
@@ -626,6 +630,7 @@ func _land_one(s: Dictionary, d: int) -> void:
 		"sell":
 			var c := float((s.cargo as Dictionary).get("coin", 0.0))
 			sim.goods.coin = float(sim.goods.get("coin", 0.0)) + c
+			sim.book("coin", "exports", c)
 			coin_earned += c
 			s.cargo = {}
 	if d == 0 or not sim.buildings.has(d):
@@ -708,12 +713,15 @@ func _mainland(p: Vector3) -> Vector3:
 	out.y = map.sea_y + 70.0
 	return out
 
-## What a trade run carries: the first good there's enough of to spare.
+## What a trade run carries: the first good there's enough of to spare
+## (past the town's reserve of it).
 func _trade_load(v: RefCounted) -> Dictionary:
 	for row: Array in TRADE_LOADS:
 		var g: String = row[0]
 		var have := float(sim.goods.get(g, 0.0))
 		if g == "food": have -= FOOD_KEEP * float(v.count if v != null else sim.people)
+		# Only what the town can spare past its own reserve (city_sim.reserve).
+		elif sim.has_method("reserve"): have -= float(sim.reserve(g))
 		if have >= maxf(float(row[1]), 1.0):
 			return {g: minf(have, float(row[2]))}
 	return {}

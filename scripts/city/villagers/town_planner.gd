@@ -48,8 +48,8 @@ const ACTIONS := [
 	["lime_kiln", HAS_WOOD | HAS_STONE, CEMENT_OK, 0, 2],
 ]
 ## Wants, most pressing first.
-const GOALS := [FOOD_OK, ROOM_OK, WOOD_OK, STONE_OK, HARBOUR_OK, CEMENT_OK, OIL_OK, TRADE_OK, FAITH_OK]
-const GOAL_NAMES := ["food", "room", "wood", "stone", "harbour", "cement", "oil", "trade", "faith"]
+const GOALS := [FOOD_OK, ROOM_OK, WOOD_OK, STONE_OK, HARBOUR_OK, CEMENT_OK, OLIVES_OK, OIL_OK, TRADE_OK, FAITH_OK]
+const GOAL_NAMES := ["food", "room", "wood", "stone", "harbour", "cement", "olives", "oil", "trade", "faith"]
 
 const PLAN_EVERY := 0.5
 ## Villagers one food building keeps fed (a farm with its fields, a fishery).
@@ -64,8 +64,14 @@ const SPARE_PER := 8
 ## every INFILL_EVERY days, so the town thickens instead of only sprawling.
 const INFILL_GAP := 10
 const INFILL_EVERY := 2.0
+## At most one maker more per this many villagers (past the first).
+const FOOD_SITES_PER := 120
 const PER_WOODCUTTER := 25
-const PER_QUARRY := 30
+const PER_QUARRY := 40
+const PER_PRESS := 120
+const PER_MARKET := 150
+## Share of the presses' olives the groves must pick before another press.
+const OLIVE_FED := 0.8
 const OIL_FROM := 25
 const TRADE_FROM := 35
 const FAITH_PER := 60
@@ -151,6 +157,8 @@ func step(day: float) -> void:
 		if state & want: continue
 		# Never more rooms while the town can't feed who it has.
 		if want == ROOM_OK and state & FOOD_OK == 0: continue
+		# Groves for presses that stand; the oil want plans the first grove.
+		if want == OLIVES_OK and sim.count("press") == 0: continue
 		var plan := Goap.search(want, state, avail, ACTIONS)
 		if plan.is_empty(): continue
 		var what: String = ACTIONS[plan[0]][0]
@@ -166,19 +174,35 @@ func facts() -> int:
 	var sited := {}
 	for b: Dictionary in sim.buildings.values():
 		kinds[b.kind] = int(kinds.get(b.kind, 0)) + 1
-		if sim.is_site(b) and not bool(b.get("done", true)): sited[b.kind] = true
+		if sim.is_site(b) and not bool(b.get("done", true)): sited[b.kind] = int(sited.get(b.kind, 0)) + 1
 	var food_b := int(kinds.get("farm", 0)) + int(kinds.get("fishery", 0))
-	if food_b * FED_PER_FOOD >= n or float(sim.goods.get("food", 0.0)) > n * 8.0: s |= FOOD_OK
+	# Enough food: in store past the reserve (the store's cap keeps the farms
+	# from hoarding).
+	# A big town short of food puts up several farms at once (one per
+	# FOOD_SITES_PER villagers), else one at a time.
+	var food_sites := int(sited.get("farm", 0)) + int(sited.get("fishery", 0))
+	if float(sim.goods.get("food", 0.0)) >= sim.reserve("food") or food_sites >= 1 + n / FOOD_SITES_PER: s |= FOOD_OK
 	# Rooms spare, counting houses going up.
 	var spare: int = sim.housing() - n
 	for b: Dictionary in sim.buildings.values():
 		if sim.is_site(b) and b.kind == "house": spare += int(Types.kind("house").residents) if not bool(b.get("done", true)) else Types.STOREY_RESIDENTS
 	if spare >= maxi(SPARE_ROOMS, n / SPARE_PER): s |= ROOM_OK
-	if int(kinds.get("woodcutter", 0)) * PER_WOODCUTTER >= maxi(n, 1): s |= WOOD_OK
-	if int(kinds.get("quarry", 0)) * PER_QUARRY >= maxi(n, 1): s |= STONE_OK
-	if int(kinds.get("olive_grove", 0)) > int(kinds.get("press", 0)) or kinds.has("press"): s |= OLIVES_OK
-	if n < OIL_FROM or kinds.has("press"): s |= OIL_OK
-	if n < TRADE_FROM or kinds.has("market"): s |= TRADE_OK
+	# Wood and stone: another maker only while the store is under the town's
+	# reserve, none while one is going up, and never past one per
+	# PER_WOODCUTTER / PER_QUARRY villagers (a short store then means the
+	# makers are starved of trees or hands, and the market buys it in).
+	if _enough("wood", "woodcutter", kinds, sited, n, PER_WOODCUTTER): s |= WOOD_OK
+	if _enough("stone", "quarry", kinds, sited, n, PER_QUARRY): s |= STONE_OK
+	# Olives: groves enough to keep the presses going (a press eats what
+	# about two groves pick) and olives in store while oil runs short, or no
+	# press to feed.
+	var presses := int(kinds.get("press", 0))
+	var groves := int(kinds.get("olive_grove", 0))
+	var press_eats := float(Types.kind("press").eats.olives)
+	var pressed: bool = presses == 0 or float(sim.goods.get("olives", 0.0)) >= press_eats or float(sim.goods.get("oil", 0.0)) >= sim.reserve("oil")
+	if sited.has("olive_grove") or (groves > 0 and pressed and _olive_supply() >= OLIVE_FED * presses * press_eats): s |= OLIVES_OK
+	if n < OIL_FROM or sited.has("press") or (presses > 0 and (float(sim.goods.get("oil", 0.0)) >= sim.reserve("oil") or presses >= 1 + n / PER_PRESS)): s |= OIL_OK
+	if n < TRADE_FROM or sited.has("market") or int(kinds.get("market", 0)) >= 1 + n / PER_MARKET: s |= TRADE_OK
 	if int(kinds.get("chapel", 0)) * FAITH_PER >= n - 20: s |= FAITH_OK
 	var hb: Object = sim.get_meta("harbours") if sim.has_meta("harbours") else null
 	if n < HARBOUR_FROM or hb == null or int(kinds.get("harbour", 0)) >= _harbours_wanted(n, hb) or sited.has("harbour"): s |= HARBOUR_OK
@@ -191,6 +215,22 @@ func facts() -> int:
 	if float(sim.goods.get("stone", 0.0)) >= 15.0: s |= HAS_STONE
 	if float(sim.goods.get("coin", 0.0)) >= 20.0: s |= HAS_COIN
 	return s
+
+## Whether the town has enough of good `g` (or of its makers, `kind`).
+func _enough(g: String, kind: String, kinds: Dictionary, sited: Dictionary, n: int, per: int) -> bool:
+	if sited.has(kind): return true
+	var have := int(kinds.get(kind, 0))
+	if have == 0: return false
+	if have >= 1 + n / per: return true
+	return float(sim.goods.get(g, 0.0)) >= sim.reserve(g)
+
+## Olives the town's groves pick in a full day, by the olive trees round them.
+func _olive_supply() -> float:
+	var out := 0.0
+	var per := float(Types.kind("olive_grove").makes.olives)
+	for b: Dictionary in sim.buildings.values():
+		if b.kind == "olive_grove" and not sim.is_site(b): out += per * sim.nature(b)
+	return out
 
 ## Harbour works the town wants at `n` villagers: one from HARBOUR_FROM, and
 ## one more each HARBOUR_PER, while every one it has is past its first round.
@@ -304,10 +344,35 @@ func _site_for(kind: String) -> Dictionary:
 			spots.append(at)
 	return _first_fit(kind, spots, home_isl)
 
+## Plants a woodcutter or grove wants round it before the first fit is
+## taken; short of that, the best of the first NATURE_TRIES fits (both
+## still work bare ground, at city_sim's WOOD_FLOOR or a grove's 0.4).
+const NATURE_GOOD := {"woodcutter": 36, "olive_grove": 12}
+const NATURE_TRIES := 16
+
 func _first_fit(kind: String, spots: Array, home_isl: int) -> Dictionary:
+	if not NATURE_GOOD.has(kind) or not sim.has_meta("flora"): return _fit_from(kind, spots, home_isl, 0)
+	var best := {}
+	var most := -1
+	var from := 0
+	for t in NATURE_TRIES:
+		var f := _fit_from(kind, spots, home_isl, from)
+		if f.is_empty(): break
+		from = int(f.next)
+		var r: Rect2i = sim.fit(kind, f.at, int(f.rotation)).rect
+		var n: int = sim.nature_count(kind, sim.fit(kind, f.at, int(f.rotation)).door if kind == "woodcutter" else r.get_center())
+		if n >= int(NATURE_GOOD[kind]): return f
+		if n > most:
+			most = n
+			best = f
+	return best
+
+## The first fit in `spots` from index `from`: {at, rotation, next}.
+func _fit_from(kind: String, spots: Array, home_isl: int, from: int) -> Dictionary:
 	var graph: RefCounted = villagers.graph
 	var fields: RefCounted = villagers.fields
-	for at: Vector2i in spots:
+	for si in range(from, spots.size()):
+		var at: Vector2i = spots[si]
 		for rot in 4:
 			var f: Dictionary = sim.fit(kind, at, rot)
 			if f.why != "": continue
@@ -316,7 +381,7 @@ func _first_fit(kind: String, spots: Array, home_isl: int) -> Dictionary:
 			if kind == "harbour" and _near_harbour(r): continue
 			var door_node: int = graph.nearest(f.door, 2)
 			if door_node < 0 or (home_isl >= 0 and graph.island_of(door_node) != home_isl): continue
-			return {"at": at, "rotation": rot}
+			return {"at": at, "rotation": rot, "next": si + 1}
 	return {}
 
 ## Whether a harbour yard at `r` would crowd another's works.

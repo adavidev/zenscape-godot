@@ -223,12 +223,17 @@ func complete(t: Dictionary, day: float) -> void:
 			if sim.has_meta("flora"):
 				var flora: Object = sim.get_meta("flora")
 				var got: Dictionary = flora.fell(t.cell)
-				for g: String in got: sim.goods[g] = float(sim.goods.get(g, 0.0)) + float(got[g])
+				for g: String in got:
+					sim.goods[g] = float(sim.goods.get(g, 0.0)) + float(got[g])
+					sim.book(g, "clearing", float(got[g]))
 				flora.clear_rect(Rect2i(t.cell, Vector2i.ONE))
 		T_HARVEST:
 			sown[i] = day
-			sim.goods.food = float(sim.goods.get("food", 0.0)) + Defs.HARVEST_FOOD
-			harvested += Defs.HARVEST_FOOD
+			# What the granary can't hold spoils in the field.
+			var got := clampf(sim.store_cap("food") - float(sim.goods.get("food", 0.0)), 0.0, Defs.HARVEST_FOOD)
+			sim.goods.food = float(sim.goods.get("food", 0.0)) + got
+			sim.book("food", "fields", got)
+			harvested += got
 		T_FENCE:
 			var e: int = t.edge
 			built[e >> 1] |= 2 if e & 1 else 1

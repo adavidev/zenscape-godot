@@ -592,6 +592,8 @@ var town_centre := Vector2i(-1, -1)
 ## `rival`: a rival nation's town on a world map (a counted-people town with
 ## no airships or seaplanes, scripts/city/nations.gd): no docks or slipways.
 func starter_town(rival := false) -> void:
+	# The builder's purse for the starter town (the player's town keeps only
+	# Types.START_AFTER_TOWN of it once it stands).
 	sim.goods.wood = 2000.0
 	sim.goods.stone = 2000.0
 	sim.goods.coin = 500.0
@@ -633,6 +635,10 @@ func starter_town(rival := false) -> void:
 	if spots.is_empty():
 		for b: Dictionary in sim.buildings.values(): spots.append(b.door)
 	starter_slips(spots, g)
+	# The builder's purse paid for the starter town; the town keeps a few
+	# houses' worth and lives on what it makes from here (Types.START_AFTER_TOWN).
+	for k: String in Types.START_AFTER_TOWN: sim.goods[k] = float(Types.START_AFTER_TOWN[k])
+	sim.ledger.clear()
 
 ## The island's own mule paths round each village, paved as streets in the
 ## village's style (street_styles.gd), so a town opens on its own lanes: the
@@ -1705,10 +1711,16 @@ func _clock_text() -> String:
 
 func _update_hud() -> void:
 	var g: Dictionary = sim.goods
-	_hud.text = "Day %d  %s   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\nFood %d   Wood %d   Stone %d   Olives %d   Oil %d   Coin %d" % [
+	# Each good: in store / what the store holds, and its change over the last day.
+	var stock: Array = []
+	for k: String in ["food", "wood", "stone", "olives", "oil", "cement", "coin"]:
+		var cap: float = sim.store_cap(k)
+		var d := roundi(float(sim.trend.get(k, 0.0)))
+		stock.append("%s %d%s %s" % [k.capitalize(), int(g.get(k, 0.0)), "" if is_inf(cap) else "/%d" % int(cap), "%+d" % d if d != 0 else "="])
+	_hud.text = "Day %d  %s   %s\nPeople %d / %d homes   Jobs %d   Happy %d%%\n%s" % [
 		int(sim.day) + 1, _clock_text(), "paused" if speed_i == 0 else "x%d" % int(SPEEDS[speed_i]),
 		sim.people, sim.housing(), sim.jobs(), roundi(sim.happiness * 100.0),
-		int(g.food), int(g.wood), int(g.stone), int(g.olives), int(g.oil), int(g.coin)]
+		"   ".join(stock)]
 	if villagers != null:
 		_hud.text += "\nVillagers %d (%d children, %d families, %d homeless)   Lamps lit %d / %d" % [
 			villagers.count, villagers.children(), villagers.families(), villagers.homeless(), villagers.lamps_lit, villagers.lamp_node.size()]

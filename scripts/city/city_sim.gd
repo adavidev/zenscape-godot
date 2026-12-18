@@ -43,6 +43,17 @@ var happiness := 0.5
 var villagers: RefCounted = null
 var _next_id := 1
 var _growth := 0.0
+## The town's books since the start: good -> {what -> amount}, made (+) by
+## each kind of workplace and spent (-) on its inputs and on building. What
+## the villagers eat and burn is the rest of a day's change.
+var ledger: Dictionary = {}
+## Each good's change over the last whole sim day (for the HUD), and the
+## store as it stood when that day began.
+var trend: Dictionary = {}
+var _day_start: Dictionary = {}
+var _day_i := -1
+## Finished houses, counted once a step (the store grows with them).
+var _houses := 0
 ## On a world map (island_map.gd `nations`), the nation this town is and the
 ## cells it holds: it builds only there, and the villagers' walk graph and
 ## the plant cover look only there. The whole grid on a single island.
@@ -51,12 +62,18 @@ var region := Rect2i()
 ## Order jobs are filled in: food, then raw goods, then the rest.
 ## How far (cells) a building looks for the plants it lives on (`nature`).
 const NATURE_RADIUS := {"woodcutter": 12, "olive_grove": 8, "farm": 8}
+## A woodcutter with its own trees felled still brings in this share of its
+## rate (deadwood, brush, timber hauled from further off), so the ones the
+## town built early aren't idle hands once their trees are down.
+const WOOD_FLOOR := 0.35
 ## Wood a felled tree is worth to a woodcutter's count.
 const FELL_WOOD := 3.5
-## Docks first: two hands each, and a dock is a deliberate build.
-## "site" is every building still going up (Types.BUILD_CREW builders each).
-## The harbour works come after the food, so the harbour grows from the start.
-const JOB_ORDER := ["airship_dock", "seaplane_slip", "farm", "fishery", "site", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
+## Food first, then the builders: "site" is every building still going up
+## (Types.BUILD_CREW builders each), so a young town houses its settlers
+## before its docks and slipways (two hands each, one of each on every
+## island of an archipelago) take the rest. The harbour works come next,
+## so the harbour grows from the start.
+const JOB_ORDER := ["farm", "fishery", "site", "airship_dock", "seaplane_slip", "harbour", "woodcutter", "quarry", "lime_kiln", "olive_grove", "press", "market", "chapel"]
 
 func _init(island: RefCounted) -> void:
 	map = island
@@ -135,7 +152,9 @@ func raise_storey(b: Dictionary) -> bool:
 	if b.kind != "house" or is_site(b) or int(b.get("extra", 0)) >= Types.MAX_EXTRA_STOREYS: return false
 	for g: String in Types.STOREY_COST:
 		if float(goods.get(g, 0.0)) < float(Types.STOREY_COST[g]): return false
-	for g: String in Types.STOREY_COST: goods[g] = float(goods[g]) - float(Types.STOREY_COST[g])
+	for g: String in Types.STOREY_COST:
+		goods[g] = float(goods[g]) - float(Types.STOREY_COST[g])
+		book(g, "build storey", -float(Types.STOREY_COST[g]))
 	b["extra"] = int(b.get("extra", 0)) + 1
 	b["stage"] = Types.WALLS
 	b["progress"] = 0.0
@@ -226,7 +245,9 @@ func place(kind: String, at: Vector2i, rotation := 0, site := false) -> Dictiona
 	var f := fit(kind, at, rotation)
 	if f.why != "": return {}
 	var cost: Dictionary = Types.kind(kind).get("cost", {})
-	for g: String in cost: goods[g] = float(goods.get(g, 0.0)) - float(cost[g])
+	for g: String in cost:
+		goods[g] = float(goods.get(g, 0.0)) - float(cost[g])
+		book(g, "build " + kind, -float(cost[g]))
 	var rect: Rect2i = f.rect
 	if kind == Types.ROAD:
 		roads[map.index(rect.position)] = 1
@@ -286,6 +307,65 @@ func demolish(c: Vector2i) -> bool:
 	removed.emit(b)
 	return true
 
+## How much of good `g` the store holds (INF for coin and untracked goods).
+func store_cap(g: String) -> float:
+	if not Types.STORE_BASE.has(g): return INF
+	return float(Types.STORE_BASE[g]) + float(Types.STORE_PER_HOUSE.get(g, 0.0)) * _houses
+
+## What the town wants on hand of good `g` (0 when it keeps no reserve).
+func reserve(g: String) -> float:
+	if not Types.RESERVE_BASE.has(g): return 0.0
+	var n: int = villagers.count if villagers != null else people
+	return minf(float(Types.RESERVE_BASE[g]) + float(Types.RESERVE_PER_HEAD.get(g, 0.0)) * n, store_cap(g) * Types.RESERVE_MAX)
+
+## Market `b`'s crew trade with the ships and the mainland: buy in what the
+## town is short of (the shortest first) while it has coin to spare, then
+## sell what fills the store, up to MARKET_TRADE units a full crew's day.
+func _trade(b: Dictionary, days: float) -> void:
+	var t := Types.kind(b.kind)
+	var left := Types.MARKET_TRADE * float(b.crew) / maxf(float(t.jobs), 1.0) * days
+	if left <= 0.0: return
+	var short: Array = []
+	var upto := 1.0 if float(goods.get("coin", 0.0)) > Types.COIN_RICH else Types.BUY_UNDER
+	for g: String in Types.PRICE:
+		var want := reserve(g)
+		if want > 0.0 and float(goods.get(g, 0.0)) < want * upto: short.append(g)
+	short.sort_custom(func(a: String, c: String) -> bool: return float(goods.get(a, 0.0)) / reserve(a) < float(goods.get(c, 0.0)) / reserve(c))
+	for g: String in short:
+		var unit := float(Types.PRICE[g]) * Types.BUY_MARKUP
+		var spend := float(goods.get("coin", 0.0)) - Types.COIN_KEEP
+		var n := minf(minf(reserve(g) * upto - float(goods.get(g, 0.0)), left), spend / unit)
+		if n <= 0.0: continue
+		goods[g] = float(goods.get(g, 0.0)) + n
+		goods.coin = float(goods.get("coin", 0.0)) - n * unit
+		book(g, "market buys", n)
+		book("coin", "market buys", -n * unit)
+		left -= n
+	for g: String in Types.PRICE:
+		if left <= 0.0: return
+		var over := float(goods.get(g, 0.0)) - store_cap(g) * Types.SELL_AT
+		var n := minf(over, left)
+		if n <= 0.0: continue
+		goods[g] = float(goods.get(g, 0.0)) - n
+		var unit := float(Types.PRICE[g]) * Types.SELL_SHARE
+		goods.coin = float(goods.get("coin", 0.0)) + n * unit
+		book(g, "market sells", -n)
+		book("coin", "market sells", n * unit)
+		left -= n
+
+## Pays `worker_days` of wages from the store, as far as the coin goes.
+func _pay(worker_days: float) -> void:
+	var c := minf(worker_days * Types.WAGE, maxf(float(goods.get("coin", 0.0)), 0.0))
+	if c <= 0.0: return
+	goods.coin = float(goods.coin) - c
+	book("coin", "wages", -c)
+
+## Books `amount` of good `g` (+ made, - spent) under `what`.
+func book(g: String, what: String, amount: float) -> void:
+	var row: Dictionary = ledger.get(g, {})
+	row[what] = float(row.get(what, 0.0)) + amount
+	ledger[g] = row
+
 ## --- The day ---------------------------------------------------------------
 
 func step(days: float) -> void:
@@ -341,9 +421,15 @@ func _step_villagers(days: float) -> void:
 ## Every workplace and site works its share, in JOB_ORDER (inputs go to
 ## the first). One pass to sort them; finished houses have nothing to do.
 func _work_all(days: float) -> void:
+	if int(day) != _day_i:
+		_day_i = int(day)
+		for g: String in goods: trend[g] = float(goods[g]) - float(_day_start.get(g, goods[g]))
+		_day_start = goods.duplicate()
 	var by: Dictionary = {}
+	_houses = 0
 	for b: Dictionary in buildings.values():
 		var k: String = b.kind
+		if k == "house" and bool(b.get("done", true)): _houses += 1
 		if int(b.get("stage", Types.FINISHED)) < Types.FINISHED: k = "site"
 		elif k == "house": continue
 		if by.has(k): (by[k] as Array).append(b)
@@ -366,11 +452,27 @@ func _work(b: Dictionary, days: float) -> void:
 	for g: String in eats:
 		var need := float(eats[g]) * share
 		if need > 0.0: share = minf(share, float(goods.get(g, 0.0)) / float(eats[g]))
-	if share <= 0.0: return
-	for g: String in eats: goods[g] = float(goods.get(g, 0.0)) - float(eats[g]) * share
+	if share <= 0.0:
+		if b.kind == "market": _trade(b, days)
+		return
 	var makes: Dictionary = t.makes
 	var k := nature(b)
-	for g: String in makes: goods[g] = float(goods.get(g, 0.0)) + float(makes[g]) * share * k
+	# A full store: the crew make only what still fits (none, when full).
+	for g: String in makes:
+		var room := store_cap(g) - float(goods.get(g, 0.0))
+		if room <= 0.0: share = 0.0
+		elif float(makes[g]) * share * k > room: share = room / (float(makes[g]) * maxf(k, 0.001))
+	if share <= 0.0:
+		if b.kind == "market": _trade(b, days)
+		return
+	_pay(share * jobs_here)
+	for g: String in eats:
+		goods[g] = float(goods.get(g, 0.0)) - float(eats[g]) * share
+		book(g, b.kind, -float(eats[g]) * share)
+	for g: String in makes:
+		goods[g] = float(goods.get(g, 0.0)) + float(makes[g]) * share * k
+		book(g, b.kind, float(makes[g]) * share * k)
+	if b.kind == "market": _trade(b, days)
 	# A woodcutter fells the trees it cuts (one per FELL_WOOD wood); they grow back in time.
 	if b.kind == "woodcutter" and has_meta("flora"):
 		var flora: Object = get_meta("flora")
@@ -386,6 +488,7 @@ func _work(b: Dictionary, days: float) -> void:
 ## the next begins, and the last finishes it.
 func _build(b: Dictionary, days: float) -> void:
 	if int(b.crew) <= 0: return
+	_pay(float(b.crew) * days)
 	b.progress = float(b.get("progress", 0.0)) + float(b.crew) / Types.BUILD_CREW * days
 	if float(b.progress) < stage_work(b): return
 	b.progress = 0.0
@@ -399,8 +502,8 @@ func _build(b: Dictionary, days: float) -> void:
 
 ## How the land round a building helps it (1 is the table's own rate), from the
 ## island's plants (sim meta "flora", scripts/city/island_flora.gd): a
-## woodcutter cuts only as much as the trees within reach give (none, none at
-## all), an olive grove wants olive trees round it, a farm does better on
+## woodcutter cuts as much as the trees within reach give (WOOD_FLOOR with
+## none), an olive grove wants olive trees round it, a farm does better on
 ## wheat land. Counted again once a sim day, or after a fell.
 func nature(b: Dictionary) -> float:
 	if not NATURE_RADIUS.has(b.kind) or not has_meta("flora"): return 1.0
@@ -408,7 +511,7 @@ func nature(b: Dictionary) -> float:
 	var n := nature_count(b.kind, b.door if b.kind == "woodcutter" else (b.rect as Rect2i).get_center())
 	var k := 1.0
 	match b.kind:
-		"woodcutter": k = clampf(float(n) / 40.0, 0.0, 1.5)
+		"woodcutter": k = clampf(float(n) / 40.0, WOOD_FLOOR, 1.5)
 		"olive_grove": k = 0.4 + 0.8 * minf(float(n) / 15.0, 1.0)
 		"farm": k = 1.0 + 0.5 * minf(float(n) / 20.0, 1.0)
 	b["nature"] = k

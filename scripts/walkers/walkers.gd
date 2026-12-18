@@ -60,7 +60,9 @@ const MAX_SLOPE := 34.0
 const WADE := -1.2           # deepest water a walker wades (m below sea)
 const RAID_FIRST := 75.0     # s until the first raid
 const RAID_EVERY := 180.0
-const COST := {"stone": 80.0, "wood": 40.0, "coin": 30.0}
+## A walker (V): coin is its biggest part, the town's war chest (the store
+## caps wood and stone at a few hundred, so they can't pay for an army alone).
+const COST := {"stone": 60.0, "wood": 30.0, "coin": 120.0}
 const BUILDING_HITS := 4     # shell hits that bring a greybox building down
 const BODY := 5.0            # m: a walker's reach (hull and legs) into trees and walls
 const CRUSH_COST := 1.6      # a building node's cost to a raider ploughing through

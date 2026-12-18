@@ -253,7 +253,9 @@ func still_open(t: Dictionary) -> bool:
 func pay(t: Dictionary) -> bool:
 	var cost: Dictionary = t.cost
 	if not _can_pay(cost): return false
-	for g: String in cost: sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(cost[g])
+	for g: String in cost:
+		sim.goods[g] = float(sim.goods.get(g, 0.0)) - float(cost[g])
+		sim.book(g, "harbour works", -float(cost[g]))
 	return true
 
 ## Does task `t`: the piece stands (or is reinforced).
