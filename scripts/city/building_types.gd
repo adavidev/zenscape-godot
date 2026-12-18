@@ -90,6 +90,16 @@ const KINDS := {
 		"near_reach": 8,
 		"wfc": "", "color": Color(0.58, 0.50, 0.40),
 	},
+	# A ferry landing (scripts/city/ferries/ferries.gd: a steamer is 34 wood
+	# and 14 coin for her boiler and engine): a booking office and waiting
+	# shelter on the shore, a timber stage on piles out to deep water with a
+	# T-head the ferry lies along; its crew build and work the ferries.
+	"ferry_landing": {
+		"size": [2, 2], "cost": {"wood": 24, "stone": 8}, "residents": 0, "jobs": 3,
+		"makes": {}, "eats": {}, "needs": "", "near": "sea", "max_slope": 30.0,
+		"near_reach": 8,
+		"wfc": "", "color": Color(0.70, 0.62, 0.50),
+	},
 	# The harbour works yard (scripts/city/harbour/harbours.gd): its crew
 	# build the harbour out into the sea round by round (quays, timber
 	# jetties, slipways, rubble breakwaters) and reinforce it with cement.

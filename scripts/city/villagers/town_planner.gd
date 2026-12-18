@@ -233,7 +233,7 @@ func _start(what: String, day: float) -> bool:
 
 ## Kinds that sit away from the town (on the shore or other islands) and
 ## so don't count toward where its middle is.
-const OUTLYING := ["airship_dock", "seaplane_slip", "harbour", "fishery", "farm", "olive_grove", "woodcutter", "quarry"]
+const OUTLYING := ["airship_dock", "seaplane_slip", "ferry_landing", "harbour", "fishery", "farm", "olive_grove", "woodcutter", "quarry"]
 
 ## The middle of town: the mean of its houses' doors (else every building's).
 ## Docks and slipways stand on every island, so they'd pull it out to sea.

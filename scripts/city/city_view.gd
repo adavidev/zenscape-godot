@@ -11,8 +11,9 @@ extends Node3D
 
 const Types = preload("res://scripts/city/building_types.gd")
 ## Kinds another view draws (no greybox block here): the airship docks
-## (scripts/city/airships/airship_view.gd).
-const DRAWN_ELSEWHERE := ["airship_dock"]
+## (scripts/city/airships/airship_view.gd) and the ferry landings
+## (scripts/city/ferries/ferry_view.gd).
+const DRAWN_ELSEWHERE := ["airship_dock", "ferry_landing"]
 
 var sim: RefCounted
 var map: RefCounted

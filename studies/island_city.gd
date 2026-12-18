@@ -82,6 +82,8 @@ const Navy = preload("res://scripts/ships/navy.gd")
 const Seaplanes = preload("res://scripts/city/seaplanes/seaplanes.gd")
 const SeaplaneView = preload("res://scripts/city/seaplanes/seaplane_view.gd")
 const Transit = preload("res://scripts/city/transit.gd")
+const Ferries = preload("res://scripts/city/ferries/ferries.gd")
+const FerryView = preload("res://scripts/city/ferries/ferry_view.gd")
 const ShipHelm = preload("res://scripts/ships/ship_helm.gd")
 const BuildingLights = preload("res://scripts/city/building_lights.gd")
 const Hours = preload("res://scripts/city/building_hours.gd")
@@ -99,6 +101,7 @@ const HOTKEYS := {
 	KEY_1: "street", KEY_T: "road", KEY_2: "house", KEY_3: "farm", KEY_4: "fishery", KEY_5: "woodcutter",
 	KEY_6: "quarry", KEY_7: "olive_grove", KEY_8: "press", KEY_9: "market", KEY_0: "chapel",
 	KEY_H: "airship_dock", KEY_J: "harbour", KEY_K: "lime_kiln", KEY_P: "seaplane_slip",
+	KEY_F5: "ferry_landing",
 }
 
 var map: RefCounted
@@ -135,6 +138,10 @@ var helm: Node3D
 ## The seaplanes (scripts/city/seaplanes/): slipways build them, villagers fly them.
 var seaplanes: RefCounted
 var seaplane_view: Node3D
+## The ferries (scripts/city/ferries/): landings build passenger steamers that
+## carry villagers between the islands by sea.
+var ferries: RefCounted
+var ferry_view: Node3D
 ## The harbours (scripts/city/harbour/): built out by the villagers, round by round.
 var harbours: RefCounted
 ## The battleship squadron in the harbour (scripts/ships/) and its helm (N).
@@ -238,7 +245,9 @@ func _ready() -> void:
 	av.setup(fleet)
 	seaplanes = Seaplanes.new(sim)
 	sim.set_meta("seaplanes", seaplanes)
-	sim.set_meta("transit", Transit.new([fleet, seaplanes]))
+	ferries = Ferries.new(sim)
+	sim.set_meta("ferries", ferries)
+	sim.set_meta("transit", Transit.new([fleet, seaplanes, ferries]))
 	seaplane_view = SeaplaneView.new()
 	seaplane_view.name = "Seaplanes"
 	add_child(seaplane_view)
@@ -248,6 +257,11 @@ func _ready() -> void:
 		sea_fn = func(x: float, z: float) -> float: return map.sea_y + sea_obj.height_at(x, z)
 	seaplane_view.setup(seaplanes, sea_fn)
 	if sea_obj != null and sea_obj.get("material") is ShaderMaterial: seaplane_view.sea_material = sea_obj.material
+	ferry_view = FerryView.new()
+	ferry_view.name = "Ferries"
+	if sea_obj != null and sea_obj.get("material") is ShaderMaterial: ferry_view.sea_material = sea_obj.material
+	add_child(ferry_view)
+	ferry_view.setup(ferries, sea_fn)
 	harbours = Harbours.new(sim)
 	harbours.sync = DisplayServer.get_name() == "headless" or "--days=" in " ".join(args)
 	sim.set_meta("harbours", harbours)
@@ -633,6 +647,7 @@ func starter_town(rival := false) -> void:
 	if spots.is_empty():
 		for b: Dictionary in sim.buildings.values(): spots.append(b.door)
 	starter_slips(spots, g)
+	starter_slips(spots, g, "ferry_landing")
 
 ## The island's own mule paths round each village, paved as streets in the
 ## village's style (street_styles.gd), so a town opens on its own lanes: the
@@ -824,10 +839,10 @@ func starter_docks() -> void:
 		if not _place_near("airship_dock", at, 40).is_empty() or _lane_near("airship_dock", at, 40):
 			done[isl] = true
 
-## A seaplane slipway on every island with a village, on the shore nearest
+## A seaplane slipway (or `kind`: a ferry landing) on every island with a village, on the shore nearest
 ## its village: the nearest spot that fits, else the nearest that only lacks
 ## a road and can be given a lane (steep island coasts have few of either).
-func starter_slips(spots: Array, g: RefCounted) -> void:
+func starter_slips(spots: Array, g: RefCounted, kind := "seaplane_slip") -> void:
 	var want := {}       # island -> village cell
 	for at: Vector2i in spots:
 		var isl: int = g.island_of(g.nearest(at, 30))
@@ -846,7 +861,7 @@ func starter_slips(spots: Array, g: RefCounted) -> void:
 			var c := Vector2i(x, y)
 			if not map.buildable(c) or map.height_at(c) > 14.0: continue
 			for rot in 2:
-				var why: String = sim.why_not("seaplane_slip", c, rot)
+				var why: String = sim.why_not(kind, c, rot)
 				if why != "" and why != "needs a road": continue
 				# The island by 6-cell blocks (a nearest-road search per cell was most of the start).
 				var bk := Vector2i(x / 6, y / 6)
@@ -863,7 +878,7 @@ func starter_slips(spots: Array, g: RefCounted) -> void:
 		var near: Array = fits.get(isl, [])
 		near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		for f: Array in near:
-			if not sim.place("seaplane_slip", f[1], f[2]).is_empty():
+			if not sim.place(kind, f[1], f[2]).is_empty():
 				placed = true
 				break
 		if placed: continue
@@ -871,13 +886,13 @@ func starter_slips(spots: Array, g: RefCounted) -> void:
 		far.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		var ok := false
 		for k in mini(far.size(), 8):
-			if _lane_to("seaplane_slip", far[k][1]):
+			if _lane_to(kind, far[k][1]):
 				ok = true
 				break
 		for k in mini(far.size(), 40):
 			if ok: break
-			ok = _road_to("seaplane_slip", far[k][1], far[k][2])
-	print("island city: %d seaplane slipways (%d islands with a village)" % [sim.count("seaplane_slip"), want.size()])
+			ok = _road_to(kind, far[k][1], far[k][2])
+	print("island city: %d %s (%d islands with a village)" % [sim.count(kind), kind, want.size()])
 
 ## Per cell of `reg` (row-major): 1 where open sea lies within `reach` cells
 ## (a square), by running counts along the rows, then down the columns.
@@ -1117,6 +1132,7 @@ const AIR_WIND_PER := 6.0
 func _air_step() -> void:
 	if fleet == null: return
 	fleet.day_seconds = DAY_SECONDS
+	if ferries != null: ferries.day_seconds = DAY_SECONDS
 	if look != null and look.get("wind_direction") != null:
 		var dir: Vector2 = look.wind_direction
 		var w := float(look.get("_wind")) if look.get("_wind") != null else 0.75
@@ -1158,6 +1174,7 @@ func _process(delta: float) -> void:
 	var eye: Camera3D = fly.camera if _flying() else (helm.camera if _at_helm() else (ship_helm.camera if _at_ship() else cam))
 	if navy != null: navy.eye = eye
 	if seaplane_view != null: seaplane_view.eye = eye
+	if ferry_view != null: ferry_view.eye = eye
 	_flash_t = maxf(_flash_t - delta, 0.0)
 	if _pan_on: _pan_move(delta)
 	var t0 := Time.get_ticks_usec()
@@ -1507,8 +1524,12 @@ func _order_ship() -> void:
 		if seaplanes.order(int(b.id)): _say("Seaplane ordered (%d wood, %d coin for the engine when the crew lay her down)" % [int(seaplanes.ship_cost.wood), int(seaplanes.ship_cost.coin)])
 		else: _say("That slipway has enough orders")
 		return
+	if not b.is_empty() and b.kind == "ferry_landing" and ferries != null:
+		if ferries.order(int(b.id)): _say("Ferry ordered (%d wood, %d coin for her boiler and engine when the crew lay her keel)" % [int(ferries.ship_cost.wood), int(ferries.ship_cost.coin)])
+		else: _say("That landing has enough orders")
+		return
 	if b.is_empty() or b.kind != "airship_dock":
-		_say("Point at an airship dock (or a seaplane slipway) and press B to order another")
+		_say("Point at an airship dock (or a seaplane slipway, or a ferry landing) and press B to order another")
 		return
 	if fleet.order(int(b.id)): _say("Airship ordered (%d wood, %d coin when the crew lay the hull)" % [int(fleet.SHIP_COST.wood), int(fleet.SHIP_COST.coin)])
 	else: _say("That dock has enough orders")
@@ -1594,7 +1615,7 @@ func _update_ghost() -> void:
 	if tool == "" or vp == null:
 		view.hide_ghost()
 		if demolishing: _tip.text = "Demolish: click a building or road (Esc to stop)"
-		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  P seaplane slipway  J harbour  K lime kiln  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship or seaplane  ·  N command a ship  ·  L liner's seaplanes"
+		else: _tip.text = "1 street  T road cell  2 house  3 farm  4 fishery  5 woodcutter  6 quarry  7 olives  8 press  9 market  0 chapel  H airship dock  P seaplane slipway  F5 ferry landing  J harbour  K lime kiln  ·  X demolish  ·  Tab next village  ·  F fly  ·  G airship helm, B order a ship, seaplane or ferry  ·  N command a ship  ·  L liner's seaplanes"
 		return
 	var c: Variant = _cell_under(vp.get_mouse_position())
 	if c == null:
@@ -1738,6 +1759,13 @@ func _update_hud() -> void:
 		_hud.text += "\nSeaplanes %d (%d building, %d up)   Slipways %d   Waiting %d   Flown %d riders   Trade runs %d" % [
 			seaplanes.ships.size() - seaplanes.count_state("hull"), seaplanes.count_state("hull"), up,
 			seaplanes.docks().size(), seaplanes.waiting.size(), seaplanes.riders_flown, seaplanes.trade_runs]
+	if ferries != null and not ferries.docks().is_empty():
+		var under := 0
+		for fs: Dictionary in ferries.ships:
+			if fs.state == "flying" or fs.state == "homing": under += 1
+		_hud.text += "\nFerries %d (%d building, %d under way)   Landings %d   Waiting %d   Carried %d   Timetable runs %d" % [
+			ferries.ships.size() - ferries.count_state("hull"), ferries.count_state("hull"), under,
+			ferries.docks().size(), ferries.waiting.size(), ferries.riders_flown, ferries.service_runs]
 	if navy != null and not navy.ships.is_empty():
 		_hud.text += "\n%s   N takes command of the nearest" % navy.summary()
 	if walkers != null:

@@ -66,7 +66,7 @@ const BODY := 5.0            # m: a walker's reach (hull and legs) into trees an
 const CRUSH_COST := 1.6      # a building node's cost to a raider ploughing through
 const DUST := Color(0.74, 0.68, 0.58, 0.75)
 ## Lots a walker strides over rather than into (fields, groves, slipways, quays).
-const OPEN_KINDS := ["farm", "olive_grove", "seaplane_slip", "harbour", "quarry"]
+const OPEN_KINDS := ["farm", "olive_grove", "seaplane_slip", "ferry_landing", "harbour", "quarry"]
 ## Per kind: speed (m/s), turn (rad/s), range, reload (s), hp, spacing (m).
 const STATS := {
 	"walker": {"speed": 7.0, "turn": 1.1, "range": 150.0, "reload": 4.0, "hp": 100.0, "spacing": 12.0},
