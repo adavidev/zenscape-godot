@@ -514,7 +514,11 @@ func _war_log(delta: float) -> void:
 	if _war_log_t > 0.0: return
 	_war_log_t = 10.0
 	var l := _war_line()
-	if l == "": return
+	if l == "":
+		# Peace: the count starts afresh, or the next war's first line would
+		# carry every think since the last one.
+		if villagers != null: _war_thinks = int(villagers.thinks)
+		return
 	# What it costs: ms a frame over the last 10 s (villagers per sim step).
 	var frames := maxf(Engine.get_frames_per_second() * 10.0, 1.0)
 	var vm := 0.0

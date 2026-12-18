@@ -32,6 +32,8 @@ var stamps := 0             ## for checks
 var usec := 0               ## time in _process, for the log
 var _poll_t := 0.0
 var _was_hot := false
+var _quiet_t := 0.0
+const QUIET_SAY := 45.0     ## s with no zone before "all quiet" is said
 
 func setup(army: Node, guns: Node = null) -> void:
 	walkers = army
@@ -127,8 +129,11 @@ func _process(delta: float) -> void:
 		if float(spots[k].until) < clock:
 			spots.remove_at(k)
 			_dirty = true
+	# Announced with some hysteresis: "all quiet" only after QUIET_SAY s with
+	# no zone at all, so one straggler's shot after a battle doesn't flip it.
 	var now := not spots.is_empty()
-	if now != _was_hot:
+	_quiet_t = 0.0 if now else _quiet_t + delta
+	if now != _was_hot and (now or _quiet_t >= QUIET_SAY):
 		_was_hot = now
 		version += 1
 		var t := "Fighting: the townsfolk, airships and shipping keep clear of it" if now else "All quiet: the townsfolk and the shipping come back"
