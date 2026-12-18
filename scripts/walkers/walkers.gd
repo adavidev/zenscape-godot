@@ -80,6 +80,10 @@ const SQUAD_COST := {"food": 30.0, "coin": 20.0}
 const DIG_TIME := 2.0        # s a sapper takes on a trench segment
 const SAPPER_FLEE := 45.0    # m: an enemy this close sends sappers back
 const COVER := 0.5           # damage taken in a trench
+const TRAMPLE := 0.12        # of a segment's digging a walker's step across it undoes
+const MEND_RATE := 0.5       # a rifleman digs out fallen earth at half a sapper's pace
+const MEND_REACH := 5.0      # m from his post (posts are ~5 m apart) a rifleman will dig out
+const BURIED := 9.0          # hurt to a man whose bit of trench falls in on him
 const BLAST := 7.0           # m a shell's blast reaches infantry
 
 var map: RefCounted
@@ -114,6 +118,8 @@ var _ring_mesh: TorusMesh
 var _ring_mats := {}
 var log_events := false
 var trenches: Node3D
+var _cave_said := -100000
+var mended_by_rifles := 0    # segments riflemen dug out at their posts (checks)
 var scars: Node3D
 var puffs: MultiMeshInstance3D
 var debris: MultiMeshInstance3D
@@ -246,6 +252,7 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	trenches.name = "Trenches"
 	add_child(trenches)
 	trenches.setup(self)
+	trenches.caved.connect(_on_caved)
 	troops = TroopView.new()
 	troops.name = "Troops"
 	add_child(troops)
@@ -1033,7 +1040,9 @@ func _soldier_step(u: Dictionary, delta: float) -> void:
 	if u.mode == "attack": target = by_id(int(u.target))
 	var reach := float(STATS.rifle.range)
 	if target.is_empty() or (target.pos as Vector3).distance_to(u.pos) > reach: target = _foe(u, reach)
-	if target.is_empty(): return
+	if target.is_empty():
+		_mend(u, delta)
+		return
 	if (u.vel as Vector3).length() < 0.3:
 		var dd: Vector3 = target.pos - u.pos
 		u.yaw = atan2(-dd.x, -dd.z)
@@ -1046,6 +1055,26 @@ func _soldier_step(u: Dictionary, delta: float) -> void:
 	else:
 		var chance := 0.3 * (0.45 if target.cover else 1.0) * (0.7 if (target.vel as Vector3).length() > 0.5 else 1.0)
 		if randf() < chance: _hurt(target, randf_range(4.0, 7.0))
+
+## A rifleman at his post with nothing to shoot at digs out the fallen-in
+## trench beside it (slower than a sapper; he keeps his rifle to hand).
+func _mend(u: Dictionary, delta: float) -> void:
+	if u.mode != "post" or not (u.path as PackedVector3Array).is_empty(): return
+	u.mend_t = float(u.get("mend_t", 0.0)) - delta
+	var e: Array = u.get("mend", [])
+	if e.is_empty() or not trenches.is_caved(e):
+		if float(u.mend_t) > 0.0: return
+		u.mend_t = 1.0
+		e = trenches.caved_near(u.pos, MEND_REACH, int(u.side), -1)
+		u.mend = e
+		if e.is_empty(): return
+	var s: Dictionary = e[0].segs[e[1]]
+	u.digging = true
+	var d: Vector3 = (s.p as Vector3) - u.pos
+	if d.length() > 0.3: u.yaw = atan2(-d.x, -d.z)
+	if trenches.dig(e, delta * MEND_RATE / DIG_TIME):
+		u.mend = []
+		mended_by_rifles += 1
 
 ## A free soldier's next job: sappers dig, riflemen man a dug line.
 func _soldier_job(u: Dictionary) -> void:
@@ -1219,6 +1248,24 @@ func _blast(at: Vector3, power := 1.0) -> void:
 		var dmg := 16.0 * power * (1.0 - d / reach)
 		if o.cover: dmg *= 0.35 / COVER   # with _hurt's COVER: 35% of the blast in a trench
 		_hurt(o, dmg)
+	# The trench walls round the burst fall in; a man in a bit that went is half buried.
+	if at.y - float(map.ground_y(at.x, at.z)) > 2.5: return
+	var fell: Array = trenches.cave_in(at, power)
+	if fell.is_empty(): return
+	for o: Dictionary in _near(at):
+		if o.dead or o.kind == "walker" or not o.cover: continue
+		for e: Array in fell:
+			var sp: Vector3 = e[0].segs[e[1]].p
+			if Vector2(o.pos.x - sp.x, o.pos.z - sp.z).length() < 1.3:
+				o.cover = false
+				_hurt(o, BURIED * randf_range(0.6, 1.2))
+				break
+
+func _on_caved(m: float, at: Vector3) -> void:
+	if log_events: print("walkers: %.0f m of trench caved in near (%.0f, %.0f); %.0f m in all, %.0f m dug out again" % [m, at.x, at.z, trenches.caved_total, trenches.mended_total])
+	if m >= 3.0 and Time.get_ticks_msec() > _cave_said + 15000:
+		_cave_said = Time.get_ticks_msec()
+		said.emit("Shellfire caved in %d m of trench: the sappers will dig it out" % roundi(m))
 
 # --- knocking the world about -----------------------------------------------
 
@@ -1236,6 +1283,8 @@ func _crush(u: Dictionary, delta: float) -> void:
 	u.crush_t = 0.12
 	var fwd := Vector3(-sin(float(u.yaw)), 0.0, -cos(float(u.yaw)))
 	var mid: Vector3 = u.pos + fwd * 1.5
+	# Its feet break the trench walls it crosses (a raider's stamp harder).
+	trenches.trample(u.pos, TRAMPLE * (2.0 if _crushes(u) else 1.0))
 	var c0: Vector2i = map.cell_at(mid)
 	var fl := _flora()
 	var hit := {}
@@ -1503,6 +1552,8 @@ func summary() -> String:
 	var foes := alive(1).size()
 	var m: Vector2 = trenches.metres()
 	var s := "Walkers %d   Riflemen %d   Sappers %d   Trenches %d / %d m dug" % [mine, alive(0, "rifle").size(), alive(0, "sapper").size(), roundi(m.x), roundi(m.y)]
+	var fallen: int = trenches.caved_m(0)
+	if fallen > 0: s += " (%d m caved in)" % fallen
 	var ship: String = carriers.summary()
 	if ship != "": s += "   " + ship
 	var planes: String = air.summary()
