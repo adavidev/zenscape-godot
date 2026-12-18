@@ -87,6 +87,7 @@ const BuildingLights = preload("res://scripts/city/building_lights.gd")
 const Hours = preload("res://scripts/city/building_hours.gd")
 const Walkers = preload("res://scripts/walkers/walkers.gd")
 const Nations = preload("res://scripts/city/nations.gd")
+const Danger = preload("res://scripts/city/danger.gd")
 
 ## Real seconds per sim day at speed 1 (was 10: airships crossed the town in
 ## a blink). At 300 an airship flies about 22 m/s and a seaplane about 30.
@@ -148,6 +149,8 @@ var _hud_t := 0.0
 var ship_helm: Node3D
 ## Walking ironclads under RTS orders (scripts/walkers/), null with --no-walkers.
 var walkers: Node3D
+## The war zones civilians keep clear of (scripts/city/danger.gd); --no-flee off.
+var danger: Node
 ## A world map's island nations (scripts/city/nations.gd), and the rival
 ## nations' own towns: {sim, streets, view, street_view, centre}.
 var nations: Node3D
@@ -283,6 +286,7 @@ func _ready() -> void:
 	_build_hud()
 	if not "--no-walkers" in args: _build_walkers(args)
 	_lap("walkers")
+	if walkers != null and not "--no-flee" in args: _build_danger()
 	if not map.nations.is_empty(): _build_nations(args)
 	# Villagers walk step by step, so a long skip goes in small steps.
 	while days > 0.0:
@@ -460,6 +464,19 @@ func _build_walkers(args: PackedStringArray) -> void:
 		if "--carrier-demo" in args:
 			walkers.carriers.demo = true
 			walkers.carriers.follow = true
+
+## The war zones (scripts/city/danger.gd): the townsfolk, the airships and
+## seaplanes, and the shipping in the roads keep clear of the fighting and go
+## back once it has been quiet there a while.
+func _build_danger() -> void:
+	danger = Danger.new()
+	danger.name = "Danger"
+	add_child(danger)
+	var guns: Node = navy.gunnery if navy != null and navy.get("gunnery") != null else null
+	danger.setup(walkers, guns)
+	danger.said.connect(_say)
+	sim.set_meta("danger", danger)
+	if navy != null: navy.danger = danger
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)
@@ -1133,6 +1150,11 @@ func _air_step() -> void:
 	if helm != null: helm.wind = fleet.wind
 	if walkers != null and walkers.get("carriers") != null: walkers.carriers.wind = fleet.wind
 	if walkers != null and walkers.get("air") != null: walkers.air.wind = Vector3(fleet.wind.x, 0.0, fleet.wind.y)
+	# The troopships are in the same sky: the airships keep clear of them.
+	fleet.obstacles.clear()
+	if walkers != null and walkers.get("carriers") != null:
+		for c: Dictionary in walkers.carriers.list:
+			fleet.obstacles.append([c.pos, 78.0, 28.0])
 
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
@@ -1753,6 +1775,18 @@ func _update_hud() -> void:
 	if walkers != null:
 		_hud.text += "\n%s   drag to select, right click moves/attacks/mans a trench (Ctrl: attack-move), V walker, I squad, O trench planner, M troopship, Y all aboard, U set down, Shift+P service seaplanes, F2 AI battle, F3 battle camera" % walkers.summary()
 	if nations != null: _hud.text += "\n" + nations.summary()
+	if danger != null and (danger.any() or (villagers != null and not villagers.fled_from.is_empty())):
+		var held := 0
+		for f: RefCounted in [fleet, seaplanes]:
+			if f == null: continue
+			for sp: Dictionary in f.ships:
+				if sp.has("hold_for") or String(sp.get("job", "")) == "refuge": held += 1
+		var out := 0
+		if navy != null:
+			for sp: Dictionary in navy.ships:
+				if sp.has("war_home"): out += 1
+		_hud.text += "\nWar zones %d   Townsfolk sheltering %d   Air craft holding off %d   Shipping put out %d" % [
+			danger.spots.size(), villagers.fleeing() if villagers != null else 0, held, out]
 	_hud.text += "\nFrames %d fps   hitches %d in the last minute" % [Engine.get_frames_per_second(), _hitches.size()]
 	if harbours != null and not harbours.harbours.is_empty():
 		var planned: int = harbours.pieces_planned()

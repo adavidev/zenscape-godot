@@ -131,6 +131,8 @@ const AT_FIELD := 1 << 19
 ## On the shore by the harbour piece they claimed (scripts/city/harbour/).
 const AT_HARBOUR := 1 << 20
 const LOCATION := AT_HOME | AT_WORK | AT_LAMP | AT_SQUARE | AT_FUEL | AT_DOCK | AT_FIELD | AT_HARBOUR
+## A fact no state holds: actions the planner never picks.
+const NEVER := 1 << 30
 const HAS_MEAL := 1 << 18       ## a packed lunch, taken from home on the way to work
 
 ## --- Actions ---------------------------------------------------------------
@@ -145,11 +147,12 @@ enum {
 	GO_DOCK, RIDE_HOME, RIDE_WORK, EAT_PACKED,
 	GO_FIELD, FIELDWORK,
 	GO_HARBOUR, HARBOURWORK,
+	FLEE, SHELTER,
 }
 
 ## The walking actions (GO_*): they move along the roads to a target node.
 static func is_go(a: int) -> bool:
-	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK or a == GO_FIELD or a == GO_HARBOUR
+	return (a >= GO_HOME and a <= GO_FUEL) or a == GO_DOCK or a == GO_FIELD or a == GO_HARBOUR or a == FLEE
 
 const ACTIONS := [
 	["go_home", HAS_HOME, AT_HOME, LOCATION, 2],
@@ -185,6 +188,10 @@ const ACTIONS := [
 	# off, out along what stands to build it (or reinforce it with cement).
 	["go_harbour", HAS_JOB, AT_HARBOUR, LOCATION, 1],
 	["harbourwork", AT_HARBOUR | HAS_JOB, WORKED, 0, 1],
+	# Away from the fighting (scripts/city/danger.gd): never planned (NEVER
+	# never holds); villagers.gd sends them, and lets them go once it's quiet.
+	["flee", NEVER, 0, 0, 99],
+	["shelter", NEVER, 0, 0, 99],
 ]
 
 ## Seconds-free durations (days) of the actions that take time in place.
@@ -235,6 +242,17 @@ const AWAY_PENALTY := 100.0
 const STRANDED_TIRED := 0.15
 ## Riders eat from the dock's (or ship's) stores when this hungry.
 const RIDE_EAT_AT := 0.6
+
+## --- War (scripts/city/danger.gd) -------------------------------------------
+
+## Speed share of a villager running from the fighting.
+const FLEE_RUN := 1.6
+## m clear of a war zone a refuge must lie.
+const REFUGE_CLEAR := 90.0
+## Refuges picked per walk island (few: each is a route field).
+const REFUGES := 3
+## Days between looks at the war zones.
+const WAR_EVERY := 0.004
 
 ## --- Goals -------------------------------------------------------------
 ## The bits a goal wants. Which goal a villager takes is a utility score in

@@ -180,6 +180,9 @@ const COOK_OFF := 0.5
 const MAX_MEN := 24
 
 signal said(text: String)
+## Called with (at, power) where a shell bursts (scripts/city/danger.gd marks
+## the war zones civilians keep out of).
+var on_blast := Callable()
 
 func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> void:
 	map = m
@@ -1205,6 +1208,7 @@ func _shell_step(delta: float) -> void:
 
 ## A shell's blast on the men near where it lands; a trench takes most of it.
 func _blast(at: Vector3, power := 1.0) -> void:
+	if on_blast.is_valid(): on_blast.call(at, power)
 	var reach := BLAST * sqrt(power)
 	for o: Dictionary in units:
 		if o.dead or o.kind == "walker": continue
