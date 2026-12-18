@@ -1123,6 +1123,11 @@ func _air_step() -> void:
 		fleet.wind = dir.normalized() * (AIR_WIND_BASE + AIR_WIND_PER * w)
 	if helm != null: helm.wind = fleet.wind
 	if walkers != null and walkers.get("carriers") != null: walkers.carriers.wind = fleet.wind
+	# The troopships are in the same sky: the airships keep clear of them.
+	fleet.obstacles.clear()
+	if walkers != null and walkers.get("carriers") != null:
+		for c: Dictionary in walkers.carriers.list:
+			fleet.obstacles.append([c.pos, 78.0, 28.0])
 
 func _process(delta: float) -> void:
 	if sim == null or cam == null or fly == null: return
