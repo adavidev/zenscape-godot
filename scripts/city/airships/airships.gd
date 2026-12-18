@@ -107,6 +107,10 @@ var dock_kind := DOCK
 var ship_cost: Dictionary = SHIP_COST
 var build_days := BUILD_DAYS
 var capacity := CAPACITY
+## When nobody of the crew is at work, hands are hired for the trip (the
+## craft goes home after it) instead of a rider taking her over and leaving
+## her where she lands. The ferries (scripts/city/ferries/ferries.gd) hire.
+var hire_crew := false
 var ships: Array = []
 ## Real seconds per sim day (the launcher's DAY_SECONDS) and the wind the
 ## ships fly in (world x, z; m/s, the way the air goes). The launcher sets
@@ -117,7 +121,9 @@ var wind := Vector2(0.943858, 0.33035) * 6.5
 ## Other airships the fleet keeps clear of (the launcher fills it: the
 ## army's troopship): [centre, across, up and down].
 var obstacles: Array = []
-## Villager slot -> {from, to, since}: waiting at dock `from` for dock `to`.
+## Villager slot -> {from, to, since, urgent}: waiting at dock `from` for
+## dock `to`. Urgent riders (people getting away from fighting) board first,
+## and a craft goes for them at once, with no crew wait.
 var waiting: Dictionary = {}
 ## Villager slot -> ship id.
 var aboard: Dictionary = {}
@@ -264,11 +270,28 @@ func dock_near(p: Vector3, reach := MOOR_REACH) -> int:
 
 ## --- Villagers -------------------------------------------------------------
 
-## Villager `i` waits at dock `from` for a ship to dock `to`.
-func book(i: int, from: int, to: int) -> bool:
+## Villager `i` waits at dock `from` for a ship to dock `to`; `urgent` puts
+## them first in the queue and sends a craft without waiting for crew.
+func book(i: int, from: int, to: int, urgent := false) -> bool:
 	if from == 0 or to == 0 or from == to: return false
-	waiting[i] = {"from": from, "to": to, "since": float(sim.day)}
+	waiting[i] = {"from": from, "to": to, "since": float(sim.day), "urgent": urgent}
 	return true
+
+## Seats in the craft moored at dock `d` or on their way to it.
+func seats_at(d: int) -> int:
+	var n := 0
+	for s: Dictionary in ships:
+		if s.state == "hull": continue
+		if (int(s.at) == d and s.state == "moored") or ((s.state == "flying" or s.state == "homing") and int(s.dest_dock) == d):
+			n += maxi(capacity - (s.riders as Array).size(), 0)
+	return n
+
+## Riders waiting at dock `d`.
+func waiting_at(d: int) -> int:
+	var n := 0
+	for i: int in waiting:
+		if int(waiting[i].from) == d: n += 1
+	return n
 
 func unbook(i: int) -> void:
 	waiting.erase(i)
@@ -387,7 +410,11 @@ func _decide() -> void:
 	# Riders waiting by dock.
 	var by_dock: Dictionary = {}
 	var keys: Array = waiting.keys()
-	keys.sort()
+	# Urgent riders first, then by slot.
+	keys.sort_custom(func(a: int, b: int) -> bool:
+		var ua := bool(waiting[a].get("urgent", false))
+		var ub := bool(waiting[b].get("urgent", false))
+		return ua if ua != ub else a < b)
 	for i: int in keys:
 		if v != null and (v.alive.size() <= i or v.alive[i] == 0):
 			waiting.erase(i)
@@ -405,6 +432,15 @@ func _decide() -> void:
 		# for there (once it's quiet there).
 		if crew_aboard and here != int(s.dock) and sim.buildings.has(int(s.dock)):
 			if unsafe(int(s.dock)): continue
+			# Sent to fetch riders: they go where they are bound first.
+			var fetched: Array = (by_dock.get(here, []) as Array).filter(func(k: int) -> bool: return waiting.has(k))
+			if bool(s.get("fetching", false)) and not fetched.is_empty():
+				s.fetching = false
+				var bound := int(waiting[fetched[0]].to)
+				_load(s, fetched, bound, v)
+				_depart(s, bound, "ferry")
+				continue
+			s.fetching = false
 			_load(s, by_dock.get(here, []), int(s.dock), v)
 			_depart(s, int(s.dock), "return")
 			continue
@@ -413,14 +449,16 @@ func _decide() -> void:
 			var to := int(waiting[list[0]].to)
 			if unsafe(to): continue
 			var pilot := int(s.crew) if crew_aboard else _crew_at(here)
-			if pilot == -2:
+			var urgent := bool(waiting[list[0]].get("urgent", false))
+			if pilot == -2 and not urgent:
 				var since := float(waiting[list[0]].since)
 				if float(sim.day) - since < PILOT_WAIT: continue
 			_load(s, list, to, v)
 			if pilot == -2:
-				# A rider flies it: the ship stays where it lands.
-				pilot = -3
-			elif pilot >= 0 and not crew_aboard:
+				# Hired hands take her (and home after), or a rider flies
+				# it: the ship stays where it lands.
+				pilot = -1 if hire_crew else -3
+			if pilot >= 0 and not crew_aboard:
 				_board_crew(s, pilot)
 			elif pilot == -1:
 				s.crew = -1
@@ -436,13 +474,14 @@ func _decide() -> void:
 			if not at_dock_moored(d).is_empty() or _coming(d): continue
 			var first: Array = (by_dock[d] as Array).filter(func(k: int) -> bool: return waiting.has(k))
 			if first.is_empty(): continue
-			if crew == -2 and float(sim.day) - float(waiting[first[0]].since) < FETCH_WAIT: continue
+			if crew == -2 and not bool(waiting[first[0]].get("urgent", false)) and float(sim.day) - float(waiting[first[0]].since) < FETCH_WAIT: continue
 			fetch = d
 			break
 		if fetch != 0:
 			if crew >= 0 and not crew_aboard: _board_crew(s, crew)
-			elif crew == -1: s.crew = -1
+			elif crew == -1 or (crew == -2 and hire_crew): s.crew = -1
 			served[fetch] = true
+			s.fetching = true
 			_depart(s, fetch, "fetch")
 			continue
 		if crew == -2: continue
