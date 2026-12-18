@@ -46,6 +46,7 @@ const Scars = preload("res://scripts/walkers/scars.gd")
 const Puffs = preload("res://scripts/walkers/puffs.gd")
 const Debris = preload("res://scripts/walkers/debris.gd")
 const Carriers = preload("res://scripts/walkers/carriers.gd")
+const AirWing = preload("res://scripts/walkers/air_wing.gd")
 
 const K := 2                 # map cells per path node
 const SPEED := 7.0           # m/s on the flat
@@ -121,6 +122,10 @@ var _astar_crush := AStarGrid2D.new()
 var troops: Node3D
 ## The troop-carrier airships (carriers.gd).
 var carriers: Node3D
+## The air arm: the seaplane station and service seaplanes (air_wing.gd).
+var air: Node3D
+## Each side's colour in a war (the nations'), for the air arm's cockades.
+var colours: Array = [null, null]
 var _squad := 1
 var _clock := 0.0
 var _think_t := 0.0
@@ -254,6 +259,10 @@ func setup(m: RefCounted, s: RefCounted, camera: Camera3D, centre: Vector3) -> v
 	carriers.name = "Carriers"
 	add_child(carriers)
 	carriers.setup(self)
+	air = AirWing.new()
+	air.name = "AirWing"
+	add_child(air)
+	air.setup(self)
 
 func set_overlay_layer(layer: CanvasLayer) -> void:
 	_overlay = _Overlay.new()
@@ -672,6 +681,17 @@ func handle(e: InputEvent) -> bool:
 				said.emit("Troopship selected: right click to fly and set the men down (Ctrl: hold), U set down, Y all aboard, M home")
 			else: said.emit(carriers.order_fly(carriers.selected, carriers.moor_pos(), "moor"))
 			return true
+		# The air arm (air_wing.gd): Shift+P selects the service seaplanes
+		# (again: all home).
+		if e.physical_keycode == KEY_P and e.shift_pressed:
+			if air.selected.is_empty():
+				select([], false)
+				carriers.select({})
+			said.emit(air.key_select())
+			return true
+		if e.physical_keycode == KEY_ESCAPE and not air.selected.is_empty():
+			air.select([])
+			return true
 		if e.physical_keycode == KEY_U and not carriers.selected.is_empty():
 			said.emit(carriers.order_deploy(carriers.selected))
 			return true
@@ -750,6 +770,16 @@ func handle(e: InputEvent) -> bool:
 			select([], false)
 			carriers.select(ship)
 			return true
+		var plane: Dictionary = air.at_screen(e.position)
+		if not plane.is_empty():
+			select([], false)
+			carriers.select({})
+			if add and not air.selected.has(plane): air.select(air.selected + [plane])
+			else: air.select([plane])
+			said.emit("Service seaplane %d (%s): right click to bomb, Ctrl+right to guard there" % [int(plane.id), String(plane.state).replace("_", " ")])
+			return true
+		if not air.selected.is_empty():
+			air.select([])
 		if not carriers.selected.is_empty():
 			carriers.select({})
 		if not add and not selected.is_empty():
@@ -760,6 +790,14 @@ func handle(e: InputEvent) -> bool:
 		return _drag_from.distance_to(_drag_to) > 8.0
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
 		if cam.get("orbited") == true: return false
+		if selected.is_empty() and not air.selected.is_empty():
+			var foe_u := unit_at(e.position, 1 - maxi(air.station_side(), 0))
+			var to: Variant = foe_u.pos if not foe_u.is_empty() else cam.call("ground_hit", e.position)
+			if to == null: return false
+			if e.ctrl_pressed: said.emit(air.order_guard(to, air.selected))
+			else: said.emit(air.order_bomb(to, foe_u, air.selected))
+			_mark(to, "move" if e.ctrl_pressed else "attack")
+			return true
 		if selected.is_empty() and not carriers.selected.is_empty():
 			var to: Variant = cam.call("ground_hit", e.position)
 			if to == null: return false
@@ -1452,13 +1490,17 @@ func _bearing(p: Vector3) -> String:
 	return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][int(round(a / 45.0)) % 8]
 
 func summary() -> String:
-	if battle: return battle_summary()
+	if battle:
+		var air_s: String = air.summary()
+		return battle_summary() + ("   " + air_s if air_s != "" else "")
 	var mine := alive(0, "walker").size()
 	var foes := alive(1).size()
 	var m: Vector2 = trenches.metres()
 	var s := "Walkers %d   Riflemen %d   Sappers %d   Trenches %d / %d m dug" % [mine, alive(0, "rifle").size(), alive(0, "sapper").size(), roundi(m.x), roundi(m.y)]
 	var ship: String = carriers.summary()
 	if ship != "": s += "   " + ship
+	var planes: String = air.summary()
+	if planes != "": s += "   " + planes
 	if trench_tool: s += "   [TRENCH PLANNER: drag a line]"
 	if not selected.is_empty(): s += " (%d selected)" % selected.size()
 	if foes > 0: s += "   RAIDERS: %d walkers, %d men" % [alive(1, "walker").size(), alive(1, "rifle").size()]
@@ -1474,6 +1516,7 @@ class _Overlay extends Control:
 			draw_rect(r, Color(0.5, 1.0, 0.5, 0.12), true)
 			draw_rect(r, Color(0.6, 1.0, 0.6, 0.9), false, 1.5)
 		walkers.carriers.draw_overlay(self)
+		walkers.air.draw_overlay(self)
 		var pl: Variant = walkers.plan_line()
 		if pl != null:
 			draw_line(pl[0], pl[1], Color(0.95, 0.8, 0.45, 0.95), 3.0)
@@ -1545,6 +1588,7 @@ func start_war(def_home: Vector3, from: Vector3, def: Dictionary, att: Dictionar
 	war = true
 	names = [def.get("name", "the Navy"), att.get("name", "the Rival")]
 	liveries = [def.get("livery", "navy"), att.get("livery", "rival")]
+	colours = [def.get("colour", null), att.get("colour", null)]
 	player_side = player_is
 	caps = [{"men": int(def.get("men", MAX_MEN)), "walkers": int(def.get("walker_cap", MAX_WALKERS))},
 		{"men": int(att.get("men", MAX_MEN)), "walkers": int(att.get("walker_cap", MAX_WALKERS))}]
@@ -1610,6 +1654,7 @@ func _end_war_field() -> void:
 	_clear_field()
 	names = ["the Navy", "the Rival"]
 	liveries = ["navy", "rival"]
+	colours = [null, null]
 	player_side = 0
 	caps = [{"men": MAX_MEN, "walkers": MAX_WALKERS}, {"men": MAX_MEN, "walkers": MAX_WALKERS}]
 	troops.set_tunics(null, null)

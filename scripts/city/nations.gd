@@ -71,7 +71,7 @@ func ally(a: Dictionary, b: Dictionary) -> bool:
 func force(e: Dictionary) -> Dictionary:
 	var p := people(e)
 	var walkers_n := clampi(1 + p / 25, 1, 5)
-	return {"name": e.name, "livery": "nation%d" % int(e.id), "tunic": (e.colour as Color).darkened(0.35),
+	return {"name": e.name, "livery": "nation%d" % int(e.id), "tunic": (e.colour as Color).darkened(0.35), "colour": e.colour,
 		"walkers": walkers_n, "walker_cap": walkers_n + 1, "squads": clampi(1 + p / 14, 1, 3),
 		"men": clampi(8 + p / 2, 8, 30)}
 

@@ -22,9 +22,54 @@ const FAR := 2600.0
 const PROP_FAR := 400.0
 
 func build(plane_kind: String, livery := 0) -> void:
-	kind = plane_kind
 	var lv := posmod(livery, Kit.LIVERIES.size())     # the kit caches a mesh set per livery
-	var parts: Dictionary = Kit.floatplane(lv) if kind == "floatplane" else Kit.flying_boat(lv)
+	_build_parts(plane_kind, Kit.floatplane(lv) if plane_kind == "floatplane" else Kit.flying_boat(lv))
+
+## A service floatplane in `nation`'s colours (Kit.military) with her
+## observer's gun on its pillar and four bombs on the rack.
+var gun: Node3D
+var bombs: Array[MeshInstance3D] = []
+func build_military(nation: Color) -> void:
+	_build_parts("floatplane", Kit.military(nation))
+	var a: Dictionary = Kit.arms()
+	gun = Node3D.new()
+	gun.name = "Gun"
+	gun.position = a.gun_at
+	add_child(gun)
+	var gm := MeshInstance3D.new()
+	gm.mesh = a.gun
+	_range(gm, PROP_FAR * 2.0, false)
+	gun.add_child(gm)
+	for p: Vector3 in a.bombs_at:
+		var b := MeshInstance3D.new()
+		b.mesh = a.bomb
+		b.position = p
+		_range(b, PROP_FAR * 2.0, false)
+		add_child(b)
+		bombs.append(b)
+
+## Her shadow on or off (aloft it lies on the sea far below and she only
+## shades herself, darkly, in the compatibility renderer).
+func set_shadows(on: bool) -> void:
+	for mi: Node in find_children("*", "GeometryInstance3D", true, false):
+		if mi == _prop or mi == _disc or (gun != null and gun.is_ancestor_of(mi)) or bombs.has(mi): continue
+		(mi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## How many bombs still hang on the rack.
+func set_bombs(n: int) -> void:
+	for i in bombs.size(): bombs[i].visible = i < n
+
+## The observer's gun trained on `at` (world), or fore and aft with null.
+func aim_gun(at: Variant) -> void:
+	if gun == null: return
+	if at == null:
+		gun.rotation = Vector3.ZERO
+		return
+	var l: Vector3 = (global_transform * Transform3D(Basis(), gun.position)).affine_inverse() * (at as Vector3)
+	gun.rotation = Vector3(clampf(atan2(l.y, Vector2(l.x, l.z).length()), -0.6, 0.9), atan2(-l.x, -l.z), 0.0)
+
+func _build_parts(plane_kind: String, parts: Dictionary) -> void:
+	kind = plane_kind
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	body.mesh = parts.body
