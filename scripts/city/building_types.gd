@@ -183,7 +183,7 @@ const COIN_RICH := 300.0
 ## Coin a worker is paid for a full day's work (builders too), from the
 ## store while there is any: the town's coin pays its own people, so it
 ## doesn't pile up with nothing to spend it on.
-const WAGE := 0.7
+const WAGE := 0.5
 ## Units a fully staffed market trades a sim day, of all goods together.
 const MARKET_TRADE := 40.0
 
