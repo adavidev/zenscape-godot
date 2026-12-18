@@ -249,6 +249,10 @@ const RIDE_EAT_AT := 0.6
 const FLEE_RUN := 1.6
 ## m clear of a war zone a refuge must lie.
 const REFUGE_CLEAR := 90.0
+## Days at least in shelter, and m clear of the fighting the place they
+## left must be, before they go back (no in-and-out as the fighting shifts).
+const SHELTER_MIN := 0.05
+const CALM_CLEAR := 120.0
 ## Refuges picked per walk island (few: each is a route field).
 const REFUGES := 3
 ## Villagers looked over per step while there's fighting (a sweep of a

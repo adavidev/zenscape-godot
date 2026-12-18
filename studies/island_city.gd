@@ -508,6 +508,7 @@ func _war_line() -> String:
 		danger.spots.size(), villagers.fleeing() if villagers != null else 0, held, out]
 
 var _war_log_t := 0.0
+var _war_thinks := 0
 func _war_log(delta: float) -> void:
 	_war_log_t -= delta
 	if _war_log_t > 0.0: return
@@ -525,7 +526,9 @@ func _war_log(delta: float) -> void:
 		villagers.war_steps = 0
 	if navy != null: navy.war_usec = 0
 	danger.usec = 0
-	print("war: %s   (ms: villagers %.2f/step, shipping %.2f/frame, zones %.2f/frame)" % [l, vm, nm, dm])
+	var th := int(villagers.thinks) - _war_thinks if villagers != null else 0
+	_war_thinks = int(villagers.thinks) if villagers != null else 0
+	print("war: %s   (ms: villagers %.2f/step, shipping %.2f/frame, zones %.2f/frame; %d thinks in 10 s)" % [l, vm, nm, dm, th])
 
 func _hook_villagers() -> void:
 	villagers = Villagers.new(sim, map.seed)

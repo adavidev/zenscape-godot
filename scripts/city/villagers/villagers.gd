@@ -462,7 +462,7 @@ func _arrive(i: int) -> void:
 		# Clear of the fighting: they wait it out here.
 		loc[i] = 0
 		act[i] = Defs.SHELTER
-		act_t[i] = 1.0e9
+		act_t[i] = float(sim.day) + Defs.SHELTER_MIN
 		return
 	var bit := 0
 	match a:
@@ -646,9 +646,13 @@ func _go(i: int, to: int, ref: int) -> void:
 		return
 	# Nobody walks into the fighting.
 	var dz := _danger()
-	if dz != null and dz.any() and dz.hot(map.world_at(graph.cell_of(to))):
-		_fail(i)
-		return
+	if dz != null and dz.any():
+		var tw: Vector3 = map.world_at(graph.cell_of(to))
+		if dz.hot(tw):
+			# They wait it out where they are (a fail would think again at once,
+			# into the next errand over there, a storm of re-plans).
+			_shelter(i, tw)
+			return
 	target[i] = to
 	target_ref[i] = ref
 	if inside[i] != 0:
@@ -1621,7 +1625,7 @@ func _war(day: float) -> void:
 		_refuges.clear()
 	for isl: int in _refuges.keys():
 		for n: int in _refuges[isl]:
-			if n >= graph.size() or dz.hot(map.world_at(graph.cell_of(n)), Defs.REFUGE_CLEAR * 0.5):
+			if n >= graph.size() or dz.hot(map.world_at(graph.cell_of(n)), 20.0):
 				_refuges.erase(isl)
 				break
 	# A slice of the town a step (WAR_SLICE), not everyone at once.
@@ -1638,10 +1642,10 @@ func _war(day: float) -> void:
 		var p: Vector3 = pv
 		if a == Defs.SHELTER:
 			if dz.hot(p): _flee(i, dz, p)
-			elif not dz.hot(fled_from.get(i, p), 40.0): _calm(i)
+			elif float(sim.day) >= act_t[i] and not dz.hot(fled_from.get(i, p), Defs.CALM_CLEAR): _calm(i)
 			continue
 		if a == Defs.FLEE:
-			if not dz.hot(fled_from.get(i, p), 40.0) and not dz.hot(p):
+			if not dz.hot(fled_from.get(i, p), Defs.CALM_CLEAR) and not dz.hot(p):
 				_calm(i)    # quiet again before they got there: back they go
 			elif target[i] < 0 or dz.hot(map.world_at(graph.cell_of(target[i])), 30.0): _flee(i, dz, p)
 			continue
@@ -1700,7 +1704,7 @@ func _shelter(i: int, from: Vector3) -> void:
 	plans[i] = PackedInt32Array([Defs.SHELTER])
 	step_i[i] = 0
 	act[i] = Defs.SHELTER
-	act_t[i] = 1.0e9
+	act_t[i] = float(sim.day) + Defs.SHELTER_MIN
 
 ## Quiet again where `i` fled from: back to their own life (home first).
 func _calm(i: int) -> void:
